@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { requireAdminProfile } from "../../../../../lib/admin-access";
 import { AdminStoreMapFilterError, loadAdminStoreMap } from "../../../../../lib/admin-store-map";
 import { errorResponse } from "../../../../../lib/auth-server";
@@ -6,7 +6,8 @@ import { errorResponse } from "../../../../../lib/auth-server";
 export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
-    return Response.json(await loadAdminStoreMap(getD1(), new URL(request.url)), {
+    const result = await withDomainDb((db) => loadAdminStoreMap(db, new URL(request.url)));
+    return Response.json(result, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (error) {

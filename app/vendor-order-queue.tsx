@@ -236,6 +236,7 @@ export function VendorOrderQueue() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [codConfirmed, setCodConfirmed] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -285,6 +286,7 @@ export function VendorOrderQueue() {
     setSelectedId(null);
     setDetail(null);
     setNote("");
+    setCodConfirmed(false);
   };
 
   const applyStatus = (next: VendorOrderQueueStatus) => {
@@ -296,6 +298,7 @@ export function VendorOrderQueue() {
   const openOrder = async (orderId: number) => {
     setSelectedId(orderId);
     setNote("");
+    setCodConfirmed(false);
     setMessage("");
     setError("");
     await loadDetail(orderId);
@@ -310,17 +313,27 @@ export function VendorOrderQueue() {
 
   const updateOrder = async (nextStatus: string) => {
     if (!detail) return;
+    const needsCodConfirm = detail.paymentMethod === "cod" && nextStatus === "delivered";
+    if (needsCodConfirm && !codConfirmed) {
+      setError(`Confirm exact COD cash receipt of ${money(detail.totalPaise)} before marking delivered.`);
+      return;
+    }
     setBusy(true);
     setError("");
     setMessage("");
     try {
       const response = await authenticatedFetch(`/api/orders/${detail.id}/tracking`, {
         method: "POST",
-        body: JSON.stringify({ status: nextStatus, note: note.trim() || `Order ${statusLabel(nextStatus).toLowerCase()}` }),
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(needsCodConfirm ? { codConfirmation: { confirmedCollected: true, collectedAmountPaise: detail.totalPaise } } : {}),
+          note: note.trim() || `Order ${statusLabel(nextStatus).toLowerCase()}`,
+        }),
       });
       await payload<{ updated: boolean }>(response);
       setMessage(`${detail.orderNumber} updated to ${statusLabel(nextStatus).toLowerCase()}.`);
       setNote("");
+      setCodConfirmed(false);
       setRefreshVersion((current) => current + 1);
       await loadDetail(detail.id);
     } catch (reason) {
@@ -437,7 +450,22 @@ export function VendorOrderQueue() {
           <section className={styles.subpanel}><h3><Clock3 size={15} /> Fulfilment timeline</h3><div className={styles.timeline}>{detail.trackingEvents.length ? detail.trackingEvents.map((event) => <article key={event.id}><strong>{statusLabel(event.status)}</strong><small>{dateTime(event.createdAt)} · {event.actorName}</small>{event.note && <small>{event.note}</small>}</article>) : <p>No fulfilment events have been recorded.</p>}</div></section>
         </div>
 
-        <div className={styles.actions}><input aria-label="Order action note" className={styles.note} maxLength={300} onChange={(event) => setNote(event.target.value)} placeholder="Action note; a cancellation reason requires at least 5 characters" value={note} /><div className={styles.actionButtons}>{detail.nextStatuses.map((nextStatus) => <button className={`${styles.button} ${nextStatus === "cancelled" ? styles.cancelAction : styles.primaryAction}`} disabled={busy || (nextStatus === "cancelled" && note.trim().length < 5)} key={nextStatus} onClick={() => void updateOrder(nextStatus)} type="button">{statusLabel(nextStatus)}</button>)}{!detail.nextStatuses.length && <span className={styles.badge}>No vendor action is currently available</span>}</div></div>
+        {detail.paymentMethod === "cod" && detail.nextStatuses.includes("delivered") && (
+          <div className={styles.notice}>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.55rem", cursor: "pointer" }}>
+              <input
+                checked={codConfirmed}
+                onChange={(event) => setCodConfirmed(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                Confirm exact COD cash collected: <strong>{money(detail.totalPaise)}</strong> (full-order collection only; partial cash collection is prohibited)
+              </span>
+            </label>
+          </div>
+        )}
+
+        <div className={styles.actions}><input aria-label="Order action note" className={styles.note} maxLength={300} onChange={(event) => setNote(event.target.value)} placeholder="Action note; a cancellation reason requires at least 5 characters" value={note} /><div className={styles.actionButtons}>{detail.nextStatuses.map((nextStatus) => <button className={`${styles.button} ${nextStatus === "cancelled" ? styles.cancelAction : styles.primaryAction}`} disabled={busy || (nextStatus === "cancelled" && note.trim().length < 5) || (nextStatus === "delivered" && detail.paymentMethod === "cod" && !codConfirmed)} key={nextStatus} onClick={() => void updateOrder(nextStatus)} type="button">{statusLabel(nextStatus)}</button>)}{!detail.nextStatuses.length && <span className={styles.badge}>No vendor action is currently available</span>}</div></div>
         {detail.invoiceId && <div className={styles.notice}>Immutable GST invoice {detail.invoiceNumber || detail.invoiceId} is ready. <button disabled={busy} onClick={() => void openInvoice("pdf")} type="button"><Download size={14} /> Download PDF</button> <button disabled={busy} onClick={() => void openInvoice("html")} type="button"><Printer size={14} /> Print</button></div>}
       </>}
     </section>}

@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { requireAdminProfile } from "../../../../../lib/admin-access";
 import { errorResponse } from "../../../../../lib/auth-server";
 import { AdminReportError, csvResponse, loadAdminSalesReport, wantsCsv } from "../../../../../lib/admin-reporting";
@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
     const url = new URL(request.url);
-    const result = await loadAdminSalesReport(getD1(), url);
+    const result = await withDomainDb((db) => loadAdminSalesReport(db, url));
     if (wantsCsv(url)) {
       return csvResponse("urmed-sales-report.csv", [
         "Date", "Channel", "Medicine", "Manufacturer", "Sale transactions", "Return transactions",

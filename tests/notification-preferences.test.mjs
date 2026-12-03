@@ -153,11 +153,12 @@ test("preference transitions are idempotent, race-safe, and atomically audited",
 });
 
 test("migration, API, UI, and notification call sites encode the profile-owned channel policy", async () => {
-  const [migration, route, ui, docs, orderCreate, orderTracking, prescriptionReview] = await Promise.all([
+  const [migration, route, ui, docs, outbox, orderCreate, orderTracking, prescriptionReview] = await Promise.all([
     readFile(new URL("../drizzle/0047_normal_wrecker.sql", import.meta.url), "utf8"),
     readFile(new URL("../app/api/notification-preferences/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/notification-preferences.tsx", import.meta.url), "utf8"),
     readFile(new URL("../docs/NOTIFICATION_CHANNEL_POLICY.md", import.meta.url), "utf8"),
+    readFile(new URL("../lib/transactional-email-outbox.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/orders/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/orders/[id]/tracking/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/prescriptions/[id]/review/route.ts", import.meta.url), "utf8"),
@@ -167,7 +168,9 @@ test("migration, API, UI, and notification call sites encode the profile-owned c
   assert.match(route, /requireLocalProfile\(request, \["customer", "vendor"\]/);
   assert.match(ui, /SMS is unavailable/);
   assert.match(docs, /P5-05 defines eligibility only/);
-  assert.match(orderCreate, /emailChannelEligibility\(db, profile\.id, "transactional"\)/);
-  assert.match(orderTracking, /emailChannelEligibility\(db, order\.customerProfileId, "transactional"\)/);
-  assert.match(prescriptionReview, /emailChannelEligibility\(db, prescription\.customerProfileId, "safety"\)/);
+  assert.match(orderCreate, /prepareTransactionalEmailEnqueueStatement\(db,\s*\{[\s\S]*?eventType:\s*"order_placed"/);
+  assert.match(orderTracking, /enqueueTransactionalEmail\(db,\s*\{[\s\S]*?eventType:\s*"order_status_changed"/);
+  assert.match(prescriptionReview, /enqueueTransactionalEmail\(db,\s*\{[\s\S]*?eventType:\s*"prescription_reviewed"/);
+  assert.match(prescriptionReview, /prescriptionReviewEmailDedupeKey\(prescriptionId, decision, reviewId\)/);
+  assert.match(outbox, /emailChannelEligibility\(db, row\.profileId, row\.category\)/);
 });

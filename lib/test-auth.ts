@@ -8,6 +8,27 @@ export function isTestAuthenticationEnabled(env: UrmedRuntimeEnv = getRuntimeEnv
     && (env.INTEGRATION_TEST_AUTH_SECRET?.trim().length ?? 0) >= 32;
 }
 
+/** Browser access to test accounts is restricted to an explicit local integration runtime. */
+export function isLocalTestAuthenticationEnabled(request: Request, env: UrmedRuntimeEnv = getRuntimeEnv()) {
+  if (!isTestAuthenticationEnabled(env) || env.URMED_LOCAL_TEST_AUTH?.trim() !== "1") return false;
+  if (!/^(1|true)$/i.test(env.URMED_USE_POSTGRES?.trim() ?? "")) return false;
+  const pgUrl = env.URMED_PG_DATABASE_URL?.trim() || env.DATABASE_URL?.trim();
+  if (!pgUrl) return false;
+  let databaseHostname: string;
+  try { databaseHostname = new URL(pgUrl).hostname; }
+  catch { return false; }
+  if (!["localhost", "127.0.0.1", "[::1]", "::1"].includes(databaseHostname)) return false;
+  const hostname = new URL(request.url).hostname;
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname);
+}
+
+export function isSameOriginLocalTestRequest(request: Request) {
+  if (!isLocalTestAuthenticationEnabled(request)) return false;
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  return origin === new URL(request.url).origin && (!site || site === "same-origin");
+}
+
 export async function requireIntegrationTestRequest(request: Request) {
   const env = getRuntimeEnv();
   const expected = env.INTEGRATION_TEST_AUTH_SECRET?.trim() ?? "";

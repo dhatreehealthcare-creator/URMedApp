@@ -40,12 +40,18 @@ class TestD1Database {
 function fixture(t) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
-    CREATE TABLE suppliers (id INTEGER PRIMARY KEY, vendor_id INTEGER NOT NULL, business_name TEXT NOT NULL);
+    CREATE TABLE vendors (id INTEGER PRIMARY KEY, gst_number TEXT NOT NULL DEFAULT '');
+    CREATE TABLE entity_sequences (entity_name TEXT PRIMARY KEY NOT NULL, last_value INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE suppliers (id INTEGER PRIMARY KEY, vendor_id INTEGER NOT NULL, business_name TEXT NOT NULL, gst_number TEXT NOT NULL DEFAULT '');
     CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE purchase_orders (
       id INTEGER PRIMARY KEY, purchase_number TEXT NOT NULL, vendor_id INTEGER NOT NULL,
       supplier_id INTEGER NOT NULL, invoice_number TEXT NOT NULL, invoice_date TEXT NOT NULL,
-      subtotal_paise INTEGER NOT NULL, tax_paise INTEGER NOT NULL, total_paise INTEGER NOT NULL,
+      supplier_gstin TEXT DEFAULT '' NOT NULL, place_of_supply_state_code TEXT DEFAULT '' NOT NULL,
+      supply_type TEXT DEFAULT '' NOT NULL,
+      subtotal_paise INTEGER NOT NULL, cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL, igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER NOT NULL, total_paise INTEGER NOT NULL,
       payment_status TEXT DEFAULT 'unpaid' NOT NULL, status TEXT NOT NULL,
       created_by_profile_id INTEGER NOT NULL, approved_by_profile_id INTEGER, approved_at TEXT,
       cancelled_by_profile_id INTEGER, cancelled_at TEXT, cancellation_reason TEXT DEFAULT '' NOT NULL,
@@ -58,13 +64,16 @@ function fixture(t) {
       free_quantity INTEGER DEFAULT 0 NOT NULL, received_quantity INTEGER DEFAULT 0 NOT NULL,
       received_free_quantity INTEGER DEFAULT 0 NOT NULL, purchase_price_paise INTEGER NOT NULL,
       sale_price_paise INTEGER NOT NULL, mrp_paise INTEGER NOT NULL, gst_percent INTEGER NOT NULL,
-      taxable_paise INTEGER NOT NULL, tax_paise INTEGER NOT NULL, line_total_paise INTEGER NOT NULL
+      taxable_paise INTEGER NOT NULL, cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL, igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER NOT NULL, line_total_paise INTEGER NOT NULL
     );
     CREATE TABLE pharmacy_inventory (
       id INTEGER PRIMARY KEY AUTOINCREMENT, vendor_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
       batch_number TEXT NOT NULL, expiry_date TEXT NOT NULL, manufacturing_date TEXT,
       dosage TEXT DEFAULT '' NOT NULL, purchase_price_paise INTEGER NOT NULL,
       sale_price_paise INTEGER NOT NULL, mrp_paise INTEGER NOT NULL, quantity INTEGER NOT NULL,
+      free_quantity INTEGER DEFAULT 0 NOT NULL,
       gst_percent INTEGER NOT NULL, quarantine_status TEXT NOT NULL, active INTEGER NOT NULL,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
       UNIQUE(vendor_id, product_id, batch_number)
@@ -72,24 +81,47 @@ function fixture(t) {
     CREATE TABLE purchase_receipts (
       id INTEGER PRIMARY KEY AUTOINCREMENT, receipt_number TEXT UNIQUE NOT NULL,
       vendor_id INTEGER NOT NULL, purchase_order_id INTEGER NOT NULL, received_on TEXT NOT NULL,
-      notes TEXT NOT NULL, received_by_profile_id INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      notes TEXT NOT NULL,
+      idempotency_key TEXT DEFAULT '' NOT NULL, request_fingerprint TEXT DEFAULT '' NOT NULL,
+      supplier_gstin TEXT DEFAULT '' NOT NULL, place_of_supply_state_code TEXT DEFAULT '' NOT NULL,
+      supply_type TEXT DEFAULT '' NOT NULL, subtotal_paise INTEGER DEFAULT 0 NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL, sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL, tax_paise INTEGER DEFAULT 0 NOT NULL,
+      total_paise INTEGER DEFAULT 0 NOT NULL,
+      received_by_profile_id INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
     CREATE TABLE purchase_receipt_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_receipt_id INTEGER NOT NULL,
       purchase_order_item_id INTEGER NOT NULL, inventory_id INTEGER NOT NULL,
-      quantity INTEGER NOT NULL, free_quantity INTEGER NOT NULL
+      quantity INTEGER NOT NULL, free_quantity INTEGER NOT NULL,
+      purchase_price_paise INTEGER DEFAULT 0 NOT NULL, gst_percent INTEGER DEFAULT 0 NOT NULL,
+      taxable_paise INTEGER DEFAULT 0 NOT NULL, cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL, igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL,
+      line_total_paise INTEGER DEFAULT 0 NOT NULL
     );
     CREATE TABLE supplier_returns (
       id INTEGER PRIMARY KEY AUTOINCREMENT, return_number TEXT UNIQUE NOT NULL,
       vendor_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, purchase_order_id INTEGER NOT NULL,
-      debit_note_number TEXT UNIQUE NOT NULL, reason TEXT NOT NULL, total_paise INTEGER NOT NULL,
+      debit_note_number TEXT UNIQUE NOT NULL, reason TEXT NOT NULL,
+      idempotency_key TEXT DEFAULT '' NOT NULL, request_fingerprint TEXT DEFAULT '' NOT NULL,
+      supplier_gstin TEXT DEFAULT '' NOT NULL, place_of_supply_state_code TEXT DEFAULT '' NOT NULL,
+      supply_type TEXT DEFAULT '' NOT NULL,
+      taxable_paise INTEGER DEFAULT 0 NOT NULL, cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL, igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL,
+      total_paise INTEGER NOT NULL,
       status TEXT NOT NULL, created_by_profile_id INTEGER NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
     CREATE TABLE supplier_return_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_return_id INTEGER NOT NULL,
       purchase_order_item_id INTEGER NOT NULL, inventory_id INTEGER NOT NULL,
-      quantity INTEGER NOT NULL, amount_paise INTEGER NOT NULL, disposition TEXT NOT NULL
+      quantity INTEGER NOT NULL, free_quantity INTEGER DEFAULT 0 NOT NULL,
+      gst_percent INTEGER DEFAULT 0 NOT NULL, taxable_paise INTEGER DEFAULT 0 NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL, sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL, amount_paise INTEGER NOT NULL, disposition TEXT NOT NULL
     );
     CREATE TABLE stock_ledger (
       id INTEGER PRIMARY KEY AUTOINCREMENT, vendor_id INTEGER NOT NULL, inventory_id INTEGER NOT NULL,
@@ -131,7 +163,9 @@ function fixture(t) {
       )
     BEGIN SELECT RAISE(ABORT, 'supplier_return_quantity_invalid'); END;
   `);
-  sqlite.prepare("INSERT INTO suppliers VALUES (10,1,'Lifecycle Stockist'),(20,2,'Other Stockist')").run();
+  sqlite.prepare("INSERT INTO vendors (id) VALUES (1),(2)").run();
+  sqlite.prepare("INSERT INTO entity_sequences (entity_name, last_value) VALUES ('purchase_receipts', 0), ('supplier_returns', 0)").run();
+  sqlite.prepare("INSERT INTO suppliers (id,vendor_id,business_name) VALUES (10,1,'Lifecycle Stockist'),(20,2,'Other Stockist')").run();
   sqlite.prepare("INSERT INTO products VALUES (1,'Lifecycle Medicine')").run();
   sqlite.prepare(`INSERT INTO purchase_orders
     (id,purchase_number,vendor_id,supplier_id,invoice_number,invoice_date,subtotal_paise,tax_paise,total_paise,status,created_by_profile_id)
@@ -162,7 +196,8 @@ test("draft approval and partial receipts keep stock/accounting separate and mak
   assert.deepEqual(sqlite.prepare("SELECT quantity_delta AS delta,balance_after AS balance FROM stock_ledger").all().map((row) => ({ ...row })), [{ delta: 5, balance: 5 }]);
   const ledgers = sqlite.prepare("SELECT account_code AS accountCode,debit_paise AS debitPaise,credit_paise AS creditPaise FROM ledger_entries ORDER BY id").all().map((row) => ({ ...row }));
   assert.deepEqual(ledgers, [
-    { accountCode: "PURCHASES", debitPaise: 4400, creditPaise: 0 },
+    { accountCode: "PURCHASES", debitPaise: 4000, creditPaise: 0 },
+    { accountCode: "GST_INPUT", debitPaise: 400, creditPaise: 0 },
     { accountCode: "ACCOUNTS_PAYABLE", debitPaise: 0, creditPaise: 4400 },
   ]);
   const returnable = await listReturnablePurchases(db, 1);
@@ -256,7 +291,8 @@ test("receipt GST rounds once per paid line and the received batch remains retur
   assert.equal(receipt.status, "received");
   assert.deepEqual(sqlite.prepare(`SELECT account_code AS accountCode,debit_paise AS debitPaise,credit_paise AS creditPaise
     FROM ledger_entries ORDER BY id`).all().map((row) => ({ ...row })), [
-    { accountCode: "PURCHASES", debitPaise: 3153, creditPaise: 0 },
+    { accountCode: "PURCHASES", debitPaise: 3003, creditPaise: 0 },
+    { accountCode: "GST_INPUT", debitPaise: 150, creditPaise: 0 },
     { accountCode: "ACCOUNTS_PAYABLE", debitPaise: 0, creditPaise: 3153 },
   ]);
   assert.equal(sqlite.prepare("SELECT quantity FROM pharmacy_inventory").get().quantity, 4);
@@ -265,7 +301,7 @@ test("receipt GST rounds once per paid line and the received batch remains retur
     db, vendorId: 1, actorProfileId: 11, purchaseOrderItemId: 500,
     quantity: 1, reason: "Damaged received unit", requestId: "p2-10-return",
   });
-  assert.equal(returned.totalPaise, 1001);
+  assert.equal(returned.totalPaise, 1051);
   assert.equal(sqlite.prepare("SELECT quantity FROM pharmacy_inventory").get().quantity, 3);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM supplier_returns").get().count, 1);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM stock_ledger WHERE movement_type='supplier_return'").get().count, 1);

@@ -1,6 +1,26 @@
+import type { DbClient, DbTransaction } from "../db/client.ts";
+
+export type ProductMasterDb = D1Database | DbClient | DbTransaction;
+
 export const productGovernanceStatuses = ["all", "pending", "approved", "rejected", "inactive"] as const;
 export const productDrugSchedules = ["OTC", "G", "H", "H1", "X", "NDPS", "UNCLASSIFIED"] as const;
 export const productGstPercents = [0, 5, 12, 18, 28] as const;
+
+export const PRODUCT_VARIANT_LOCK_NAMESPACE = 1347571542; // 'PRDV'
+
+export function isPgProductDb(database: ProductMasterDb): database is DbClient | DbTransaction {
+  return Boolean(database && typeof database === "object" && "engine" in database && database.engine === "postgres");
+}
+
+export function productVariantLockKey(input: {
+  normalizedTradeName: string;
+  dosageFormId: number;
+  strengthValue: string;
+  strengthUnit: string;
+  manufacturerId: number;
+}): string {
+  return `${input.normalizedTradeName}|${input.dosageFormId}|${input.strengthValue}|${input.strengthUnit}|${input.manufacturerId}`;
+}
 
 export type ProductGovernanceStatus = typeof productGovernanceStatuses[number];
 
@@ -152,10 +172,36 @@ export function parseStructuredProductInput(body: Record<string, unknown>): Stru
   };
 }
 
-export async function loadProductReferences(database: D1Database, input: StructuredProductInput): Promise<ProductReferences> {
-  const [dosageForm, manufacturer] = await database.batch([
-    database.prepare("SELECT name FROM dosage_forms WHERE id = ? AND status = 'active' LIMIT 1").bind(input.dosageFormId),
-    database.prepare(`SELECT manufacturer.name FROM manufacturers manufacturer
+export async function loadProductReferences(database: ProductMasterDb, input: StructuredProductInput): Promise<ProductReferences> {
+  if (isPgProductDb(database)) {
+    const [dosageForm, manufacturer] = await Promise.all([
+      database.queryOne<{ name: string }>(
+        "SELECT name FROM dosage_forms WHERE id = $1 AND status = 'active' LIMIT 1",
+        [input.dosageFormId],
+      ),
+      database.queryOne<{ name: string }>(
+        `
+          SELECT manufacturer.name
+          FROM manufacturers manufacturer
+          JOIN manufacturer_canonical_state state
+            ON state.manufacturer_id = manufacturer.id AND state.status = 'active'
+          WHERE manufacturer.id = $1
+          LIMIT 1
+        `,
+        [input.manufacturerId],
+      ),
+    ]);
+    const dosageFormName = String(dosageForm?.name ?? "");
+    const manufacturerName = String(manufacturer?.name ?? "");
+    if (!dosageFormName) throw new Response("Choose an active dosage form", { status: 400 });
+    if (!manufacturerName) throw new Response("Choose a valid manufacturer", { status: 400 });
+    return { dosageFormName, manufacturerName };
+  }
+
+  const d1 = database as D1Database;
+  const [dosageForm, manufacturer] = await d1.batch([
+    d1.prepare("SELECT name FROM dosage_forms WHERE id = ? AND status = 'active' LIMIT 1").bind(input.dosageFormId),
+    d1.prepare(`SELECT manufacturer.name FROM manufacturers manufacturer
       JOIN manufacturer_canonical_state state ON state.manufacturer_id = manufacturer.id AND state.status = 'active'
       WHERE manufacturer.id = ? LIMIT 1`).bind(input.manufacturerId),
   ]);
@@ -209,13 +255,85 @@ export function productDuplicatePredicate(alias = "candidate") {
 }
 
 export async function insertPendingProduct(
-  database: D1Database,
+  database: ProductMasterDb,
   input: StructuredProductInput,
   references: ProductReferences,
   vendorId: number,
 ) {
   const legacy = structuredLegacyFields(input, references);
-  return database.prepare(`
+  if (isPgProductDb(database)) {
+    const runInsert = async (tx: DbTransaction) => {
+      await tx.execute(
+        "SELECT pg_advisory_xact_lock($1, hashtext($2::text))",
+        [PRODUCT_VARIANT_LOCK_NAMESPACE, productVariantLockKey(input)],
+      );
+      return tx.queryOne<{ id: number; compatibilityId: number }>(
+        `
+          INSERT INTO products (
+            legacy_id, name, normalized_name, composition, manufacturer,
+            manufacturer_id, dosage_form_id, strength_value, strength_unit,
+            pack_type, pack_size_value, pack_size_unit, dispensing_uom,
+            normalized_generic_name, normalized_trade_name,
+            prescription_required, gst_percent, hsn_code, packaging,
+            generic_name, trade_name, product_information, drug_schedule,
+            cold_chain_required, governance_status, active, source, updated_at
+          )
+          SELECT
+            nextval('products_legacy_id_seq'),
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+            $15, $16, $17, $18, $19, $20, $21, $22, $23,
+            'pending', FALSE, $24, CURRENT_TIMESTAMP
+          WHERE NOT EXISTS (
+            SELECT 1 FROM products candidate
+            WHERE candidate.normalized_trade_name = $25
+              AND candidate.dosage_form_id = $26
+              AND candidate.strength_value = $27
+              AND candidate.strength_unit = $28
+              AND candidate.manufacturer_id = $29
+              AND candidate.governance_status IN ('pending', 'approved')
+          )
+          RETURNING id, legacy_id AS "compatibilityId"
+        `,
+        [
+          legacy.name,
+          legacy.normalizedName,
+          legacy.composition,
+          legacy.manufacturer,
+          input.manufacturerId,
+          input.dosageFormId,
+          input.strengthValue,
+          input.strengthUnit,
+          input.packType,
+          input.packSizeValue,
+          input.packSizeUnit,
+          input.dispensingUom,
+          input.normalizedGenericName,
+          input.normalizedTradeName,
+          input.prescriptionRequired,
+          input.gstPercent,
+          input.hsnCode,
+          legacy.packaging,
+          input.genericName,
+          input.tradeName,
+          input.productInformation,
+          input.drugSchedule,
+          input.coldChainRequired,
+          vendorProductSource(vendorId),
+          input.normalizedTradeName,
+          input.dosageFormId,
+          input.strengthValue,
+          input.strengthUnit,
+          input.manufacturerId,
+        ],
+      );
+    };
+    if ("isTransaction" in database && database.isTransaction === true) {
+      return runInsert(database);
+    }
+    return (database as DbClient).transaction(runInsert);
+  }
+
+  return (database as D1Database).prepare(`
     INSERT INTO products (
       legacy_id, name, normalized_name, composition, manufacturer,
       manufacturer_id, dosage_form_id, strength_value, strength_unit,
@@ -269,11 +387,160 @@ export async function insertPendingProduct(
   ).first<{ id: number; compatibilityId: number }>();
 }
 
-export async function listProductMaster(
-  database: D1Database,
+async function listPgProductMaster(
+  conn: DbClient | DbTransaction,
   filters: ProductMasterQuery,
   scope: { role: "vendor"; vendorId: number } | { role: "admin" },
 ) {
+  const runRead = async (tx: DbTransaction) => {
+    const wherePredicates: string[] = [];
+    const whereParams: Array<string | number> = [];
+    const pushParam = (val: string | number) => {
+      whereParams.push(val);
+      return `$${whereParams.length}`;
+    };
+
+    const submissionSource = scope.role === "vendor" ? vendorProductSource(scope.vendorId) : "";
+    if (scope.role === "vendor") {
+      const pSource = pushParam(submissionSource);
+      wherePredicates.push(`((p.governance_status = 'approved' AND p.active = TRUE) OR p.source = ${pSource})`);
+    }
+    if (filters.status !== "all") {
+      const pStatus = pushParam(filters.status);
+      wherePredicates.push(`p.governance_status = ${pStatus}`);
+    }
+    if (filters.query) {
+      const pPat = pushParam(`%${escapeProductSqlLike(normalizeName(filters.query))}%`);
+      wherePredicates.push(`(
+        p.normalized_name LIKE ${pPat} ESCAPE '\\'
+        OR p.normalized_generic_name LIKE ${pPat} ESCAPE '\\'
+        OR p.normalized_trade_name LIKE ${pPat} ESCAPE '\\'
+        OR EXISTS (
+          SELECT 1 FROM manufacturers canonical
+          JOIN manufacturer_canonical_state state ON state.manufacturer_id = canonical.id AND state.status = 'active'
+          WHERE canonical.id = p.manufacturer_id
+            AND (canonical.normalized_name LIKE ${pPat} ESCAPE '\\'
+              OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
+                WHERE alias.manufacturer_id = canonical.id AND alias.normalized_alias LIKE ${pPat} ESCAPE '\\'))
+        )
+      )`);
+    }
+    const whereSql = wherePredicates.length ? wherePredicates.join(" AND ") : "1 = 1";
+
+    const listParams: Array<string | number> = [...whereParams];
+    let ownedExpr = "0";
+    if (scope.role === "vendor") {
+      listParams.push(submissionSource);
+      ownedExpr = `CASE WHEN p.source = $${listParams.length} THEN 1 ELSE 0 END`;
+    }
+    listParams.push(filters.pageSize);
+    const pLimit = `$${listParams.length}`;
+    listParams.push((filters.page - 1) * filters.pageSize);
+    const pOffset = `$${listParams.length}`;
+
+    const submissionColumns = scope.role === "admin" ? `
+        (SELECT event.vendor_id FROM audit_events event
+          WHERE event.entity_type = 'product' AND event.entity_id = CAST(p.id AS TEXT)
+            AND event.action = 'product.submitted'
+          ORDER BY event.id LIMIT 1) AS "submittedVendorId",
+        (SELECT vendor.business_name FROM audit_events event
+          JOIN vendors vendor ON vendor.id = event.vendor_id
+          WHERE event.entity_type = 'product' AND event.entity_id = CAST(p.id AS TEXT)
+            AND event.action = 'product.submitted'
+          ORDER BY event.id LIMIT 1) AS "submittedVendorName"`
+      : `NULL::bigint AS "submittedVendorId", NULL::text AS "submittedVendorName"`;
+
+    const order = scope.role === "vendor"
+      ? `"ownedSubmission" DESC, CASE p.governance_status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 ELSE 2 END, p.updated_at DESC, p.id DESC`
+      : `CASE p.governance_status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, p.updated_at DESC, p.id DESC`;
+
+    const manufacturerPattern = `%${escapeProductSqlLike(filters.manufacturerQuery)}%`;
+
+    const [count, products, dosageForms, manufacturers] = await Promise.all([
+      tx.queryOne<{ count: number }>(`SELECT COUNT(*) AS count FROM products p WHERE ${whereSql}`, whereParams),
+      tx.query(
+        `
+          SELECT p.id, p.legacy_id AS "compatibilityId", p.generic_name AS "genericName",
+            p.trade_name AS "tradeName", p.dosage_form_id AS "dosageFormId",
+            form.name AS "dosageFormName", p.manufacturer_id AS "manufacturerId",
+            manufacturer.name AS "manufacturerName", p.strength_value AS "strengthValue",
+            p.strength_unit AS "strengthUnit", p.pack_type AS "packType",
+            p.pack_size_value AS "packSizeValue", p.pack_size_unit AS "packSizeUnit",
+            p.dispensing_uom AS "dispensingUom",
+            p.prescription_required AS "prescriptionRequired", p.gst_percent AS "gstPercent",
+            p.hsn_code AS "hsnCode", p.drug_schedule AS "drugSchedule",
+            p.product_information AS "productInformation",
+            p.cold_chain_required AS "coldChainRequired",
+            p.governance_status AS "governanceStatus", p.active,
+            ${ownedExpr} AS "ownedSubmission",
+            ${submissionColumns},
+            p.migrated_at AS "createdAt", p.updated_at AS "updatedAt"
+          FROM products p
+          LEFT JOIN dosage_forms form ON form.id = p.dosage_form_id
+          LEFT JOIN manufacturers manufacturer ON manufacturer.id = p.manufacturer_id
+          WHERE ${whereSql}
+          ORDER BY ${order}
+          LIMIT ${pLimit} OFFSET ${pOffset}
+        `,
+        listParams,
+      ),
+      tx.query(`
+        SELECT id, code, slug, name FROM dosage_forms
+        WHERE status = 'active' ORDER BY sort_order, id
+      `),
+      tx.query(
+        `
+          SELECT manufacturer.id, manufacturer.name, COUNT(product.id) AS "linkedProducts"
+          FROM manufacturers manufacturer
+          JOIN manufacturer_canonical_state state ON state.manufacturer_id = manufacturer.id AND state.status = 'active'
+          LEFT JOIN products product ON product.manufacturer_id = manufacturer.id
+          WHERE ($1 = '' OR manufacturer.normalized_name LIKE $2 ESCAPE '\\'
+            OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
+              WHERE alias.manufacturer_id = manufacturer.id AND alias.normalized_alias LIKE $2 ESCAPE '\\'))
+          GROUP BY manufacturer.id, manufacturer.name
+          ORDER BY "linkedProducts" DESC, manufacturer.name
+          LIMIT 100
+        `,
+        [filters.manufacturerQuery, manufacturerPattern],
+      ),
+    ]);
+
+    const total = Number(count?.count ?? 0);
+    return {
+      products: products.rows,
+      dosageForms: dosageForms.rows,
+      manufacturers: manufacturers.rows,
+      pagination: {
+        page: filters.page,
+        pageSize: filters.pageSize,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / filters.pageSize)),
+      },
+      filters,
+      governance: {
+        vendorSubmissionState: "pending_inactive",
+        approvalAuthority: "active_admin",
+        compatibilityIdRangeStart: 900_000_000,
+      },
+    };
+  };
+
+  if ("isTransaction" in conn && conn.isTransaction === true) {
+    return runRead(conn);
+  }
+  return (conn as DbClient).transaction(runRead, { isolationLevel: "repeatable_read", readOnly: true });
+}
+
+export async function listProductMaster(
+  database: ProductMasterDb,
+  filters: ProductMasterQuery,
+  scope: { role: "vendor"; vendorId: number } | { role: "admin" },
+) {
+  if (isPgProductDb(database)) {
+    return listPgProductMaster(database, filters, scope);
+  }
+
+  const d1 = database as D1Database;
   const predicates: string[] = [];
   const bindings: Array<string | number> = [];
   const submissionSource = scope.role === "vendor" ? vendorProductSource(scope.vendorId) : "";
@@ -320,8 +587,8 @@ export async function listProductMaster(
     : "CASE p.governance_status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 WHEN 'approved' THEN 2 ELSE 3 END, p.updated_at DESC, p.id DESC";
   const manufacturerPattern = `%${escapeProductSqlLike(filters.manufacturerQuery)}%`;
   const [count, products, dosageForms, manufacturers] = await Promise.all([
-    database.prepare(`SELECT COUNT(*) AS count FROM products p WHERE ${where}`).bind(...bindings).first<{ count: number }>(),
-    database.prepare(`
+    d1.prepare(`SELECT COUNT(*) AS count FROM products p WHERE ${where}`).bind(...bindings).first<{ count: number }>(),
+    d1.prepare(`
       SELECT p.id, p.legacy_id AS compatibilityId, p.generic_name AS genericName,
         p.trade_name AS tradeName, p.dosage_form_id AS dosageFormId,
         form.name AS dosageFormName, p.manufacturer_id AS manufacturerId,
@@ -344,11 +611,11 @@ export async function listProductMaster(
       ORDER BY ${order}
       LIMIT ? OFFSET ?
     `).bind(...productBindings, filters.pageSize, (filters.page - 1) * filters.pageSize).all(),
-    database.prepare(`
+    d1.prepare(`
       SELECT id, code, slug, name FROM dosage_forms
       WHERE status = 'active' ORDER BY sort_order, id
     `).all(),
-    database.prepare(`
+    d1.prepare(`
       SELECT manufacturer.id, manufacturer.name, COUNT(product.id) AS linkedProducts
       FROM manufacturers manufacturer
       JOIN manufacturer_canonical_state state ON state.manufacturer_id = manufacturer.id AND state.status = 'active'

@@ -59,3 +59,15 @@ test("category governance is editable in the live admin screen and keeps dosage 
   assert.match(ui, /Categories are a commercial browsing taxonomy, separate from governed pharmaceutical dosage forms/);
   assert.match(ui, /setCategoryDraft\(\{id:row\.id,name:row\.name,status:row\.status\}\)/);
 });
+
+test("concurrent category creations allocate unique IDs without collision", async (t) => {
+  const { sqlite, db } = fixture(t);
+  sqlite.exec("CREATE TABLE entity_sequences (entity_name TEXT PRIMARY KEY NOT NULL, last_value INTEGER NOT NULL DEFAULT 0);");
+  const created = await Promise.all([
+    saveProductCategory({ db, name: "Syrup", status: "active", actorProfileId: 9, requestId: "cat-1" }),
+    saveProductCategory({ db, name: "Drops", status: "active", actorProfileId: 9, requestId: "cat-2" }),
+    saveProductCategory({ db, name: "Inhaler", status: "active", actorProfileId: 9, requestId: "cat-3" }),
+  ]);
+  assert.deepEqual(created.map((item) => item.id).sort((a, b) => a - b), [2, 3, 4]);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM categories").get().count, 4);
+});

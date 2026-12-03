@@ -65,10 +65,19 @@ class TestD1Database {
 function createFixture(t) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
+    CREATE TABLE vendors (
+      id INTEGER PRIMARY KEY,
+      gst_number TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE entity_sequences (
+      entity_name TEXT PRIMARY KEY NOT NULL,
+      last_value INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE suppliers (
       id INTEGER PRIMARY KEY,
       vendor_id INTEGER NOT NULL,
-      business_name TEXT NOT NULL
+      business_name TEXT NOT NULL,
+      gst_number TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE products (
       id INTEGER PRIMARY KEY,
@@ -80,6 +89,12 @@ function createFixture(t) {
       vendor_id INTEGER NOT NULL,
       supplier_id INTEGER NOT NULL,
       invoice_date TEXT NOT NULL,
+      supplier_gstin TEXT DEFAULT '' NOT NULL,
+      place_of_supply_state_code TEXT DEFAULT '' NOT NULL,
+      supply_type TEXT DEFAULT '' NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL,
       status TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
       posted_at TEXT
@@ -89,6 +104,8 @@ function createFixture(t) {
       vendor_id INTEGER NOT NULL,
       product_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
+      free_quantity INTEGER DEFAULT 0 NOT NULL,
+      quarantine_status TEXT DEFAULT 'available' NOT NULL,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
     CREATE TABLE purchase_order_items (
@@ -101,7 +118,13 @@ function createFixture(t) {
       free_quantity INTEGER DEFAULT 0 NOT NULL,
       received_quantity INTEGER DEFAULT 0 NOT NULL,
       received_free_quantity INTEGER DEFAULT 0 NOT NULL,
-      purchase_price_paise INTEGER NOT NULL
+      purchase_price_paise INTEGER NOT NULL,
+      gst_percent INTEGER DEFAULT 0 NOT NULL,
+      taxable_paise INTEGER DEFAULT 0 NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL
     );
     CREATE TABLE supplier_returns (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -111,6 +134,16 @@ function createFixture(t) {
       purchase_order_id INTEGER NOT NULL,
       debit_note_number TEXT UNIQUE NOT NULL,
       reason TEXT NOT NULL,
+      idempotency_key TEXT DEFAULT '' NOT NULL,
+      request_fingerprint TEXT DEFAULT '' NOT NULL,
+      supplier_gstin TEXT DEFAULT '' NOT NULL,
+      place_of_supply_state_code TEXT DEFAULT '' NOT NULL,
+      supply_type TEXT DEFAULT '' NOT NULL,
+      taxable_paise INTEGER DEFAULT 0 NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL,
       total_paise INTEGER NOT NULL,
       status TEXT DEFAULT 'completed' NOT NULL,
       created_by_profile_id INTEGER NOT NULL,
@@ -122,6 +155,13 @@ function createFixture(t) {
       purchase_order_item_id INTEGER NOT NULL,
       inventory_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
+      free_quantity INTEGER DEFAULT 0 NOT NULL,
+      gst_percent INTEGER DEFAULT 0 NOT NULL,
+      taxable_paise INTEGER DEFAULT 0 NOT NULL,
+      cgst_paise INTEGER DEFAULT 0 NOT NULL,
+      sgst_paise INTEGER DEFAULT 0 NOT NULL,
+      igst_paise INTEGER DEFAULT 0 NOT NULL,
+      tax_paise INTEGER DEFAULT 0 NOT NULL,
       amount_paise INTEGER NOT NULL,
       disposition TEXT NOT NULL
     );
@@ -193,6 +233,8 @@ function seedPurchase(sqlite, {
   freeQuantity = 0,
   currentQuantity = 10,
 } = {}) {
+  sqlite.prepare("INSERT OR IGNORE INTO vendors (id,gst_number) VALUES (?,?)").run(vendorId, "");
+  sqlite.prepare("INSERT OR IGNORE INTO entity_sequences (entity_name,last_value) VALUES ('supplier_returns', 0)").run();
   sqlite.prepare("INSERT OR IGNORE INTO suppliers (id,vendor_id,business_name) VALUES (?,?,?)")
     .run(supplierId, vendorId, `Supplier ${vendorId}`);
   sqlite.prepare("INSERT OR IGNORE INTO products (id,name) VALUES (1,'Regression Medicine')").run();
@@ -260,7 +302,7 @@ test("a completed received-purchase return updates stock, debit note, ledgers an
   assert.deepEqual(
     sqlite.prepare("SELECT account_code AS accountCode,debit_paise AS debitPaise,credit_paise AS creditPaise FROM ledger_entries ORDER BY id").all().map((row) => ({ ...row })),
     [
-      { accountCode: "SUPPLIER_PAYABLE", debitPaise: 3000, creditPaise: 0 },
+      { accountCode: "ACCOUNTS_PAYABLE", debitPaise: 3000, creditPaise: 0 },
       { accountCode: "PURCHASE_RETURNS", debitPaise: 0, creditPaise: 3000 },
     ],
   );

@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 export type RuntimeConfig = {
   stage: string;
+  localTestAuth: boolean;
   supabase: { url: string; anonKey: string; ready: boolean };
   integrations: { otpAndAuth: boolean; email: boolean; payments: boolean; paymentWebhooks: boolean };
   razorpayKeyId: string;

@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Download, Landmark, ReceiptIndianRupee, RefreshCw, Search, Truck } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { defaultReportDateRange } from "../lib/date-controls";
 import styles from "./admin-operational-reports.module.css";
 
 type ReportKind = "stock" | "sales" | "expenses" | "home-delivery";
@@ -21,9 +22,6 @@ const reportTabs: Array<{ id: ReportKind; label: string; detail: string; icon: t
   { id: "expenses", label: "Expenses", detail: "Date, head and store spending", icon: Landmark },
   { id: "home-delivery", label: "Home delivery", detail: "Method, rider, fees and SLA", icon: Truck },
 ];
-
-const today = new Date().toISOString().slice(0, 10);
-const monthAgo = (() => { const date = new Date(); date.setUTCDate(date.getUTCDate() - 29); return date.toISOString().slice(0, 10); })();
 
 function money(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format((paise || 0) / 100);
@@ -56,12 +54,13 @@ const columns: Record<ReportKind, Array<[string, string]>> = {
 };
 
 export function AdminOperationalReports() {
+  const [initialDates] = useState(() => defaultReportDateRange());
   const [report, setReport] = useState<ReportKind>("stock");
   const [data, setData] = useState<ReportResponse | null>(null);
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
-  const [dateFrom, setDateFrom] = useState(monthAgo);
-  const [dateTo, setDateTo] = useState(today);
+  const [dateFrom, setDateFrom] = useState(initialDates.dateFrom);
+  const [dateTo, setDateTo] = useState(initialDates.dateTo);
   const [groupBy, setGroupBy] = useState("medicine");
   const [channel, setChannel] = useState("all");
   const [status, setStatus] = useState("all");

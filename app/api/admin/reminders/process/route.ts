@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { requireAdminProfile } from "../../../../../lib/admin-access";
 import { errorResponse, type LocalProfile } from "../../../../../lib/auth-server";
 import { getDueReminderCounts, processDueReminders } from "../../../../../lib/reminder-processing";
@@ -14,7 +14,7 @@ async function authorize(request: Request): Promise<LocalProfile | null> {
 export async function GET(request:Request){
   try{
     await authorize(request);
-    const due=await getDueReminderCounts({db:getD1()});
+    const due=await withDomainDb((db)=>getDueReminderCounts({db}));
     return Response.json(due,{headers:{"Cache-Control":"private, no-store"}});
   }catch(error){return errorResponse(error);}
 }
@@ -22,7 +22,7 @@ export async function GET(request:Request){
 export async function POST(request:Request){
   try{
     const actor=await authorize(request);
-    const result=await processDueReminders({db:getD1(),actorProfileId:actor?.id??null,requestId:request.headers.get("cf-ray")??""});
+    const result=await withDomainDb((db)=>processDueReminders({db,actorProfileId:actor?.id??null,requestId:request.headers.get("cf-ray")??""}));
     return Response.json(result,{headers:{"Cache-Control":"private, no-store"}});
   }catch(error){return errorResponse(error);}
 }

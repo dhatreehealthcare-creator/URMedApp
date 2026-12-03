@@ -74,10 +74,12 @@ function IntegrationReadiness({ config }: { config: RuntimeConfig | null }) {
   return <div className="integration-readiness"><div><span className="portal-kicker">PRIVATE TEST MODE</span><h3>Service readiness</h3></div>{entries.map(([label, ready]) => <span className={ready ? "ready" : "pending"} key={label}>{ready ? <CheckCircle2 size={14} /> : <span className="status-dot" />}{label}<b>{ready ? "Connected" : "Key needed"}</b></span>)}</div>;
 }
 
-export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared }: {
+export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared, initialAddInventoryId = 0, onInitialAddConsumed }: {
   role: Role;
   reorderRequest?: CustomerReorderRequest | null;
   onReorderPrepared?: () => void;
+  initialAddInventoryId?: number;
+  onInitialAddConsumed?: () => void;
 }) {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [signedIn, setSignedIn] = useState(false);
@@ -144,6 +146,35 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   useEffect(() => {
     if (role === "customer" && reorderRequest) onReorderPrepared?.();
   }, [onReorderPrepared, reorderRequest, role]);
+
+  useEffect(() => {
+    if (role !== "customer" || !initialAddInventoryId || !inventory.length) return;
+    const target = inventory.find((item) => item.id === initialAddInventoryId);
+    if (!target) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedInventoryId(target.id);
+    setCart((current) => addCustomerCartLine(current, {
+      inventoryId: target.id,
+      vendorId: target.vendorId,
+      productId: target.productId,
+      businessName: target.businessName,
+      productName: target.productName,
+      salePricePaise: target.salePricePaise,
+      gstPercent: target.gstPercent,
+      availableQuantity: target.quantity,
+      prescriptionRequired: Boolean(target.prescriptionRequired),
+      homeDelivery: Boolean(target.homeDelivery),
+      publicLocation: target.publicLocation,
+    }, 1));
+    setCheckoutVendorId((current) => current || target.vendorId);
+    setMessage(`${target.productName} was added from the storefront. Review stock, delivery, address, and submit when ready.`);
+    if (typeof window !== "undefined") {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete("addInventoryId");
+      window.history.replaceState({}, "", `${nextUrl.pathname}${nextUrl.search}`);
+    }
+    onInitialAddConsumed?.();
+  }, [initialAddInventoryId, inventory, onInitialAddConsumed, role]);
 
   const saveStock = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(""); setMessage("");

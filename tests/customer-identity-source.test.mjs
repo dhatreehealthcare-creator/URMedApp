@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { RECOVERED_CUSTOMER_IDENTITY_POLICY } from "../lib/customer-identity.ts";
 
-const root = new URL("..", import.meta.url);
+const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function filesBelow(path) {
-  const directory = new URL(path, import.meta.url).pathname;
+  const directory = fileURLToPath(new URL(path, import.meta.url));
   const files = [];
   for (const entry of readdirSync(directory)) {
     const absolute = join(directory, entry);
-    if (statSync(absolute).isDirectory()) files.push(...filesBelow(`../${relative(root.pathname, absolute)}`));
+    if (statSync(absolute).isDirectory()) files.push(...filesBelow(`../${relative(root, absolute).replaceAll("\\", "/")}`));
     else files.push(absolute);
   }
   return files;
@@ -43,7 +44,7 @@ test("the legacy customers archive has no operational API consumer", () => {
   const sqlCustomerReference = /\b(?:FROM|JOIN|INTO|UPDATE|DELETE\s+FROM)\s+`?customers`?\b/i;
   const consumers = filesBelow("../app/api")
     .filter((file) => file.endsWith("route.ts") && sqlCustomerReference.test(readFileSync(file, "utf8")))
-    .map((file) => relative(root.pathname, file).replaceAll("\\", "/"));
+    .map((file) => relative(root, file).replaceAll("\\", "/"));
   assert.deepEqual(consumers, ["app/api/admin/recovery/route.ts"]);
 
   const recovery = read("../app/api/admin/recovery/route.ts");

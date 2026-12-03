@@ -12,6 +12,9 @@ const setTestClaims = globalThis.__URMED_INTEGRATION_SET_TEST_CLAIMS__;
 const expireOrder = globalThis.__URMED_INTEGRATION_EXPIRE_ORDER__;
 const orderEvidence = globalThis.__URMED_INTEGRATION_ORDER_EVIDENCE__;
 const deliveryEvidence = globalThis.__URMED_INTEGRATION_DELIVERY_EVIDENCE__;
+const outboxHarness = globalThis.__URMED_INTEGRATION_OUTBOX__;
+const setupStage2c2b = globalThis.__URMED_INTEGRATION_SETUP_STAGE2C2B__;
+const setRazorpaySettlementMock = globalThis.__URMED_INTEGRATION_SET_RAZORPAY_SETTLEMENT__;
 for (const [name, value] of Object.entries({
   baseUrl: process.env.URMED_INTEGRATION_BASE_URL,
   inspectPersistence,
@@ -20,6 +23,9 @@ for (const [name, value] of Object.entries({
   expireOrder,
   orderEvidence,
   deliveryEvidence,
+  outboxHarness,
+  setupStage2c2b,
+  setRazorpaySettlementMock,
   razorpaySecret,
   webhookSecret,
   inactiveToken,
@@ -1167,10 +1173,11 @@ export async function runPhase0IntegrationSuite() {
       token: context.tokens.vendor,
     }), 200, "supplier balance after completed returns");
     assert.equal(supplierAfterReturns.payload.summary.returnCount, 2);
-    assert.equal(supplierAfterReturns.payload.summary.returnPaise, 5_000);
-    assert.equal(supplierAfterReturns.payload.summary.payablePaise, 250);
+    assert.equal(supplierAfterReturns.payload.summary.returnPaise, 5_250);
+    assert.equal(supplierAfterReturns.payload.summary.payablePaise, 0);
     assert.equal(supplierAfterReturns.payload.ledger.some((entry) => entry.accountCode === "ACCOUNTS_PAYABLE"), true);
-    assert.equal(supplierAfterReturns.payload.ledger.some((entry) => entry.accountCode === "SUPPLIER_PAYABLE"), true);
+    assert.equal(supplierAfterReturns.payload.ledger.some((entry) => entry.accountCode === "GST_INPUT"), true);
+    assert.equal(supplierAfterReturns.payload.ledger.some((entry) => entry.accountCode === "SUPPLIER_PAYABLE"), false);
   });
 
   await scenario("inventory adjustments and cycle counts are guarded, tenant-scoped, and idempotent", async () => {
@@ -1927,6 +1934,2734 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api("/api/documents", { token: context.tokens.customer, body: failing }), 500, "metadata persistence failure");
   });
 
+  await scenario("transactional email outbox delivers via scheduled Worker cron with retries and repeated review support", async () => {
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: { action: "consent", purpose: "health_reminders", granted: true },
+    }), 200, "grant health_reminders consent for outbox test");
+    const prefs = await expectStatus(api("/api/notification-preferences", {
+      token: context.tokens.customer,
+    }), 200, "load notification preferences");
+    for (const category of ["transactional", "safety", "reminder"]) {
+      const current = prefs.payload.preferences.find((pref) => pref.category === category);
+      await expectStatus(api("/api/notification-preferences", {
+        token: context.tokens.customer,
+        json: {
+          category,
+          inAppEnabled: category === "reminder" ? true : current.inAppEnabled,
+          emailEnabled: true,
+          smsEnabled: false,
+          timeZone: current.timeZone || "Asia/Kolkata",
+          version: current.version,
+        },
+      }), 200, `enable ${category} email notifications`);
+    }
+
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: {
+        action: "create_reminder",
+        medicineName: "Stage1A Outbox Pill",
+        dosageInstructions: "1 tablet morning",
+        reminderTime: "00:00",
+        startDate: isoDate(-1),
+        recurrenceRule: "daily",
+      },
+    }), 201, "create due pill reminder for scheduled outbox test");
+    const reminderCron = await triggerScheduled("*/15 * * * *");
+    if (reminderCron.status !== 200) throw new Error(`scheduled reminder processing: ${reminderCron.text}`);
+
+    const orderForEmail = await createOnlineOrder(1);
+    const emailOrderId = orderForEmail.payload.order.id;
+    await expectStatus(api(`/api/orders/${emailOrderId}/tracking`, {
+      token: context.tokens.customer,
+      json: { status: "cancelled", note: "Stage1A cancel to test order_placed + order_status_changed emails" },
+    }), 200, "cancel outbox test order");
+
+    const submittedRx = await expectStatus(api("/api/prescriptions", {
+      token: context.tokens.customer,
+      json: {
+        documentId: context.documentId,
+        vendorId: context.vendorId,
+        patientName: "Stage1A Clarification Patient",
+        patientAddress: "Stage1A Test Address",
+        prescriberName: "Dr Stage1A",
+        prescribedOn: isoDate(0),
+        serialNumber: "STAGE1A-RX-01",
+      },
+    }), 201, "submit prescription for repeated review test");
+    const rxId = submittedRx.payload.prescription.id;
+    await expectStatus(api(`/api/prescriptions/${rxId}/review`, {
+      token: context.tokens.vendor,
+      json: { decision: "clarification_required", notes: "Upload clearer dosage line" },
+    }), 200, "first clarification_required decision");
+    await expectStatus(api("/api/prescriptions", {
+      token: context.tokens.customer,
+      json: {
+        replacePrescriptionId: rxId,
+        documentId: context.documentId,
+        vendorId: context.vendorId,
+        patientName: "Stage1A Clarification Patient",
+        patientAddress: "Stage1A Test Address",
+        prescriberName: "Dr Stage1A",
+        prescribedOn: isoDate(0),
+        serialNumber: "STAGE1A-RX-01B",
+      },
+    }), 200, "resubmit prescription after clarification");
+    await expectStatus(api(`/api/prescriptions/${rxId}/review`, {
+      token: context.tokens.vendor,
+      json: { decision: "clarification_required", notes: "Still missing prescriber stamp" },
+    }), 200, "second clarification_required decision on same prescription");
+
+    const beforeOutboxCron = await outboxHarness.inspect();
+    assert.equal(beforeOutboxCron.length, 5, `expected 5 queued emails (pill_due, order_placed, order_status_changed, 2x clarification): ${JSON.stringify(beforeOutboxCron)}`);
+    assert.ok(beforeOutboxCron.every((row) => row.status === "queued"));
+    assert.equal(outboxHarness.resendCalls().length, 0, "unrelated crons and API routes must not call Resend directly");
+
+    outboxHarness.failNextTransient(1);
+    const run1At = Date.now();
+    const outboxRun1 = await triggerScheduled("7,17,27,37,47,57 * * * *", run1At);
+    if (outboxRun1.status !== 200) throw new Error(`first outbox scheduled run: ${outboxRun1.text}`);
+    const afterRun1 = await outboxHarness.inspect();
+    assert.equal(afterRun1.filter((row) => row.status === "sent").length, 4);
+    assert.equal(afterRun1.filter((row) => row.status === "retry_wait").length, 1);
+    assert.equal(afterRun1.find((row) => row.status === "retry_wait").attemptCount, 1);
+    const callsAfterRun1 = outboxHarness.resendCalls().length;
+    assert.equal(callsAfterRun1, 5);
+
+    const outboxRun2 = await triggerScheduled("7,17,27,37,47,57 * * * *", run1At + 120_000);
+    if (outboxRun2.status !== 200) throw new Error(`retry outbox scheduled run: ${outboxRun2.text}`);
+    const afterRun2 = await outboxHarness.inspect();
+    assert.equal(afterRun2.filter((row) => row.status === "sent").length, 5);
+    assert.ok(afterRun2.every((row) => Boolean(row.providerMessageId)));
+    const callsAfterRun2 = outboxHarness.resendCalls().length;
+    assert.equal(callsAfterRun2, 6);
+
+    const outboxNoop = await triggerScheduled("7,17,27,37,47,57 * * * *", run1At + 240_000);
+    if (outboxNoop.status !== 200) throw new Error(`noop outbox scheduled run: ${outboxNoop.text}`);
+    assert.equal(outboxHarness.resendCalls().length, callsAfterRun2, "completed outbox items must never resend");
+  });
+
+  await scenario("Stage 1B proves sales returns with discount/GST, partial Razorpay refunds, RBAC gating, and concurrent IDs", async () => {
+    // 1. RBAC guard ordering: auth/permissions before resource lookup or reservation mutations
+    await expectStatus(api("/api/documents/999999"), 401, "unauthenticated document metadata probe must return 401 before 404");
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendorInventoryStaff,
+      json: { action: "return", sourceType: "offline", sourceId: 1, inventoryId: 1, quantity: 1, condition: "sealed", reason: "Unauthorized staff return" },
+    }), 403, "inventory staff cannot submit sales return");
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendorDeliveryCoordinator,
+      json: { action: "return", sourceType: "offline", sourceId: 1, inventoryId: 1, quantity: 1, condition: "sealed", reason: "Unauthorized delivery staff return" },
+    }), 403, "delivery coordinator cannot submit sales return");
+    await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendorInventoryStaff,
+      json: { orderId: context.successfulOrderId, reason: "Unauthorized refund attempt" },
+    }), 403, "inventory staff cannot initiate payment refund");
+
+    // 2. Discounted counter sale (POS) + partial & cumulative returns on dedicated OTC batch (900012)
+    const catalog = await expectStatus(api(`/api/vendor/pos/catalog?q=${encodeURIComponent("P4 Second OTC Fixture Medicine")}&pageSize=20`, {
+      token: context.tokens.vendor,
+    }), 200, "load POS product for Stage 1B sales return");
+    const item = catalog.payload.products.find((entry) => entry.productName === "P4 Second OTC Fixture Medicine");
+    assert.ok(item, "Stage 1B OTC fixture must exist in POS catalog");
+    const posSale = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "stage1b:pos:discount-return:001",
+        customerName: "Stage 1B Walk-in",
+        customerPhone: "",
+        buyerGstin: "",
+        placeOfSupplyStateCode: "36",
+        paymentMode: "cash",
+        discountType: "fixed",
+        discountValue: 4,
+        items: [{ productId: item.productId, quantity: 4 }],
+      },
+    }), 201, "create discounted POS sale for return test");
+    const receipt = posSale.payload.receipt;
+    assert.ok(receipt.discountPaise > 0, "POS discount must apply");
+    const soldLine = receipt.lines[0];
+    assert.equal(soldLine.quantity, 4);
+
+    // Cross-vendor isolation on return
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendorOperationalTwo,
+      json: { action: "return", sourceType: "offline", sourceId: receipt.id, inventoryId: 900012, quantity: 1, condition: "sealed", reason: "Cross tenant return" },
+    }), 404, "other vendor cannot inspect or return another pharmacy's POS sale");
+
+    const posRet1 = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: { action: "return", sourceType: "offline", sourceId: receipt.id, inventoryId: 900012, quantity: 1, condition: "sealed", reason: "Partial POS return 1" },
+    }), 201, "partial POS return preserves discount");
+    const posRet2 = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: { action: "return", sourceType: "offline", sourceId: receipt.id, inventoryId: 900012, quantity: 3, condition: "sealed", reason: "Final POS return 2" },
+    }), 201, "remaining POS return completes");
+    assert.equal(posRet1.payload.refundPaise + posRet2.payload.refundPaise, soldLine.lineTotalPaise, "cumulative returns must equal original net line total");
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: { action: "return", sourceType: "offline", sourceId: receipt.id, inventoryId: 900012, quantity: 1, condition: "sealed", reason: "Excess POS return" },
+    }), 409, "excess POS return blocked");
+
+    // 3. Delivered paid online order + partial item return + multi-step Razorpay partial refunds + webhook settlement
+    const onlineOrder = await expectStatus(api("/api/orders", {
+      token: context.tokens.customer,
+      json: {
+        items: [{ inventoryId: 900012, quantity: 4 }],
+        paymentMethod: "online",
+        deliveryMethod: "pickup",
+        placeOfSupplyStateCode: "36",
+        customerAddressId: context.customerAddressId,
+      },
+    }), 201, "create Stage 1B online order for partial refunds");
+    const partialOrderId = onlineOrder.payload.order.id;
+    const partialTotal = onlineOrder.payload.order.totalPaise;
+    const rzpOrder = await expectStatus(api("/api/payments/razorpay/order", {
+      token: context.tokens.customer,
+      json: { orderId: partialOrderId },
+    }), 200, "create Razorpay order for Stage 1B");
+    const paymentId = `pay_p009_success_${partialOrderId}_${partialTotal}`;
+    await expectStatus(api("/api/payments/razorpay/verify", {
+      token: context.tokens.customer,
+      json: {
+        razorpay_order_id: rzpOrder.payload.id,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signed(razorpaySecret, `${rzpOrder.payload.id}|${paymentId}`),
+      },
+    }), 200, "capture Stage 1B online payment");
+    for (const nextStatus of ["confirmed", "packed", "ready_for_pickup", "delivered"]) {
+      await expectStatus(api(`/api/orders/${partialOrderId}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status: nextStatus, note: `Advance Stage 1B order to ${nextStatus}` },
+      }), 200, `advance Stage 1B order to ${nextStatus}`);
+    }
+
+    const onlineRet = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: { action: "return", sourceType: "online", sourceId: partialOrderId, inventoryId: 900012, quantity: 1, condition: "sealed", reason: "Customer returned 1 delivered strip" },
+    }), 201, "online delivered item return");
+    const refund1Amount = onlineRet.payload.refundPaise;
+    assert.ok(refund1Amount > 0 && refund1Amount < partialTotal);
+
+    await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.customer,
+      json: { orderId: partialOrderId, amountPaise: refund1Amount, reason: "Customer cannot initiate partial refund" },
+    }), 403, "customer blocked from initiating partial refund");
+
+    const partialRefund1 = await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendor,
+      json: {
+        orderId: partialOrderId,
+        amountPaise: refund1Amount,
+        salesReturnId: onlineRet.payload.returnId,
+        idempotencyKey: "stage1b-partial-1",
+        reason: "Refund for 1 returned item",
+      },
+    }), 202, "vendor initiates partial Razorpay refund 1");
+    assert.equal(partialRefund1.payload.refund.status, "pending");
+    assert.equal(partialRefund1.payload.refund.amountPaise, refund1Amount);
+
+    const paymentEntity = {
+      id: paymentId,
+      order_id: rzpOrder.payload.id,
+      amount: partialTotal,
+      currency: "INR",
+      status: "captured",
+    };
+    const partialWebhook1Body = JSON.stringify({
+      event: "refund.processed",
+      payload: {
+        payment: { entity: paymentEntity },
+        refund: {
+          entity: {
+            id: partialRefund1.payload.refund.providerRefundId,
+            payment_id: paymentId,
+            amount: refund1Amount,
+            currency: "INR",
+            status: "processed",
+          },
+        },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: partialWebhook1Body,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, partialWebhook1Body) },
+    }), 200, "settle first partial refund via signed webhook");
+
+    const afterPartial1 = await expectStatus(api(`/api/customer/orders/${partialOrderId}`, {
+      token: context.tokens.customer,
+    }), 200, "customer order shows partially_refunded after first refund");
+    assert.equal(afterPartial1.payload.order.paymentStatus, "partially_refunded");
+    assert.equal(afterPartial1.payload.order.totalRefundedPaise, refund1Amount);
+    assert.equal(afterPartial1.payload.order.refundableRemainingPaise, partialTotal - refund1Amount);
+
+    const remainingAmount = partialTotal - refund1Amount;
+    await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendor,
+      json: { orderId: partialOrderId, amountPaise: remainingAmount + 1, idempotencyKey: "stage1b-excess", reason: "Attempt over-balance refund" },
+    }), 409, "reject partial refund exceeding remaining refundable balance");
+
+    const partialRefund2 = await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendor,
+      json: { orderId: partialOrderId, amountPaise: remainingAmount, idempotencyKey: "stage1b-partial-2", reason: "Refund remaining order balance" },
+    }), 202, "vendor initiates second partial refund for remaining balance");
+    const partialWebhook2Body = JSON.stringify({
+      event: "refund.processed",
+      payload: {
+        payment: { entity: paymentEntity },
+        refund: {
+          entity: {
+            id: partialRefund2.payload.refund.providerRefundId,
+            payment_id: paymentId,
+            amount: remainingAmount,
+            currency: "INR",
+            status: "processed",
+          },
+        },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: partialWebhook2Body,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, partialWebhook2Body) },
+    }), 200, "settle second partial refund via signed webhook");
+
+    const afterPartial2 = await expectStatus(api(`/api/customer/orders/${partialOrderId}`, {
+      token: context.tokens.customer,
+    }), 200, "order transitions to refunded after full balance returned");
+    assert.equal(afterPartial2.payload.order.paymentStatus, "refunded");
+    assert.equal(afterPartial2.payload.order.totalRefundedPaise, partialTotal);
+    assert.equal(afterPartial2.payload.order.refundableRemainingPaise, 0);
+    assert.equal(afterPartial2.payload.order.refunds.length, 2);
+
+    // 4. Concurrent admin expense & category operations allocate distinct IDs atomically
+    const [expA, expB] = await Promise.all([
+      expectStatus(api("/api/admin/operations", {
+        token: context.tokens.admin,
+        json: { action: "expense", purpose: "Stage 1B concurrent audit A", expenseHead: "Compliance", amount: 15, expenseDate: isoDate(0), paymentMode: "UPI", referenceNumber: "S1B-A" },
+      }), 201, "concurrent expense A"),
+      expectStatus(api("/api/admin/operations", {
+        token: context.tokens.admin,
+        json: { action: "expense", purpose: "Stage 1B concurrent audit B", expenseHead: "Compliance", amount: 25, expenseDate: isoDate(0), paymentMode: "UPI", referenceNumber: "S1B-B" },
+      }), 201, "concurrent expense B"),
+    ]);
+    assert.notEqual(expA.payload.expenseId, expB.payload.expenseId);
+
+    const [catA, catB] = await Promise.all([
+      expectStatus(api("/api/admin/operations", {
+        token: context.tokens.admin,
+        json: { action: "category", name: "Stage1B Concurrent Drops", status: "active" },
+      }), 201, "concurrent category A"),
+      expectStatus(api("/api/admin/operations", {
+        token: context.tokens.admin,
+        json: { action: "category", name: "Stage1B Concurrent Gels", status: "active" },
+      }), 201, "concurrent category B"),
+    ]);
+    assert.notEqual(catA.payload.id, catB.payload.id);
+  });
+
+  await scenario("Stage 1C proves delivery proof R2 lifecycle, admin outbox retry, POS Rx used status, and pill reminder CRUD", async () => {
+    // 1. Delivery proof workflow (TF-006)
+    const urmedOrder = await expectStatus(api("/api/orders", {
+      token: context.tokens.customer,
+      json: {
+        items: [{ inventoryId: 900012, quantity: 1 }],
+        customerAddressId: context.customerAddressId,
+        paymentMethod: "cod",
+        deliveryMethod: "urmed",
+        placeOfSupplyStateCode: "36",
+      },
+    }), 201, "create Stage 1C URMED delivery order");
+    const deliveryOrderId = urmedOrder.payload.order.id;
+    for (const status of ["confirmed", "packed", "ready_for_pickup"]) {
+      await expectStatus(api(`/api/orders/${deliveryOrderId}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status, note: `Stage 1C ${status}` },
+      }), 200, `advance Stage 1C order to ${status}`);
+    }
+    const agents = await expectStatus(api("/api/admin/operations", { token: context.tokens.admin }), 200, "load riders for Stage 1C");
+    const agentId = agents.payload.deliveryAgents.find((agent) => agent.name === "URMED Test Rider")?.id;
+    assert.ok(agentId, "URMED Test Rider must exist");
+    await expectStatus(api("/api/admin/operations", {
+      token: context.tokens.admin,
+      json: { action: "assign_delivery", orderId: deliveryOrderId, agentId },
+    }), 200, "assign Stage 1C order to rider");
+
+    const buildProofForm = (fileBytes = png, name = "pod.png", type = "image/png") => {
+      const form = new FormData();
+      form.set("purpose", "delivery_proof");
+      form.set("orderId", String(deliveryOrderId));
+      form.set("file", new File([fileBytes], name, { type }));
+      return form;
+    };
+    await expectStatus(api("/api/documents", { token: context.tokens.customer, body: buildProofForm() }), 403, "customer cannot upload delivery proof");
+    await expectStatus(api("/api/documents", { token: context.tokens.vendor, body: buildProofForm() }), 403, "vendor cannot upload delivery proof");
+    await expectStatus(api("/api/documents", { token: context.tokens.deliveryTwo, body: buildProofForm() }), 403, "unassigned rider cannot upload delivery proof");
+    await expectStatus(api("/api/documents", {
+      token: context.tokens.delivery,
+      body: buildProofForm(new TextEncoder().encode("PK\x03\x04doc"), "pod.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    }), 400, "unsupported docx rejected for delivery proof");
+
+    const proofUpload = await expectStatus(api("/api/documents", {
+      token: context.tokens.delivery,
+      body: buildProofForm(),
+    }), 201, "assigned rider uploads PNG delivery proof");
+    context.stage1cR2Objects = 1;
+    const proofDocId = proofUpload.payload.document.id;
+    assert.equal(proofUpload.payload.document.purpose, "delivery_proof");
+    assert.equal(proofUpload.payload.document.status, "content_validated");
+
+    // Replacing attached proof must be rejected
+    await expectStatus(api("/api/documents", {
+      token: context.tokens.delivery,
+      body: buildProofForm(),
+    }), 409, "already attached delivery proof cannot be replaced");
+
+    // Advance through picked_up -> out_for_delivery -> delivered with proofDocumentId
+    const baseMs = Date.now() + 2_500;
+    context.lastDeliveryGpsMs = baseMs + 1_400;
+    for (const [offset, nextStatus] of [[0, "picked_up"], [700, "out_for_delivery"], [1_400, "delivered"]]) {
+      await expectStatus(api(`/api/orders/${deliveryOrderId}/tracking`, {
+        token: context.tokens.delivery,
+        json: {
+          status: nextStatus,
+          latitude: "17.432100",
+          longitude: "78.407600",
+          accuracy: 8,
+          capturedAt: new Date(baseMs + offset).toISOString(),
+          ...(nextStatus === "delivered" ? { proofDocumentId: proofDocId } : {}),
+        },
+      }), 200, `rider marks Stage 1C order ${nextStatus}`);
+    }
+
+    // Proof document access isolation
+    await expectStatus(api(`/api/documents/${proofDocId}`), 401, "unauthenticated proof download");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.customerTwo }), 404, "other customer blocked from delivery proof");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.deliveryTwo }), 404, "unassigned rider blocked from delivery proof");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.vendorOperationalTwo }), 404, "other vendor blocked from delivery proof");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.vendorInventoryStaff }), 403, "vendor inventory staff without sale.write blocked from delivery proof");
+    const proofForCustomer = await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.customer }), 200, "order customer downloads delivery proof");
+    assert.equal(proofForCustomer.response.headers.get("content-type"), "image/png");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.delivery }), 200, "assigned rider downloads delivery proof");
+    await expectStatus(api(`/api/documents/${proofDocId}`, { token: context.tokens.vendor }), 200, "vendor downloads delivery proof");
+    const customerOrderDetail = await expectStatus(api(`/api/customer/orders/${deliveryOrderId}`, { token: context.tokens.customer }), 200, "customer order exposes proofDocumentId");
+    assert.equal(customerOrderDetail.payload.order.proofDocumentId, proofDocId);
+
+    // 2. Admin Email Outbox API (TF-019): RBAC + dead_letter + single manual retry + duplicate rejection
+    await expectStatus(api("/api/admin/email-outbox"), 401, "unauthenticated admin outbox access");
+    await expectStatus(api("/api/admin/email-outbox", { token: context.tokens.customer }), 403, "customer blocked from admin outbox");
+    await expectStatus(api("/api/admin/email-outbox", { token: context.tokens.vendor }), 403, "vendor blocked from admin outbox");
+    await expectStatus(api("/api/admin/email-outbox", { token: context.tokens.delivery }), 403, "delivery blocked from admin outbox");
+    await expectStatus(api("/api/admin/email-outbox?status=invalid", { token: context.tokens.admin }), 400, "invalid outbox status rejected");
+
+    // Note: placing urmedOrder queued an order_placed email in outbox (plus delivered order_status_changed).
+    // Fail next cron permanently so queued emails enter dead_letter, then exercise admin retry.
+    const outboxHarness = globalThis.__URMED_INTEGRATION_OUTBOX__;
+    outboxHarness.setPermanentFailure(true);
+    try {
+      const deadLetterRun = await triggerScheduled("7,17,27,37,47,57 * * * *", Date.now() + 600_000);
+      if (deadLetterRun.status !== 200) throw new Error(`dead-letter cron failed: ${deadLetterRun.text}`);
+    } finally {
+      outboxHarness.setPermanentFailure(false);
+    }
+
+    const deadLetters = await expectStatus(api("/api/admin/email-outbox?status=dead_letter", {
+      token: context.tokens.admin,
+    }), 200, "admin lists dead-letter outbox items");
+    assert.match(deadLetters.response.headers.get("cache-control") ?? "", /private.*no-store/i);
+    assert.ok(deadLetters.payload.items.length >= 1, "expected at least one dead_letter row");
+    const targetOutboxItem = deadLetters.payload.items[0];
+    assert.match(targetOutboxItem.recipient, /\*\*\*@/, "recipient must be masked");
+    assert.equal(targetOutboxItem.status, "dead_letter");
+
+    // Non-dead-letter retry check against an already sent email if any
+    const sentList = await expectStatus(api("/api/admin/email-outbox?status=sent", { token: context.tokens.admin }), 200, "admin lists sent outbox items");
+    if (sentList.payload.items.length > 0) {
+      await expectStatus(api("/api/admin/email-outbox", {
+        token: context.tokens.admin,
+        json: { action: "retry_dead_letter", id: sentList.payload.items[0].id },
+      }), 409, "sent email cannot be manually retried");
+    }
+
+    await expectStatus(api("/api/admin/email-outbox", {
+      token: context.tokens.admin,
+      json: { action: "retry_dead_letter", id: targetOutboxItem.id },
+    }), 200, "admin manually retries dead-letter email");
+    await expectStatus(api("/api/admin/email-outbox", {
+      token: context.tokens.admin,
+      json: { action: "retry_dead_letter", id: targetOutboxItem.id },
+    }), 409, "duplicate retry of queued email is rejected");
+
+    const recoveryRun = await triggerScheduled("7,17,27,37,47,57 * * * *", Date.now() + 720_000);
+    if (recoveryRun.status !== 200) throw new Error(`outbox retry cron failed: ${recoveryRun.text}`);
+    const afterRecovery = await outboxHarness.inspect();
+    assert.equal(afterRecovery.find((row) => row.id === targetOutboxItem.id)?.status, "sent");
+
+    // 3. POS Rx selection usedInSaleId visibility (TF-014)
+    const posPrescriptions = await expectStatus(api("/api/vendor/pos/prescriptions", {
+      token: context.tokens.vendor,
+    }), 200, "POS prescriptions list includes usedInSaleId");
+    const usedRx = posPrescriptions.payload.prescriptions.find((rx) => rx.id === context.offlinePrescriptionId);
+    assert.ok(usedRx && usedRx.usedInSaleId === context.offlineRxSaleId, "used POS Rx capture must expose usedInSaleId");
+
+    // 4. Pill reminder edit & delete CRUD + cross-customer ownership (TF-014)
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: {
+        action: "create_reminder",
+        medicineName: "Stage 1C Vitamin D",
+        dosageInstructions: "1 capsule after breakfast",
+        reminderTime: "08:00",
+        startDate: isoDate(0),
+        recurrenceRule: "daily",
+      },
+    }), 201, "create customer pill reminder");
+    const safetyInitial = await expectStatus(api("/api/customer/safety", { token: context.tokens.customer }), 200, "list customer pill reminders");
+    const reminder = safetyInitial.payload.reminders.find((row) => row.medicineName === "Stage 1C Vitamin D");
+    assert.ok(reminder, "created pill reminder must appear in list");
+
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customerTwo,
+      json: {
+        action: "update_reminder",
+        id: reminder.id,
+        medicineName: "Tampered",
+        dosageInstructions: "Hack",
+        reminderTime: "10:00",
+        startDate: isoDate(0),
+        recurrenceRule: "daily",
+      },
+    }), 404, "cross-customer pill reminder update blocked");
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customerTwo,
+      json: { action: "delete_reminder", id: reminder.id },
+    }), 404, "cross-customer pill reminder delete blocked");
+
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: {
+        action: "update_reminder",
+        id: reminder.id,
+        medicineName: "Stage 1C Vitamin D3",
+        dosageInstructions: "1 capsule after lunch",
+        reminderTime: "13:15",
+        startDate: isoDate(0),
+        endDate: isoDate(30),
+        recurrenceRule: "weekdays",
+      },
+    }), 200, "update customer pill reminder");
+    const safetyEdited = await expectStatus(api("/api/customer/safety", { token: context.tokens.customer }), 200, "verify updated pill reminder");
+    const editedReminder = safetyEdited.payload.reminders.find((row) => row.id === reminder.id);
+    assert.equal(editedReminder.medicineName, "Stage 1C Vitamin D3");
+    assert.equal(editedReminder.reminderTime, "13:15");
+    assert.equal(editedReminder.recurrenceRule, "weekdays");
+
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: { action: "toggle_reminder", id: reminder.id, active: false },
+    }), 200, "pause customer pill reminder");
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: { action: "delete_reminder", id: reminder.id },
+    }), 200, "delete customer pill reminder");
+    const safetyAfterDelete = await expectStatus(api("/api/customer/safety", { token: context.tokens.customer }), 200, "verify pill reminder removed");
+    assert.equal(safetyAfterDelete.payload.reminders.some((row) => row.id === reminder.id), false);
+    await expectStatus(api("/api/customer/safety", {
+      token: context.tokens.customer,
+      json: { action: "delete_reminder", id: reminder.id },
+    }), 404, "repeated pill reminder delete returns 404");
+  });
+
+  await scenario("Stage 2B proves supplier payments, customer credit receivables, GST-split procurement, and tax-exclusive reporting", async () => {
+    const todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+
+    // 1. Purchase with GST + free units, then partial + full supplier payment settlement (TF-022)
+    await expectStatus(api("/api/vendor/suppliers/900009/payments"), 401, "unauthenticated supplier payments");
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", { token: context.tokens.customer }), 403, "customer forbidden supplier payments");
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", { token: context.tokens.vendorOperationalTwo }), 404, "cross-vendor supplier payments");
+
+    const po = await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        supplierId: 900009,
+        invoiceNumber: "STAGE2B-PO-PAY-001",
+        invoiceDate: todayIst,
+        items: [{
+          legacyId: context.legacyId,
+          batchNumber: "STAGE2B-PAY-BATCH",
+          expiryDate: isoDate(720),
+          manufacturingDate: isoDate(-90),
+          dosage: "Stage 2B tablet",
+          quantity: 4,
+          freeQuantity: 1,
+          purchasePrice: "10.00",
+          salePrice: "14.00",
+          mrp: "16.00",
+          gstPercent: 5,
+        }],
+      },
+    }), 201, "create and receive Stage 2B purchase order");
+    assert.ok(po.payload.purchaseNumber);
+
+    const beforePayables = await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+    }), 200, "load open supplier payables");
+    const openPo = beforePayables.payload.payables.find((row) => row.purchaseNumber === po.payload.purchaseNumber);
+    assert.ok(openPo, "newly received PO must appear in open supplier payables");
+    assert.equal(openPo.totalPaise, 4_200);
+    assert.equal(openPo.outstandingPaise, 4_200);
+
+    const pay1Body = {
+      purchaseOrderId: openPo.purchaseOrderId,
+      amountPaise: 2_000,
+      paymentMode: "upi",
+      referenceNumber: "UTR-STAGE2B-01",
+      paymentDate: todayIst,
+      notes: "Partial payment",
+      idempotencyKey: "stage2b-sp-part-1",
+    };
+    const pay1 = await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: pay1Body,
+    }), 201, "record partial supplier payment");
+    assert.equal(pay1.payload.replayed, false);
+    const pay1Replay = await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: pay1Body,
+    }), 200, "idempotent replay of partial supplier payment");
+    assert.equal(pay1Replay.payload.replayed, true);
+
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: openPo.purchaseOrderId,
+        amountPaise: 2_201,
+        paymentMode: "cash",
+        paymentDate: todayIst,
+        idempotencyKey: "stage2b-sp-over",
+      },
+    }), 409, "reject overpayment beyond open supplier payable");
+
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: openPo.purchaseOrderId,
+        amountPaise: 2_200,
+        paymentMode: "bank_transfer",
+        referenceNumber: "NEFT-STAGE2B-02",
+        paymentDate: todayIst,
+        idempotencyKey: "stage2b-sp-final-2",
+      },
+    }), 201, "settle remaining supplier payable");
+
+    const supplierSettled = await expectStatus(api("/api/vendor/suppliers/900009", {
+      token: context.tokens.vendor,
+    }), 200, "verify settled supplier payable balance and payment ledger entries");
+    assert.equal(supplierSettled.payload.summary.payablePaise, 0);
+    assert.equal(supplierSettled.payload.ledger.some((entry) => entry.referenceType === "supplier_payment"), true);
+
+    // 2. Customer credit POS sale -> customer & vendor receivables -> partial & full collections (TF-025)
+    await expectStatus(api("/api/vendor/pos/receivables"), 401, "unauthenticated POS receivables");
+    await expectStatus(api("/api/vendor/pos/receivables", { token: context.tokens.vendorInventoryStaff }), 403, "inventory staff forbidden POS receivables");
+    await expectStatus(api("/api/customer/receivables", { token: context.tokens.vendor }), 403, "vendor forbidden customer receivables");
+
+    const [catalog, liveCustomer] = await Promise.all([
+      expectStatus(api(`/api/vendor/pos/catalog?q=${encodeURIComponent("P4 Second OTC Fixture Medicine")}&pageSize=20`, { token: context.tokens.vendor }), 200, "catalog for Stage 2B credit POS"),
+      expectStatus(api("/api/vendor/pos/customers?q=customer%40urmed.test", { token: context.tokens.vendor }), 200, "lookup live customer for credit POS"),
+    ]);
+    const stage2bOtc = catalog.payload.products.find((product) => product.productName === "P4 Second OTC Fixture Medicine");
+    assert.ok(stage2bOtc && liveCustomer.payload.customer, "Stage 2B credit POS fixtures must resolve");
+
+    const creditSale = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "stage2b:pos:credit:001",
+        customerProfileId: liveCustomer.payload.customer.id,
+        customerName: liveCustomer.payload.customer.name,
+        customerPhone: liveCustomer.payload.customer.phone,
+        buyerGstin: "",
+        placeOfSupplyStateCode: "36",
+        paymentMode: "credit",
+        discountType: "none",
+        discountValue: 0,
+        items: [{ productId: stage2bOtc.productId, quantity: 2 }],
+      },
+    }), 201, "complete credit POS sale");
+    const creditReceipt = creditSale.payload.receipt;
+    assert.equal(creditReceipt.paymentMode, "credit");
+
+    const [custRecs, otherCustRecs] = await Promise.all([
+      expectStatus(api("/api/customer/receivables", { token: context.tokens.customer }), 200, "customer reads own open receivable"),
+      expectStatus(api("/api/customer/receivables", { token: context.tokens.customerTwo }), 200, "other customer cannot see another customer receivable"),
+    ]);
+    const openCredit = custRecs.payload.receivables.find((row) => row.offlineSaleId === creditReceipt.id);
+    assert.ok(openCredit && openCredit.outstandingPaise === creditReceipt.totalPaise);
+    assert.equal(otherCustRecs.payload.receivables.some((row) => row.offlineSaleId === creditReceipt.id), false);
+
+    const firstCollectPaise = Math.floor(creditReceipt.totalPaise / 2);
+    const secondCollectPaise = creditReceipt.totalPaise - firstCollectPaise;
+    await expectStatus(api("/api/vendor/pos/receivables", {
+      token: context.tokens.vendor,
+      json: {
+        offlineSaleId: creditReceipt.id,
+        amountPaise: firstCollectPaise,
+        paymentMode: "cash",
+        collectionDate: todayIst,
+        idempotencyKey: "stage2b-ar-part-1",
+      },
+    }), 201, "record partial cash collection on credit POS sale");
+
+    await expectStatus(api("/api/vendor/pos/receivables", {
+      token: context.tokens.vendor,
+      json: {
+        offlineSaleId: creditReceipt.id,
+        amountPaise: secondCollectPaise + 1,
+        paymentMode: "upi",
+        referenceNumber: "UTR-AR-OVER",
+        collectionDate: todayIst,
+        idempotencyKey: "stage2b-ar-over",
+      },
+    }), 409, "reject receivable over-collection");
+
+    await expectStatus(api("/api/vendor/pos/receivables", {
+      token: context.tokens.vendor,
+      json: {
+        offlineSaleId: creditReceipt.id,
+        amountPaise: secondCollectPaise,
+        paymentMode: "upi",
+        referenceNumber: "UTR-AR-STAGE2B-02",
+        collectionDate: todayIst,
+        idempotencyKey: "stage2b-ar-final-2",
+      },
+    }), 201, "settle final credit receivable via UPI");
+
+    const custAfterSettled = await expectStatus(api("/api/customer/receivables", { token: context.tokens.customer }), 200, "customer sees settled receivable balance");
+    assert.equal(custAfterSettled.payload.totalOutstandingPaise, 0);
+
+    // 3. Tax-exclusive sales report, free-stock exclusion in stock report, and mode-aware admin expense (TF-023 & TF-026)
+    await expectStatus(api("/api/admin/operations", {
+      token: context.tokens.admin,
+      json: {
+        action: "expense",
+        vendorId: null,
+        purpose: "Stage 2B courier cash float",
+        expenseHead: "Logistics",
+        amount: "15.00",
+        expenseDate: todayIst,
+        paymentMode: "cash",
+        referenceNumber: "",
+      },
+    }), 201, "post mode-aware cash admin expense");
+
+    const [salesReport, stockReport] = await Promise.all([
+      expectStatus(api(`/api/admin/reports/sales?dateFrom=${todayIst}&dateTo=${todayIst}&groupBy=date`, {
+        token: context.tokens.admin,
+      }), 200, "load tax-exclusive admin sales report"),
+      expectStatus(api("/api/admin/reports/stock?groupBy=medicine&page=1&pageSize=20", {
+        token: context.tokens.admin,
+      }), 200, "load free-unit-aware admin stock report"),
+    ]);
+    assert.equal(
+      salesReport.payload.summary.grossTaxablePaise + salesReport.payload.summary.gstCollectedPaise,
+      salesReport.payload.summary.grossSalesPaise,
+      "tax-exclusive taxable plus GST collected must equal gross invoice total",
+    );
+    assert.ok(stockReport.payload.summary.freeQuantity >= 1, "free purchase stock must track freeQuantity separately");
+  });
+
+  await scenario("Stage 2C.1 General Ledger foundation enforces CoA, periods, balance, immutability, reversal, idempotency, and RBAC", async () => {
+    await expectStatus(api("/api/vendor/gl/accounts"), 401, "unauthenticated vendor CoA read");
+    await expectStatus(api("/api/vendor/gl/accounts", { token: context.tokens.customer }), 403, "customer CoA read");
+    await expectStatus(api("/api/admin/gl/accounts", { token: context.tokens.customer }), 403, "customer admin CoA read");
+    await expectStatus(api("/api/admin/gl/accounts", { token: context.tokens.vendor }), 403, "vendor admin CoA read");
+
+    const adminCoa = await expectStatus(api("/api/admin/gl/accounts?scope=all", {
+      token: context.tokens.admin,
+    }), 200, "admin lists seeded CoA");
+    assert.equal(adminCoa.payload.accounts.length, 76);
+
+    const seededReplay = await expectStatus(api("/api/admin/gl/accounts", {
+      token: context.tokens.admin,
+      json: { action: "seed_defaults" },
+    }), 200, "idempotent CoA seed replay");
+    assert.equal(seededReplay.payload.total, 76);
+
+    await expectStatus(api("/api/admin/gl/accounts", {
+      token: context.tokens.admin,
+      json: {
+        action: "create",
+        code: "1011",
+        parentCode: "1010",
+        name: "Duplicate Counter Cash",
+        subType: "cash",
+        entityScope: "vendor",
+      },
+    }), 409, "duplicate CoA code rejected");
+
+    const customCoa = await expectStatus(api("/api/admin/gl/accounts", {
+      token: context.tokens.admin,
+      json: {
+        action: "create",
+        code: "5241",
+        parentCode: "5200",
+        name: "Integration Cloud CDN Expense",
+        subType: "tech_cdn",
+        entityScope: "both",
+      },
+    }), 201, "admin creates custom CoA sub-account");
+    context.glCustomAccountId = customCoa.payload.account.id;
+
+    // Platform period + journal posting
+    const platformPeriod = await expectStatus(api("/api/admin/gl/periods", {
+      token: context.tokens.admin,
+      json: { action: "create", entityScope: "platform", periodCode: "2026-11" },
+    }), 201, "admin creates platform accounting period");
+    assert.equal(platformPeriod.payload.period.fiscalYear, "FY2026-27");
+
+    const platformJournal = await expectStatus(api("/api/admin/gl/journals", {
+      token: context.tokens.admin,
+      json: {
+        action: "post",
+        entityScope: "platform",
+        entryDate: "2026-11-10",
+        entryType: "manual_adjustment",
+        idempotencyKey: "int-platform-je-1",
+        narration: "Platform infrastructure expense accrual",
+        source: { sourceTable: "manual_journals", sourceId: 1001, postingEvent: "integration_post" },
+        lines: [
+          { accountCode: "5241", debitPaise: 50000 },
+          { accountCode: "2012", creditPaise: 50000 },
+        ],
+      },
+    }), 201, "admin posts balanced platform journal");
+    context.glPlatformJournalId = platformJournal.payload.journalEntry.id;
+
+    // Vendor period + journal + idempotency + validation + isolation
+    const vendorCoa = await expectStatus(api("/api/vendor/gl/accounts", {
+      token: context.tokens.vendor,
+    }), 200, "vendor reads vendor-scoped active CoA");
+    assert.ok(vendorCoa.payload.accounts.some((a) => a.code === "1011"));
+
+    const vendorPeriod = await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendor,
+      json: { action: "create", periodCode: "2026-11" },
+    }), 201, "vendor opens Nov 2026 period");
+    context.glVendorPeriodId = vendorPeriod.payload.period.id;
+
+    await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendor,
+      json: { action: "create", periodCode: "2026-11" },
+    }), 409, "duplicate overlapping vendor period rejected");
+
+    // Reject unbalanced & group posting & cross-tenant vendorId override
+    await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: {
+        action: "post",
+        entryDate: "2026-11-15",
+        entryType: "manual_adjustment",
+        idempotencyKey: "int-vendor-unbal-1",
+        narration: "Unbalanced vendor entry",
+        source: { sourceTable: "manual_journals", sourceId: 2001, postingEvent: "integration_post" },
+        lines: [
+          { accountCode: "1011", debitPaise: 10000 },
+          { accountCode: "3010", creditPaise: 9000 },
+        ],
+      },
+    }), 400, "reject unbalanced vendor journal");
+
+    await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: {
+        action: "post",
+        entryDate: "2026-11-15",
+        entryType: "manual_adjustment",
+        idempotencyKey: "int-vendor-group-1",
+        narration: "Group account attempt",
+        source: { sourceTable: "manual_journals", sourceId: 2002, postingEvent: "integration_post" },
+        lines: [
+          { accountCode: "1010", debitPaise: 10000 },
+          { accountCode: "3010", creditPaise: 10000 },
+        ],
+      },
+    }), 409, "reject group header account posting");
+
+    await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: {
+        action: "post",
+        vendorId: 999999,
+        entryDate: "2026-11-15",
+        entryType: "manual_adjustment",
+        idempotencyKey: "int-vendor-cross-tenant-1",
+        narration: "Cross tenant payload attempt",
+        source: { sourceTable: "manual_journals", sourceId: 2003, postingEvent: "integration_post" },
+        lines: [
+          { accountCode: "1011", debitPaise: 10000 },
+          { accountCode: "3010", creditPaise: 10000 },
+        ],
+      },
+    }), 403, "reject cross-tenant vendorId override");
+
+    const vendorJournalBody = {
+      action: "post",
+      entryDate: "2026-11-15",
+      entryType: "system_posting",
+      idempotencyKey: "int-vendor-je-1",
+      narration: "Owner capital float cash deposit",
+      source: { sourceTable: "manual_journals", sourceId: 2004, postingEvent: "capital_float" },
+      lines: [
+        { accountCode: "1011", debitPaise: 25000 },
+        { accountCode: "3010", creditPaise: 25000 },
+      ],
+    };
+    const postedVendorJe = await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: vendorJournalBody,
+    }), 201, "vendor posts balanced journal");
+    context.glVendorJournalId = postedVendorJe.payload.journalEntry.id;
+
+    const replayVendorJe = await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: vendorJournalBody,
+    }), 200, "vendor journal idempotency replay");
+    assert.equal(replayVendorJe.payload.replayed, true);
+    assert.equal(replayVendorJe.payload.journalEntry.id, context.glVendorJournalId);
+
+    // Other operational vendor cannot inspect or reverse another vendor's journal
+    await expectStatus(api(`/api/vendor/gl/journals/${context.glVendorJournalId}`, {
+      token: context.tokens.vendorOperationalTwo,
+    }), 404, "cross-tenant vendor cannot read journal");
+    await expectStatus(api(`/api/vendor/gl/journals/${context.glVendorJournalId}/reverse`, {
+      token: context.tokens.vendorOperationalTwo,
+      json: { reason: "Cross tenant reverse attempt", idempotencyKey: "int-cross-rev-1" },
+    }), 404, "cross-tenant vendor cannot reverse journal");
+
+    // Soft-close blocks system_posting while allowing reversal
+    await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendor,
+      json: { action: "soft_close", periodId: context.glVendorPeriodId },
+    }), 200, "vendor soft-closes accounting period");
+
+    await expectStatus(api("/api/vendor/gl/journals", {
+      token: context.tokens.vendor,
+      json: {
+        action: "post",
+        entryDate: "2026-11-16",
+        entryType: "system_posting",
+        idempotencyKey: "int-vendor-soft-blocked-1",
+        narration: "System posting blocked in soft_closed period",
+        source: { sourceTable: "manual_journals", sourceId: 2005, postingEvent: "blocked" },
+        lines: [
+          { accountCode: "1011", debitPaise: 1000 },
+          { accountCode: "3010", creditPaise: 1000 },
+        ],
+      },
+    }), 409, "soft_closed rejects system_posting");
+
+    const reversedVendorJe = await expectStatus(api(`/api/vendor/gl/journals/${context.glVendorJournalId}/reverse`, {
+      token: context.tokens.vendor,
+      json: {
+        reversalDate: "2026-11-28",
+        reason: "Correction of duplicate float journal",
+        idempotencyKey: "int-vendor-rev-1",
+      },
+    }), 201, "vendor reverses posted journal inside soft_closed period");
+    context.glVendorReversalId = reversedVendorJe.payload.reversal.journalEntry.id;
+    assert.equal(reversedVendorJe.payload.reversedJournal.status, "reversed");
+
+    await expectStatus(api(`/api/vendor/gl/journals/${context.glVendorJournalId}/reverse`, {
+      token: context.tokens.vendor,
+      json: {
+        reversalDate: "2026-11-28",
+        reason: "Attempt duplicate reversal",
+        idempotencyKey: "int-vendor-rev-2",
+      },
+    }), 409, "double reversal rejected");
+
+    // Close and Stage 2C.2A protected Company Owner/Admin reopen + COD rider control checks
+    await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendor,
+      json: { action: "close", periodId: context.glVendorPeriodId },
+    }), 200, "vendor closes accounting period");
+
+    await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendor,
+      json: {
+        action: "reopen",
+        periodId: context.glVendorPeriodId,
+        reason: "Vendor owner must not reopen closed period",
+      },
+    }), 403, "vendor owner blocked from reopening closed period");
+
+    await expectStatus(api("/api/vendor/gl/periods", {
+      token: context.tokens.vendorInventoryStaff,
+      json: {
+        action: "reopen",
+        periodId: context.glVendorPeriodId,
+        reason: "Vendor staff must not reopen closed period",
+      },
+    }), 403, "vendor staff blocked from reopening closed period");
+
+    await expectStatus(api("/api/admin/gl/periods", {
+      token: context.tokens.vendor,
+      json: {
+        action: "reopen",
+        entityScope: "vendor",
+        vendorId: context.vendorId,
+        periodId: context.glVendorPeriodId,
+        reason: "Vendor calling admin route rejected",
+      },
+    }), 403, "vendor rejected on admin period reopen route");
+
+    await expectStatus(api("/api/admin/gl/periods", {
+      token: context.tokens.admin,
+      json: {
+        action: "reopen",
+        entityScope: "vendor",
+        vendorId: context.vendorId,
+        periodId: context.glVendorPeriodId,
+        reason: "bad",
+      },
+    }), 400, "admin closed period reopen requires meaningful reason");
+
+    const reopenedPeriod = await expectStatus(api("/api/admin/gl/periods", {
+      token: context.tokens.admin,
+      json: {
+        action: "reopen",
+        entityScope: "vendor",
+        vendorId: context.vendorId,
+        periodId: context.glVendorPeriodId,
+        reason: "Company Admin reopened after statutory reconciliation",
+      },
+    }), 200, "company admin reopens closed period with explicit reason");
+    assert.equal(reopenedPeriod.payload.period.status, "open");
+    assert.equal(reopenedPeriod.payload.period.reopenReason, "Company Admin reopened after statutory reconciliation");
+
+    await expectStatus(api("/api/admin/gl/periods", {
+      token: context.tokens.admin,
+      json: {
+        action: "reopen",
+        entityScope: "vendor",
+        vendorId: context.vendorId,
+        periodId: context.glVendorPeriodId,
+        reason: "Reopening already open period",
+      },
+    }), 409, "reopening already-open period conflicts cleanly");
+
+    // Stage 2C.2A: 1120 COD rider custody control enforces party_type='rider' and party_id
+    await expectStatus(api("/api/admin/gl/journals", {
+      token: context.tokens.admin,
+      json: {
+        action: "post",
+        entityScope: "platform",
+        entryDate: "2026-11-15",
+        entryType: "system_posting",
+        idempotencyKey: "int-cod-missing-rider-1",
+        narration: "COD without rider party fails",
+        source: { sourceTable: "orders", sourceId: 9901, postingEvent: "cod_custody_check" },
+        lines: [
+          { accountCode: "1120", debitPaise: 15000 },
+          { accountCode: "2200", creditPaise: 15000 },
+        ],
+      },
+    }), 400, "1120 COD rider account rejects missing rider party");
+
+    const codRiderJe = await expectStatus(api("/api/admin/gl/journals", {
+      token: context.tokens.admin,
+      json: {
+        action: "post",
+        entityScope: "platform",
+        entryDate: "2026-11-15",
+        entryType: "system_posting",
+        idempotencyKey: "int-cod-valid-rider-1",
+        narration: "COD custody test with delivery agent party",
+        source: { sourceTable: "orders", sourceId: 9902, postingEvent: "cod_custody_check" },
+        lines: [
+          { accountCode: "1120", debitPaise: 15000, partyType: "rider", partyId: 1 },
+          { accountCode: "2200", creditPaise: 15000, partyType: "platform" },
+        ],
+      },
+    }), 201, "1120 COD rider account accepts valid rider party");
+    assert.equal(codRiderJe.payload.lines[0].partyType, "rider");
+    assert.equal(codRiderJe.payload.lines[0].partyId, 1);
+
+    // Reverse synthetic Stage 2C.1 test entry so rider 1 starts Stage 2C.2D with zero 1120 custody balance
+    await expectStatus(api(`/api/admin/gl/journals/${codRiderJe.payload.journalEntry.id}/reverse`, {
+      token: context.tokens.admin,
+      json: {
+        reversalDate: "2026-11-15",
+        idempotencyKey: "int-cod-valid-rider-rev-1",
+        reason: "Clear Stage 2C.1 synthetic 1120 smoke entry before live Stage 2C.2D tests",
+      },
+    }), 201, "reverse synthetic Stage 2C.1 rider custody journal");
+
+    const vendorAudit = await expectStatus(api("/api/vendor/gl/audit", {
+      token: context.tokens.vendor,
+    }), 200, "vendor reads accounting audit log");
+    assert.ok(vendorAudit.payload.events.some((e) => e.action === "period.reopened"));
+    assert.ok(vendorAudit.payload.events.some((e) => e.action === "journal.reversed"));
+  });
+
+  await scenario("Stage 2C.2F Phase 0: opening_balance_schedule RBAC and partial-receipt supplier payment cap", async () => {
+    const todayIst = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7\n%URMed Phase 0 Opening Schedule\n%%EOF\n");
+    const buildScheduleForm = () => {
+      const form = new FormData();
+      form.set("purpose", "opening_balance_schedule");
+      form.set("file", new File([pdfBytes], "ca-opening-schedule.pdf", { type: "application/pdf" }));
+      return form;
+    };
+
+    await expectStatus(api("/api/documents", { token: context.tokens.vendor, body: buildScheduleForm() }), 403, "vendor cannot upload opening_balance_schedule");
+    await expectStatus(api("/api/documents", { token: context.tokens.customer, body: buildScheduleForm() }), 403, "customer cannot upload opening_balance_schedule");
+    await expectStatus(api("/api/documents", { token: context.tokens.delivery, body: buildScheduleForm() }), 403, "delivery cannot upload opening_balance_schedule");
+
+    const adminUpload = await expectStatus(api("/api/documents", {
+      token: context.tokens.admin,
+      body: buildScheduleForm(),
+    }), 201, "admin uploads valid PDF opening_balance_schedule");
+    context.stage1cR2Objects = (context.stage1cR2Objects ?? 0) + 1;
+    const obDocId = adminUpload.payload.document.id;
+
+    await expectStatus(api(`/api/documents/${obDocId}`, { token: context.tokens.admin }), 200, "admin downloads opening_balance_schedule");
+    await expectStatus(api(`/api/documents/${obDocId}`, { token: context.tokens.vendor }), 404, "vendor cannot download opening_balance_schedule");
+    await expectStatus(api(`/api/documents/${obDocId}`, { token: context.tokens.customer }), 404, "customer cannot download opening_balance_schedule");
+
+    const partialPo = await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "draft",
+        supplierId: 900009,
+        invoiceNumber: "PHASE0-PARTIAL-001",
+        invoiceDate: todayIst,
+        items: [{
+          legacyId: context.legacyId,
+          batchNumber: "PHASE0-PART-B1",
+          expiryDate: isoDate(720),
+          quantity: 4,
+          freeQuantity: 0,
+          purchasePrice: "10.00",
+          salePrice: "14.00",
+          mrp: "16.00",
+          gstPercent: 5,
+        }],
+      },
+    }), 201, "create draft PO for partial-receipt payment cap test");
+    await expectStatus(api(`/api/purchases/${partialPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: { action: "approve" },
+    }), 200, "approve draft PO");
+    const poDetail = await expectStatus(api(`/api/purchases/${partialPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+    }), 200, "load PO item for partial receive");
+    const itemId = poDetail.payload.purchase.items[0].id;
+
+    await expectStatus(api(`/api/purchases/${partialPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: {
+        action: "receive",
+        receivedOn: todayIst,
+        idempotencyKey: "int-phase0-part-rec-1",
+        items: [{ purchaseOrderItemId: itemId, quantity: 2, freeQuantity: 0 }],
+      },
+    }), 200, "receive 2 of 4 paid units");
+
+    const payables1 = await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+    }), 200, "list partial receipt payables");
+    const partRow = payables1.payload.payables.find((r) => r.purchaseOrderId === partialPo.payload.purchaseOrderId);
+    assert.equal(partRow.totalPaise, 4_200);
+    assert.equal(partRow.receivedPaise, 2_100);
+    assert.equal(partRow.outstandingPaise, 2_100);
+
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: partialPo.payload.purchaseOrderId,
+        amountPaise: 2_101,
+        paymentMode: "cash",
+        paymentDate: todayIst,
+        idempotencyKey: "int-phase0-part-over",
+      },
+    }), 409, "block supplier payment exceeding received receipt");
+
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: partialPo.payload.purchaseOrderId,
+        amountPaise: 2_100,
+        paymentMode: "cash",
+        paymentDate: todayIst,
+        idempotencyKey: "int-phase0-part-pay-1",
+      },
+    }), 201, "settle first partial receipt");
+
+    await expectStatus(api(`/api/purchases/${partialPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: {
+        action: "receive",
+        receivedOn: todayIst,
+        idempotencyKey: "int-phase0-part-rec-2",
+        items: [{ purchaseOrderItemId: itemId, quantity: 2, freeQuantity: 0 }],
+      },
+    }), 200, "receive remaining 2 paid units");
+
+    await expectStatus(api("/api/vendor/suppliers/900009/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: partialPo.payload.purchaseOrderId,
+        amountPaise: 2_100,
+        paymentMode: "cash",
+        paymentDate: todayIst,
+        idempotencyKey: "int-phase0-part-pay-2",
+      },
+    }), 201, "settle final partial receipt");
+  });
+
+  await scenario("Stage 2C.2B: HTTP procurement -> GL cutover integration with intrastate/interstate GST, returns, payments & payable reconciliation", async () => {
+    const glSetup = await setupStage2c2b(context.vendorId);
+    context.stage2c2bLedgerBefore = glSetup.ledgerEntriesBefore;
+
+    // 1. Draft PO & Approval emit 0 GL journals
+    const intraPo = await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "draft",
+        supplierId: 900101,
+        invoiceNumber: "GL2B-INTRA-001",
+        invoiceDate: glSetup.istToday,
+        items: [{
+          legacyId: context.legacyId,
+          batchNumber: "GL2B-INTRA-B1",
+          expiryDate: "2029-12-31",
+          quantity: 10,
+          freeQuantity: 2,
+          purchasePrice: "100.00",
+          salePrice: "140.00",
+          mrp: "150.00",
+          gstPercent: 12,
+        }],
+      },
+    }), 201, "create intrastate draft PO in GL cutover mode");
+    await expectStatus(api(`/api/purchases/${intraPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: { action: "approve" },
+    }), 200, "approve intrastate draft PO");
+
+    const intraPoDetail = await expectStatus(api(`/api/purchases/${intraPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+    }), 200, "load approved intrastate PO");
+    const intraItemId = intraPoDetail.payload.purchase.items[0].id;
+
+    // 2. GRN receive with idempotency key + replay
+    await expectStatus(api(`/api/purchases/${intraPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: {
+        action: "receive",
+        receivedOn: glSetup.istToday,
+        idempotencyKey: "int-grn-intra-1",
+        items: [{ purchaseOrderItemId: intraItemId, quantity: 10, freeQuantity: 2 }],
+      },
+    }), 200, "receive intrastate GRN to GL");
+    await expectStatus(api(`/api/purchases/${intraPo.payload.purchaseOrderId}`, {
+      token: context.tokens.vendor,
+      json: {
+        action: "receive",
+        receivedOn: glSetup.istToday,
+        idempotencyKey: "int-grn-intra-1",
+        items: [{ purchaseOrderItemId: intraItemId, quantity: 10, freeQuantity: 2 }],
+      },
+    }), 200, "idempotent replay of intrastate GRN");
+
+    // 3. Supplier without GSTIN rejected on taxable immediate_receipt without fabricating GST
+    await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "immediate_receipt",
+        supplierId: 900009,
+        invoiceNumber: "GL2B-NOGST-001",
+        invoiceDate: glSetup.istToday,
+        items: [{
+          legacyId: context.legacyId,
+          batchNumber: "GL2B-NOGST-B1",
+          expiryDate: "2029-12-31",
+          quantity: 2,
+          freeQuantity: 0,
+          purchasePrice: "100.00",
+          salePrice: "140.00",
+          mrp: "150.00",
+          gstPercent: 12,
+        }],
+      },
+    }), 409, "missing supplier GSTIN rejected without GST fabrication in GL mode");
+
+    // 4. Interstate immediate_receipt PO -> IGST 1523 (₹40000 taxable + ₹2000 IGST = ₹42000)
+    await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "immediate_receipt",
+        supplierId: 900102,
+        invoiceNumber: "GL2B-INTER-001",
+        invoiceDate: glSetup.istToday,
+        items: [{
+          legacyId: context.legacyId,
+          batchNumber: "GL2B-INTER-B1",
+          expiryDate: "2029-12-31",
+          quantity: 4,
+          freeQuantity: 0,
+          purchasePrice: "100.00",
+          salePrice: "140.00",
+          mrp: "150.00",
+          gstPercent: 5,
+        }],
+      },
+    }), 201, "interstate GRN posts IGST 1523 to GL");
+
+    // 5. Partial Supplier Return on intrastate item (2 paid + 1 free = 20000p taxable + 2400p GST = 22400p)
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "supplier_return",
+        purchaseOrderItemId: intraItemId,
+        quantity: 2,
+        freeQuantity: 1,
+        reason: "Stage 2C.2B HTTP supplier return",
+        idempotencyKey: "int-sret-intra-1",
+      },
+    }), 201, "supplier return posts debit note to GL");
+
+    // 6. Supplier Payment on intrastate PO (net payable = 112000 - 22400 = 89600p)
+    await expectStatus(api("/api/vendor/suppliers/900101/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: intraPo.payload.purchaseOrderId,
+        amountPaise: 90000,
+        paymentMode: "upi",
+        paymentDate: glSetup.istToday,
+        referenceNumber: "UPI-OVER",
+        idempotencyKey: "int-spay-over-1",
+      },
+    }), 409, "supplier overpayment blocked in GL mode");
+    await expectStatus(api("/api/vendor/suppliers/900101/payments", {
+      token: context.tokens.vendor,
+      json: {
+        purchaseOrderId: intraPo.payload.purchaseOrderId,
+        amountPaise: 50000,
+        paymentMode: "upi",
+        paymentDate: glSetup.istToday,
+        referenceNumber: "UPI-GL-500",
+        idempotencyKey: "int-spay-intra-1",
+      },
+    }), 201, "supplier partial payment posts 2011 vs 1013 to GL");
+
+    // 7. /api/vendor/suppliers/[id] reflects net GL payable 89600 - 50000 = 39600p
+    const supplierSummary = await expectStatus(api("/api/vendor/suppliers/900101", {
+      token: context.tokens.vendor,
+    }), 200, "load vendor supplier detail including GL 2011 balance");
+    assert.equal(supplierSummary.payload.summary.payablePaise, 39600);
+    assert.ok(supplierSummary.payload.ledger.some((row) => row.accountCode === "2011"));
+  });
+
+  await scenario("Stage 2C.2C: HTTP POS sale, partial return, counter refund payout, adjustment & opening-stock gate in GL mode", async () => {
+    const glToday = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+
+    // 1. Direct POST /api/inventory with quantity > 0 is blocked (409) in GL mode to prevent unledgered 1310 drift
+    await expectStatus(api("/api/inventory", {
+      token: context.tokens.vendor,
+      json: {
+        legacyId: context.legacyId,
+        batchNumber: "GL2C-BLOCKED-OPEN",
+        expiryDate: "2029-12-31",
+        purchasePrice: "100.00",
+        salePrice: "140.00",
+        quantity: 2,
+        gstPercent: 12,
+      },
+    }), 409, "direct opening stock with quantity > 0 rejected in GL mode");
+
+    // Counter POS cash sale on Stage 2C.2B product (2 units)
+    const invBeforePos = await inventoryMine();
+    const gl2bRow = invBeforePos.payload.inventory.find((r) => r.batchNumber === "GL2B-INTRA-B1");
+    assert.ok(gl2bRow, "GL2B-INTRA-B1 batch must exist for Stage 2C.2C POS test");
+    const catalogRes = await expectStatus(api(`/api/vendor/pos/catalog?q=${encodeURIComponent(gl2bRow.productName)}&pageSize=20`, {
+      token: context.tokens.vendor,
+    }), 200, "load POS product for Stage 2C.2C");
+    const posProduct = catalogRes.payload.products.find((entry) => entry.productName === gl2bRow.productName);
+    assert.ok(posProduct, "Stage 2C.2C POS product must exist in catalog");
+    const posRes = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "int-2c2c-pos-1",
+        customerName: "Stage 2C.2C Walk-in",
+        customerPhone: "",
+        buyerGstin: "",
+        paymentMode: "cash",
+        placeOfSupplyStateCode: "36",
+        items: [{ productId: posProduct.productId, quantity: 2 }],
+      },
+    }), 201, "complete counter POS sale in GL mode");
+    const posSaleId = posRes.payload.receipt.id;
+    const soldLine = posRes.payload.receipt.lines[0];
+    const soldInventory = invBeforePos.payload.inventory.find((r) => r.batchNumber === soldLine.batchNumber);
+    assert.ok(posSaleId > 0);
+    assert.ok(soldInventory && soldInventory.id > 0);
+    const soldInventoryId = soldInventory.id;
+
+    // Partial POS sales return (1 unit sealed) -> 4220 + 2310/2320 Dr / 2120 Cr + 1310 Dr / 5011 Cr
+    const retRes = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "return",
+        sourceType: "offline",
+        sourceId: posSaleId,
+        inventoryId: soldInventoryId,
+        quantity: 1,
+        condition: "sealed",
+        reason: "Stage 2C.2C partial return test",
+        idempotencyKey: "int-2c2c-ret-1",
+      },
+    }), 201, "record partial POS sales return to GL");
+
+    // Counter refund payout -> settles 2120 Dr / 1011 Cr
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "refund_payout",
+        salesReturnId: retRes.payload.returnId,
+        amountPaise: retRes.payload.refundPaise,
+        paymentMode: "cash",
+        payoutDate: glToday,
+        notes: "Counter cash refund settlement",
+        idempotencyKey: "int-2c2c-rpout-1",
+      },
+    }), 201, "settle counter refund payout in GL mode");
+
+    // Over-payout beyond refundPaise must be rejected (409)
+    await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "refund_payout",
+        salesReturnId: retRes.payload.returnId,
+        amountPaise: 1,
+        paymentMode: "cash",
+        payoutDate: glToday,
+        notes: "Duplicate excess payout",
+        idempotencyKey: "int-2c2c-rpout-over",
+      },
+    }), 409, "reject refund payout beyond remaining 2120 balance");
+
+    // Manual inventory shrinkage adjustment on that batch (-1 unit)
+    const invNow = await inventoryMine();
+    const targetBatch = inventoryRow(invNow.payload, soldInventoryId);
+    await expectStatus(api("/api/vendor/inventory-reconciliation", {
+      token: context.tokens.vendor,
+      json: {
+        action: "adjust",
+        inventoryId: soldInventoryId,
+        expectedQuantity: targetBatch.quantity,
+        quantityDelta: -1,
+        reasonCode: "damage",
+        notes: "Stage 2C.2C damaged strip",
+        idempotencyKey: "int-2c2c-adj-1",
+      },
+    }), 201, "manual shrinkage adjustment posts 5110/1310 to GL");
+
+    // 5. Credit POS sale + Customer Receivable collection via POST /api/vendor/pos/receivables
+    const liveCustRes = await expectStatus(api("/api/vendor/pos/customers?q=customer%40urmed.test", {
+      token: context.tokens.vendor,
+    }), 200, "lookup customer for Stage 2C.2C GL credit POS");
+    const glCust = liveCustRes.payload.customer;
+    assert.ok(glCust && glCust.id > 0);
+    const creditPosRes = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "int-2c2c-credit-pos-1",
+        paymentMode: "credit",
+        customerProfileId: glCust.id,
+        placeOfSupplyStateCode: "36",
+        items: [{ productId: posProduct.productId, quantity: 1 }],
+      },
+    }), 201, "credit counter POS sale posts 1210/4120/23xx/5011/1310 to GL");
+    const creditSaleId = creditPosRes.payload.receipt.id;
+    const creditTotal = creditPosRes.payload.receipt.totalPaise;
+    await expectStatus(api("/api/vendor/pos/receivables", {
+      token: context.tokens.vendor,
+      json: {
+        offlineSaleId: creditSaleId,
+        amountPaise: creditTotal,
+        paymentMode: "upi",
+        referenceNumber: "UTR-2C2C-AR-1",
+        collectionDate: glToday,
+        idempotencyKey: "int-2c2c-ar-col-1",
+      },
+    }), 201, "collect customer credit receivable through /api/vendor/pos/receivables in GL mode");
+
+    // 6. Online prepaid order: verify capture (1110/2110) -> deliver (2110/4110/GST/COGS) -> linked return + refund (2120/1110)
+    const glOnline1 = await createOnlineOrder(2, soldInventoryId);
+    const glOrd1Id = glOnline1.payload.order.id;
+    const glOrd1Total = glOnline1.payload.order.totalPaise;
+    const glRzp1 = await expectStatus(api("/api/payments/razorpay/order", {
+      token: context.tokens.customer,
+      json: { orderId: glOrd1Id },
+    }), 200, "create Razorpay order for Stage 2C.2C online delivery");
+    const glPay1Id = `pay_p009_success_${glOrd1Id}_${glOrd1Total}`;
+    await expectStatus(api("/api/payments/razorpay/verify", {
+      token: context.tokens.customer,
+      json: {
+        razorpay_order_id: glRzp1.payload.id,
+        razorpay_payment_id: glPay1Id,
+        razorpay_signature: signed(razorpaySecret, `${glRzp1.payload.id}|${glPay1Id}`),
+      },
+    }), 200, "capture online order payment via /api/payments/razorpay/verify in GL mode");
+
+    for (const st of ["confirmed", "packed", "ready_for_pickup", "delivered"]) {
+      await expectStatus(api(`/api/orders/${glOrd1Id}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status: st, note: `Stage 2C.2C prepaid order ${st}` },
+      }), 200, `advance Stage 2C.2C prepaid order to ${st}`);
+    }
+
+    // Standalone goodwill refund without salesReturnId MUST fail closed (409) in GL mode
+    await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendor,
+      json: { orderId: glOrd1Id, amountPaise: 500, reason: "Standalone goodwill blocked OD-06" },
+    }), 409, "standalone post-delivery goodwill refund blocked in GL mode");
+
+    // Linked online item return + Razorpay refund + signed webhook settlement
+    const glOrd1Detail = await expectStatus(api(`/api/customer/orders/${glOrd1Id}`, {
+      token: context.tokens.customer,
+    }), 200, "load delivered GL online order item");
+    const glOrd1InvId = glOrd1Detail.payload.order.items[0]?.inventoryId ?? soldInventoryId;
+    const glOnlineRet = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "return",
+        sourceType: "online",
+        sourceId: glOrd1Id,
+        inventoryId: glOrd1InvId,
+        quantity: 1,
+        condition: "sealed",
+        reason: "Stage 2C.2C online linked return",
+        idempotencyKey: "int-2c2c-online-ret-1",
+      },
+    }), 201, "record online sales return in GL mode");
+    const glLinkedRf = await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.vendor,
+      json: {
+        orderId: glOrd1Id,
+        amountPaise: glOnlineRet.payload.refundPaise,
+        salesReturnId: glOnlineRet.payload.returnId,
+        idempotencyKey: "int-2c2c-linked-rf-1",
+        reason: "Linked refund for online return",
+      },
+    }), 202, "initiate linked Razorpay refund in GL mode");
+    const glLinkedWebhook = JSON.stringify({
+      event: "refund.processed",
+      payload: {
+        payment: { entity: { id: glPay1Id, order_id: glRzp1.payload.id, amount: glOrd1Total, currency: "INR", status: "captured" } },
+        refund: { entity: { id: glLinkedRf.payload.refund.providerRefundId, payment_id: glPay1Id, amount: glOnlineRet.payload.refundPaise, currency: "INR", status: "processed" } },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: glLinkedWebhook,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, glLinkedWebhook) },
+    }), 200, "settle linked GL Razorpay refund via webhook (2120 -> 1110)");
+
+    // 7. Pre-delivery online cancellation & provider refund (2110 -> 1110)
+    const glOnline2 = await createOnlineOrder(1, soldInventoryId);
+    const glOrd2Id = glOnline2.payload.order.id;
+    const glOrd2Total = glOnline2.payload.order.totalPaise;
+    const glRzp2 = await expectStatus(api("/api/payments/razorpay/order", {
+      token: context.tokens.customer,
+      json: { orderId: glOrd2Id },
+    }), 200, "create Razorpay order for Stage 2C.2C pre-delivery cancel");
+    const glPay2Id = `pay_p009_success_${glOrd2Id}_${glOrd2Total}`;
+    await expectStatus(api("/api/payments/razorpay/verify", {
+      token: context.tokens.customer,
+      json: {
+        razorpay_order_id: glRzp2.payload.id,
+        razorpay_payment_id: glPay2Id,
+        razorpay_signature: signed(razorpaySecret, `${glRzp2.payload.id}|${glPay2Id}`),
+      },
+    }), 200, "capture Stage 2C.2C cancel test order payment");
+    const glCancelRf = await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.customer,
+      json: {
+        orderId: glOrd2Id,
+        reason: "Customer cancelled prepaid order before acceptance",
+      },
+    }), 202, "initiate pre-delivery cancellation refund in GL mode");
+    const glCancelWebhook = JSON.stringify({
+      event: "refund.processed",
+      payload: {
+        payment: { entity: { id: glPay2Id, order_id: glRzp2.payload.id, amount: glOrd2Total, currency: "INR", status: "captured" } },
+        refund: { entity: { id: glCancelRf.payload.refund.providerRefundId, payment_id: glPay2Id, amount: glOrd2Total, currency: "INR", status: "processed" } },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: glCancelWebhook,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, glCancelWebhook) },
+    }), 200, "settle pre-delivery cancellation refund via webhook (2110 -> 1110)");
+
+    // 8. GL-mode COD pickup delivery routes directly to vendor 1011 (`COD-OD-01`) and enforces exact full cash collection (`COD-OD-02`)
+    const glCod = await expectStatus(api("/api/orders", {
+      token: context.tokens.customer,
+      json: {
+        items: [{ inventoryId: soldInventoryId, quantity: 1 }],
+        paymentMethod: "cod",
+        deliveryMethod: "pickup",
+        placeOfSupplyStateCode: "36",
+        customerAddressId: context.customerAddressId,
+      },
+    }), 201, "create Stage 2C.2C COD pickup order");
+    context.glCodOrderId = glCod.payload.order.id;
+    const glCodTotal = glCod.payload.order.totalPaise;
+    for (const st of ["confirmed", "packed", "ready_for_pickup"]) {
+      await expectStatus(api(`/api/orders/${context.glCodOrderId}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status: st, note: `Stage 2C.2C COD ${st}` },
+      }), 200, `advance COD order to ${st}`);
+    }
+    await expectStatus(api(`/api/orders/${context.glCodOrderId}/tracking`, {
+      token: context.tokens.vendor,
+      json: { status: "delivered", note: "Attempt COD delivery without confirmation" },
+    }), 400, "GL-mode COD delivery without cash confirmation fails closed with HTTP 400");
+    await expectStatus(api(`/api/orders/${context.glCodOrderId}/tracking`, {
+      token: context.tokens.vendor,
+      json: {
+        status: "delivered",
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: glCodTotal - 1 },
+        note: "Attempt short COD cash collection",
+      },
+    }), 409, "GL-mode short COD collection fails closed with HTTP 409 (COD-OD-02)");
+    const glCodDeliv = await expectStatus(api(`/api/orders/${context.glCodOrderId}/tracking`, {
+      token: context.tokens.vendor,
+      json: {
+        status: "delivered",
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: glCodTotal },
+        note: "Exact COD cash collected at pickup counter",
+      },
+    }), 200, "GL-mode pickup COD delivery succeeds with exact cash confirmation (Dr 1011, payment_status=paid)");
+    assert.equal(glCodDeliv.payload.paymentStatus, "paid");
+    assert.equal(glCodDeliv.payload.status, "delivered");
+  });
+
+  await scenario("Stage 2C.2C Remediation: HTTP mixed paid/free reservation concurrency & credit return/collection concurrency", async () => {
+    const glToday = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+
+    // 1. Create a fresh mixed paid+free batch (2 paid @ ₹100 + 2 free @ ₹0 = 4 units total) on legacyId 900011 via real HTTP procurement
+    await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "immediate_receipt",
+        supplierId: 900101,
+        invoiceNumber: "GL2C-MIX-PO-1",
+        invoiceDate: glToday,
+        items: [{
+          legacyId: 900011,
+          batchNumber: "GL2C-MIX-RACE",
+          expiryDate: "2028-06-30",
+          quantity: 2,
+          freeQuantity: 2,
+          purchasePrice: "100.00",
+          salePrice: "200.00",
+          mrp: "220.00",
+          gstPercent: 12,
+        }],
+      },
+    }), 201, "create mixed paid+free GL batch via HTTP immediate_receipt");
+
+    const invAfterMix = await inventoryMine();
+    const mixBatch = invAfterMix.payload.inventory.find((r) => r.batchNumber === "GL2C-MIX-RACE");
+    assert.ok(mixBatch && mixBatch.id > 0, "GL2C-MIX-RACE batch must exist");
+    context.glConMixInvId = mixBatch.id;
+
+    // Submit two concurrent unpaid online order requests of 3 units each against the 4-unit (2 paid + 2 free) batch
+    const mixRace = await Promise.allSettled([
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: mixBatch.id, quantity: 3 }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }),
+      api("/api/orders", {
+        token: context.tokens.customerTwo,
+        json: {
+          items: [{ inventoryId: mixBatch.id, quantity: 3 }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: 900011,
+        },
+      }),
+    ]);
+    assert.equal(mixRace.every((r) => r.status === "fulfilled"), true);
+    const raceResponses = mixRace.map((r) => r.value);
+    const winners = raceResponses.filter((r) => r.status === 201);
+    const losers = raceResponses.filter((r) => r.status === 409);
+    assert.equal(winners.length, 1, `Expected exactly 1 winning concurrent reservation, got statuses: ${raceResponses.map((r) => r.status)}`);
+    assert.equal(losers.length, 1, `Expected exactly 1 409 conflict on concurrent reservation, got statuses: ${raceResponses.map((r) => r.status)}`);
+
+    const winningOrder = winners[0].payload.order;
+    const winningToken = raceResponses[0].status === 201 ? context.tokens.customer : context.tokens.customerTwo;
+    context.glConWinOrderId = winningOrder.id;
+
+    // Subsequent order can cleanly reserve the remaining 1 free unit (0 paid + 1 free)
+    const subRes = await expectStatus(api("/api/orders", {
+      token: context.tokens.customer,
+      json: {
+        items: [{ inventoryId: mixBatch.id, quantity: 1 }],
+        paymentMethod: "online",
+        deliveryMethod: "pickup",
+        placeOfSupplyStateCode: "36",
+        customerAddressId: context.customerAddressId,
+      },
+    }), 201, "reserve remaining 1 free unit after concurrent race");
+    context.glConSubOrderId = subRes.payload.order.id;
+
+    // No further units can be reserved (all 4 reserved)
+    await expectStatus(api("/api/orders", {
+      token: context.tokens.customerTwo,
+      json: {
+        items: [{ inventoryId: mixBatch.id, quantity: 1 }],
+        paymentMethod: "online",
+        deliveryMethod: "pickup",
+        placeOfSupplyStateCode: "36",
+        customerAddressId: 900011,
+      },
+    }), 409, "reject reservation once paid and free capacity are exhausted");
+
+    // Capture payment for winning order + idempotent duplicate verification replay (2 paid + 1 free committed, cost=20000)
+    const winRzp = await expectStatus(api("/api/payments/razorpay/order", {
+      token: winningToken,
+      json: { orderId: winningOrder.id },
+    }), 200, "create Razorpay order for winning mixed reservation");
+    const winPayId = `pay_p009_success_${winningOrder.id}_${winningOrder.totalPaise}`;
+    const winVerifyBody = {
+      razorpay_order_id: winRzp.payload.id,
+      razorpay_payment_id: winPayId,
+      razorpay_signature: signed(razorpaySecret, `${winRzp.payload.id}|${winPayId}`),
+    };
+    const cap1 = await expectStatus(api("/api/payments/razorpay/verify", {
+      token: winningToken,
+      json: winVerifyBody,
+    }), 200, "capture winning mixed reservation payment");
+    assert.equal(cap1.payload.duplicate, false);
+    const cap2 = await expectStatus(api("/api/payments/razorpay/verify", {
+      token: winningToken,
+      json: winVerifyBody,
+    }), 200, "idempotent duplicate verify replay does not double-commit stock or journals");
+    assert.equal(cap2.payload.duplicate, true);
+
+    // Cancel subsequent unpaid reservation (1 free unit) + duplicate cancel is idempotent without double-releasing stock
+    await expectStatus(api(`/api/orders/${context.glConSubOrderId}/tracking`, {
+      token: context.tokens.customer,
+      json: { status: "cancelled", note: "Release unpaid 1 free unit" },
+    }), 200, "cancel unpaid 1-free-unit reservation");
+    const dupCancel = await expectStatus(api(`/api/orders/${context.glConSubOrderId}/tracking`, {
+      token: context.tokens.customer,
+      json: { status: "cancelled", note: "Duplicate cancel release rejected" },
+    }), 200, "duplicate cancellation is idempotent without double-releasing free stock");
+    assert.equal(dupCancel.payload.updated, false);
+    assert.equal(dupCancel.payload.unchanged, true);
+
+    // Deliver winning mixed order -> posts exact 20000 paise COGS (2 paid @ 10000 + 1 free @ 0) to GL 5011/1310
+    for (const st of ["confirmed", "packed", "ready_for_pickup", "delivered"]) {
+      await expectStatus(api(`/api/orders/${winningOrder.id}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status: st, note: `Mixed reservation order ${st}` },
+      }), 200, `advance mixed reservation order to ${st}`);
+    }
+
+    // 2. Concurrent credit POS return vs collection & concurrent returns on different items via HTTP
+    await expectStatus(api("/api/purchases", {
+      token: context.tokens.vendor,
+      json: {
+        workflow: "immediate_receipt",
+        supplierId: 900101,
+        invoiceNumber: "GL2C-AR-PO-1",
+        invoiceDate: glToday,
+        items: [
+          {
+            legacyId: 900012,
+            batchNumber: "GL2C-AR-A",
+            expiryDate: "2027-06-30",
+            quantity: 4,
+            freeQuantity: 0,
+            purchasePrice: "100.00",
+            salePrice: "200.00",
+            mrp: "220.00",
+            gstPercent: 12,
+          },
+          {
+            legacyId: 900032,
+            batchNumber: "GL2C-AR-B",
+            expiryDate: "2027-06-30",
+            quantity: 4,
+            freeQuantity: 0,
+            purchasePrice: "50.00",
+            salePrice: "100.00",
+            mrp: "120.00",
+            gstPercent: 12,
+          },
+        ],
+      },
+    }), 201, "create dedicated AR concurrency inventory batches via HTTP");
+
+    const invAr = await inventoryMine();
+    const arBatchA = invAr.payload.inventory.find((r) => r.batchNumber === "GL2C-AR-A");
+    const arBatchB = invAr.payload.inventory.find((r) => r.batchNumber === "GL2C-AR-B");
+    assert.ok(arBatchA && arBatchB, "AR batches must exist");
+    const liveCust = (await expectStatus(api("/api/vendor/pos/customers?q=customer%40urmed.test", {
+      token: context.tokens.vendor,
+    }), 200, "lookup customer for AR concurrency tests")).payload.customer;
+
+    // 2A: Concurrent full return vs full collection on Credit Sale 1
+    const arSale1Res = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "int-2c2c-con-ar-sale-1",
+        paymentMode: "credit",
+        customerProfileId: liveCust.id,
+        placeOfSupplyStateCode: "36",
+        items: [{ productId: arBatchA.productId, quantity: 2 }],
+      },
+    }), 201, "create Credit Sale 1 for HTTP return vs collection concurrency");
+    const sale1Id = arSale1Res.payload.receipt.id;
+    const sale1Total = arSale1Res.payload.receipt.totalPaise;
+    context.glConCreditSale1Id = sale1Id;
+
+    const arRace1 = await Promise.allSettled([
+      api("/api/vendor/operations", {
+        token: context.tokens.vendor,
+        json: {
+          action: "return",
+          sourceType: "offline",
+          sourceId: sale1Id,
+          inventoryId: arBatchA.id,
+          quantity: 2,
+          condition: "sealed",
+          reason: "HTTP concurrent full credit return vs collection",
+          idempotencyKey: "int-2c2c-con-ret-1",
+        },
+      }),
+      api("/api/vendor/pos/receivables", {
+        token: context.tokens.vendor,
+        json: {
+          offlineSaleId: sale1Id,
+          amountPaise: sale1Total,
+          paymentMode: "cash",
+          collectionDate: glToday,
+          idempotencyKey: "int-2c2c-con-col-1",
+        },
+      }),
+    ]);
+    assert.equal(arRace1.every((r) => r.status === "fulfilled"), true);
+    const [retResp1, colResp1] = arRace1.map((r) => r.value);
+    assert.ok(
+      (retResp1.status === 201 && colResp1.status === 409)
+      || (colResp1.status === 201 && retResp1.status === 409)
+      || (colResp1.status === 201 && retResp1.status === 201 && retResp1.payload.receivableOffsetPaise === 0),
+      `Unexpected return vs collection outcomes: return=${retResp1.status}, collection=${colResp1.status}`,
+    );
+
+    // Retry winner idempotently (no duplicate financial postings) and settle any 2120 refund credit if return ran after collection
+    if (retResp1.status === 201) {
+      const retReplay = await expectStatus(api("/api/vendor/operations", {
+        token: context.tokens.vendor,
+        json: {
+          action: "return",
+          sourceType: "offline",
+          sourceId: sale1Id,
+          inventoryId: arBatchA.id,
+          quantity: 2,
+          condition: "sealed",
+          reason: "HTTP concurrent full credit return vs collection",
+          idempotencyKey: "int-2c2c-con-ret-1",
+        },
+      }), 201, "idempotent replay of winning credit return");
+      assert.equal(retReplay.payload.replayed, true);
+      const excessPayable1 = retResp1.payload.refundPaise - Number(retResp1.payload.receivableOffsetPaise ?? 0);
+      if (excessPayable1 > 0) {
+        await expectStatus(api("/api/vendor/operations", {
+          token: context.tokens.vendor,
+          json: {
+            action: "refund_payout",
+            salesReturnId: retResp1.payload.returnId,
+            amountPaise: excessPayable1,
+            paymentMode: "cash",
+            payoutDate: glToday,
+            notes: "Settle excess 2120 after concurrent return",
+            idempotencyKey: "int-2c2c-con-rpout-1",
+          },
+        }), 201, "settle 2120 balance created by post-collection credit return");
+      }
+    }
+    if (colResp1.status === 201) {
+      const colReplay = await expectStatus(api("/api/vendor/pos/receivables", {
+        token: context.tokens.vendor,
+        json: {
+          offlineSaleId: sale1Id,
+          amountPaise: sale1Total,
+          paymentMode: "cash",
+          collectionDate: glToday,
+          idempotencyKey: "int-2c2c-con-col-1",
+        },
+      }), 200, "idempotent replay of winning credit collection");
+      assert.equal(colReplay.payload.replayed, true);
+    }
+
+    // 2B: Concurrent returns on two different items of Credit Sale 2 after partial collection
+    const arSale2Res = await expectStatus(api("/api/vendor/pos/sales", {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "int-2c2c-con-ar-sale-2",
+        paymentMode: "credit",
+        customerProfileId: liveCust.id,
+        placeOfSupplyStateCode: "36",
+        items: [
+          { productId: arBatchA.productId, quantity: 1 },
+          { productId: arBatchB.productId, quantity: 1 },
+        ],
+      },
+    }), 201, "create 2-item Credit Sale 2 for different-item concurrent return test");
+    const sale2Id = arSale2Res.payload.receipt.id;
+    const sale2Total = arSale2Res.payload.receipt.totalPaise;
+    context.glConCreditSale2Id = sale2Id;
+
+    // Collect partial amount leaving only 500 paise AR (less than either single item's refund)
+    const partialCollection = sale2Total - 500;
+    await expectStatus(api("/api/vendor/pos/receivables", {
+      token: context.tokens.vendor,
+      json: {
+        offlineSaleId: sale2Id,
+        amountPaise: partialCollection,
+        paymentMode: "upi",
+        referenceNumber: "UTR-CON-PART-2",
+        collectionDate: glToday,
+        idempotencyKey: "int-2c2c-con-partcol-2",
+      },
+    }), 201, "collect partial amount leaving 500p open AR on 2-item Credit Sale 2");
+
+    const diffRace = await Promise.allSettled([
+      api("/api/vendor/operations", {
+        token: context.tokens.vendor,
+        json: {
+          action: "return",
+          sourceType: "offline",
+          sourceId: sale2Id,
+          inventoryId: arBatchA.id,
+          quantity: 1,
+          condition: "sealed",
+          reason: "Concurrent return item A",
+          idempotencyKey: "int-2c2c-con-diff-A",
+        },
+      }),
+      api("/api/vendor/operations", {
+        token: context.tokens.vendor,
+        json: {
+          action: "return",
+          sourceType: "offline",
+          sourceId: sale2Id,
+          inventoryId: arBatchB.id,
+          quantity: 1,
+          condition: "sealed",
+          reason: "Concurrent return item B",
+          idempotencyKey: "int-2c2c-con-diff-B",
+        },
+      }),
+    ]);
+    assert.equal(diffRace.every((r) => r.status === "fulfilled"), true);
+    const diffResponses = diffRace.map((r) => r.value);
+    assert.ok(
+      diffResponses.every((r) => r.status === 201 || r.status === 409)
+      && diffResponses.some((r) => r.status === 201),
+      `Expected valid 201/409 outcomes on different-item concurrent returns, got: ${diffResponses.map((r) => r.status)}`,
+    );
+    // Settle any 2120 refund payable created by winning return(s) beyond the 500p AR offset
+    for (let idx = 0; idx < diffResponses.length; idx += 1) {
+      const resp = diffResponses[idx];
+      if (resp.status !== 201) continue;
+      const excessPayable = resp.payload.refundPaise - Number(resp.payload.receivableOffsetPaise ?? 0);
+      if (excessPayable > 0) {
+        await expectStatus(api("/api/vendor/operations", {
+          token: context.tokens.vendor,
+          json: {
+            action: "refund_payout",
+            salesReturnId: resp.payload.returnId,
+            amountPaise: excessPayable,
+            paymentMode: "cash",
+            payoutDate: glToday,
+            notes: `Settle excess 2120 for different-item return ${idx}`,
+            idempotencyKey: `int-2c2c-con-diff-rpout-${idx}`,
+          },
+        }), 201, `settle 2120 excess for winning return ${idx}`);
+      }
+    }
+
+    // Verify AR listing shows 0 remaining balance on both Credit Sale 1 and Credit Sale 2
+    const vendorReceivables = await expectStatus(api("/api/vendor/pos/receivables?includeSettled=1", {
+      token: context.tokens.vendor,
+    }), 200, "load vendor receivables after concurrent credit returns/collections");
+    const proj1 = vendorReceivables.payload.receivables.find((r) => r.offlineSaleId === sale1Id);
+    const proj2 = vendorReceivables.payload.receivables.find((r) => r.offlineSaleId === sale2Id);
+    assert.equal(proj1.outstandingPaise, 0);
+    assert.equal(proj1.returnedPaise + proj1.collectedPaise, sale1Total);
+    assert.equal(proj2.outstandingPaise, 0);
+    assert.equal(proj2.returnedPaise + proj2.collectedPaise, sale2Total);
+  });
+
+  await scenario("Stage 2C.2D: COD Rider Custody, Whole-Order Remittance, Bank/Office Verification, Shortages, Threshold Alerts, Non-Rider Refund Payout & Concurrency Races", async () => {
+    let gpsClock = Math.max(Date.now(), (context.lastDeliveryGpsMs ?? 0) + 100);
+    const nextGpsProof = () => {
+      gpsClock = Math.max(Date.now(), gpsClock + 5);
+      return {
+        latitude: "17.432100",
+        longitude: "78.407600",
+        accuracy: 8,
+        capturedAt: new Date(gpsClock).toISOString(),
+      };
+    };
+
+    // 1. Strict RBAC on Stage 2C.2D Admin & Delivery COD routes
+    await expectStatus(api("/api/admin/cod-custody", { token: context.tokens.customer }), 403, "customer blocked from admin COD custody");
+    await expectStatus(api("/api/admin/cod-custody", { token: context.tokens.delivery }), 403, "delivery blocked from admin COD custody");
+    await expectStatus(api("/api/admin/cod-custody", { token: context.tokens.vendor }), 403, "vendor blocked from admin COD custody");
+    await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.vendor }), 403, "vendor blocked from delivery COD custody");
+    await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.customer }), 403, "customer blocked from delivery COD custody");
+
+    // 2. Top up existing isolated batch #900012 via found_stock adjustment so procurementGl & context.inventoryId stay untouched
+    const opsBefore = await expectStatus(api("/api/vendor/operations", { token: context.tokens.vendor }), 200, "load vendor inventory for COD batch");
+    const codBatch = opsBefore.payload.inventory.find((r) => r.id === 900012);
+    assert.ok(codBatch && codBatch.id === 900012, "inventory batch #900012 must exist for Stage 2C.2D");
+    await expectStatus(api("/api/vendor/inventory-reconciliation", {
+      token: context.tokens.vendor,
+      json: {
+        action: "adjust",
+        inventoryId: codBatch.id,
+        expectedQuantity: codBatch.quantity,
+        quantityDelta: 10,
+        reasonCode: "found_stock",
+        notes: "Stage 2C.2D COD stock replenishment",
+        idempotencyKey: "int-2c2d-cod-stock-1",
+      },
+    }), 201, "replenish inventory batch #900012 via found_stock adjustment");
+
+    const adminOps = await expectStatus(api("/api/admin/operations", { token: context.tokens.admin }), 200, "load delivery agent for COD custody");
+    const rider = adminOps.payload.deliveryAgents.find((a) => a.name === "URMED Test Rider");
+    assert.ok(rider?.id, "URMED Test Rider must exist");
+
+    const createAndAdvanceUrmedCod = async (qty, label) => {
+      const created = await expectStatus(api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: codBatch.id, quantity: qty }],
+          paymentMethod: "cod",
+          deliveryMethod: "urmed",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }), 201, `create URMed COD order ${label}`);
+      const orderId = created.payload.order.id;
+      const totalPaise = created.payload.order.totalPaise;
+      for (const st of ["confirmed", "packed", "ready_for_pickup"]) {
+        await expectStatus(api(`/api/orders/${orderId}/tracking`, {
+          token: context.tokens.vendor,
+          json: { status: st, note: `Stage 2C.2D ${label} ${st}` },
+        }), 200, `vendor ${label} -> ${st}`);
+      }
+      await expectStatus(api("/api/admin/operations", {
+        token: context.tokens.admin,
+        json: { action: "assign_delivery", orderId, agentId: rider.id },
+      }), 200, `assign rider to ${label}`);
+      await expectStatus(api(`/api/orders/${orderId}/tracking`, {
+        token: context.tokens.delivery,
+        json: { status: "picked_up", ...nextGpsProof(), note: `${label} picked up` },
+      }), 200, `rider picked up ${label}`);
+      await expectStatus(api(`/api/orders/${orderId}/tracking`, {
+        token: context.tokens.delivery,
+        json: { status: "out_for_delivery", ...nextGpsProof(), note: `${label} out for delivery` },
+      }), 200, `rider out_for_delivery ${label}`);
+      return { orderId, totalPaise };
+    };
+
+    const cod1 = await createAndAdvanceUrmedCod(2, "COD-1");
+    const cod2 = await createAndAdvanceUrmedCod(1, "COD-2");
+
+    // 3. Enforce COD-OD-02 (reject underpayment / overpayment) & COD-OD-03 (immediate paid)
+    await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: cod1.totalPaise - 100 },
+      },
+    }), 409, "reject partial doorstep COD collection (COD-OD-02)");
+    await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: cod1.totalPaise + 100 },
+      },
+    }), 409, "reject excess doorstep COD collection (COD-OD-02)");
+
+    const del1 = await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: cod1.totalPaise },
+        note: "COD-1 delivered & exact cash collected",
+      },
+    }), 200, "deliver URMed COD-1 with exact cash");
+    assert.equal(del1.payload.paymentStatus, "paid");
+
+    await expectStatus(api(`/api/orders/${cod2.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: cod2.totalPaise },
+        note: "COD-2 delivered & exact cash collected",
+      },
+    }), 200, "deliver URMed COD-2 with exact cash");
+
+    // 4. COD-OD-09 Threshold Breach Alert without auto-blocking dispatch
+    await expectStatus(api("/api/admin/cod-custody", {
+      token: context.tokens.admin,
+      json: {
+        agentId: rider.id,
+        maxCodCustodyPaise: 100,
+        maxRemittanceAgeHours: 48,
+        autoBlockDispatch: false,
+        reason: "Integration test temporary threshold alert",
+      },
+    }), 200, "configure low custody threshold without dispatch block");
+    const adminAlerts = await expectStatus(api("/api/admin/cod-custody", { token: context.tokens.admin }), 200, "fetch admin COD overview alerts");
+    assert.equal(
+      adminAlerts.payload.totals.custodyAlertCount >= 1,
+      true,
+      `custodyAlertCount expected >=1, got totals=${JSON.stringify(adminAlerts.payload.totals)}`,
+    );
+    assert.equal(
+      adminAlerts.payload.totals.clearing2200Reconciled,
+      true,
+      `clearing2200Reconciled expected true, got totals=${JSON.stringify(adminAlerts.payload.totals)}`,
+    );
+    assert.equal(
+      adminAlerts.payload.totals.allRidersReconciled,
+      true,
+      `allRidersReconciled expected true, got totals=${JSON.stringify(adminAlerts.payload.totals)}`,
+    );
+
+    // Assigning COD-3 MUST still succeed since autoBlockDispatch=false (COD-OD-09)
+    const cod3 = await createAndAdvanceUrmedCod(1, "COD-3");
+    await expectStatus(api(`/api/orders/${cod3.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: cod3.totalPaise },
+        note: "COD-3 delivered despite custody alert",
+      },
+    }), 200, "deliver URMed COD-3 under alert-only threshold");
+
+    // Restore rider threshold to ₹25,000
+    await expectStatus(api("/api/admin/cod-custody", {
+      token: context.tokens.admin,
+      json: {
+        agentId: rider.id,
+        maxCodCustodyPaise: 2500000,
+        maxRemittanceAgeHours: 48,
+        autoBlockDispatch: false,
+        reason: "Restore default ₹25,000 cap",
+      },
+    }), 200, "restore ₹25,000 cap");
+
+    // 5. Upload deposit proof & submit whole-order remittance Batch 1 (COD-1, UPI -> 1012)
+    const riderSummary1 = await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.delivery }), 200, "load rider COD custody summary");
+    const col1 = riderSummary1.payload.openCollections.find((c) => c.orderId === cod1.orderId);
+    const col2 = riderSummary1.payload.openCollections.find((c) => c.orderId === cod2.orderId);
+    const col3 = riderSummary1.payload.openCollections.find((c) => c.orderId === cod3.orderId);
+    assert.ok(col1 && col2 && col3);
+    assert.equal(
+      riderSummary1.payload.summary.gl1120BalancePaise,
+      riderSummary1.payload.summary.unremittedPaise,
+    );
+
+    const proofForm1 = new FormData();
+    proofForm1.set("purpose", "cod_deposit_proof");
+    proofForm1.set("file", new File([png], "cod-upi-proof.png", { type: "image/png" }));
+    const uploadedProof = await expectStatus(api("/api/documents", {
+      token: context.tokens.delivery,
+      body: proofForm1,
+    }), 201, "upload COD deposit proof document");
+    context.stage1cR2Objects = (context.stage1cR2Objects ?? 0) + 1;
+    const proofDocId = uploadedProof.payload.document.id;
+
+    // Proof upload alone MUST NOT clear 1120; submit remittance Batch 1
+    const rem1Res = await expectStatus(api("/api/delivery/cod-remittances", {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rem-batch-1",
+        collectionIds: [col1.id],
+        claimedAmountPaise: col1.collectedAmountPaise,
+        depositMode: "upi_transfer",
+        depositReference: "UTR-INT-2C2D-001",
+        proofDocumentId: proofDocId,
+        notes: "Batch 1 UPI deposit",
+      },
+    }), 201, "submit COD-1 UPI remittance batch");
+    const rem1Id = rem1Res.payload.remittance.id;
+    assert.equal(rem1Res.payload.remittance.bankAccountCode, "1012");
+
+    // Duplicate UTR reference blocked (409)
+    await expectStatus(api("/api/delivery/cod-remittances", {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rem-dup-ref",
+        collectionIds: [col2.id],
+        claimedAmountPaise: col2.collectedAmountPaise,
+        depositMode: "upi_transfer",
+        depositReference: "UTR-INT-2C2D-001",
+        proofDocumentId: proofDocId,
+      },
+    }), 409, "reject duplicate UPI deposit reference");
+
+    // Rider cannot self-verify or call admin verify route (403)
+    await expectStatus(api(`/api/admin/cod-remittances/${rem1Id}/verify`, {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rider-ver",
+        verifiedAmountPaise: col1.collectedAmountPaise,
+        bankStatementRef: "STMT-1",
+      },
+    }), 403, "delivery role blocked from verify endpoint");
+
+    // COD-OD-05: Excess verification blocked with 409
+    await expectStatus(api(`/api/admin/cod-remittances/${rem1Id}/verify`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-ver-excess",
+        verifiedAmountPaise: col1.collectedAmountPaise + 500,
+        bankStatementRef: "HDFC-EXCESS-1",
+      },
+    }), 409, "block excess verification (COD-OD-05)");
+
+    // Exact match verify Batch 1 -> Dr 1012 / Cr 1120
+    const ver1 = await expectStatus(api(`/api/admin/cod-remittances/${rem1Id}/verify`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-ver-exact-1",
+        verifiedAmountPaise: col1.collectedAmountPaise,
+        bankStatementRef: "HDFC-STMT-2C2D-1",
+        notes: "Confirmed in HDFC bank statement",
+      },
+    }), 200, "verify COD-1 remittance exact match (1012)");
+    assert.equal(ver1.payload.remittance.status, "verified_matched");
+
+    // Duplicate verification blocked (409)
+    await expectStatus(api(`/api/admin/cod-remittances/${rem1Id}/verify`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-ver-dup-1",
+        verifiedAmountPaise: col1.collectedAmountPaise,
+        bankStatementRef: "HDFC-STMT-DUP",
+      },
+    }), 409, "reject duplicate remittance verification");
+
+    // 6. COD-OD-04 Shortage on Company Cash Office Batch 2 (1011) + Partial Recovery + 5320 Write-off
+    const rem2Res = await expectStatus(api("/api/delivery/cod-remittances", {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rem-batch-2",
+        collectionIds: [col2.id],
+        claimedAmountPaise: col2.collectedAmountPaise,
+        depositMode: "company_cash_office",
+        depositReference: "OFF-2C2D-2",
+        notes: "Company office cash handover",
+      },
+    }), 201, "submit COD-2 company cash office batch (1011)");
+    const rem2Id = rem2Res.payload.remittance.id;
+    assert.equal(rem2Res.payload.remittance.bankAccountCode, "1011");
+
+    const shortPaise = 1000;
+    const ver2 = await expectStatus(api(`/api/admin/cod-remittances/${rem2Id}/verify`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-ver-short-2",
+        verifiedAmountPaise: col2.collectedAmountPaise - shortPaise,
+        bankStatementRef: "CASH-RCPT-2C2D-2",
+        notes: "Physical count short by ₹10",
+      },
+    }), 200, "verify COD-2 short retaining ₹10 in 1120");
+    assert.equal(ver2.payload.remittance.status, "verified_short");
+    const discId = ver2.payload.discrepancies[0]?.id;
+    assert.ok(discId);
+
+    // Resolve ₹5 recovered_from_rider + ₹5 approved_shortage_writeoff (5320)
+    await expectStatus(api(`/api/admin/cod-discrepancies/${discId}/resolve`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-res-rec-1",
+        resolutionType: "recovered_from_rider",
+        amountPaise: 500,
+        depositMode: "company_cash_office",
+        referenceNumber: "REC-OFF-500",
+        reason: "Rider repaid ₹5 cash shortage",
+      },
+    }), 200, "recover ₹5 shortage from rider");
+    await expectStatus(api(`/api/admin/cod-discrepancies/${discId}/resolve`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-res-wo-2",
+        resolutionType: "approved_shortage_writeoff",
+        amountPaise: 500,
+        reason: "Admin approved ₹5 rounding write-off",
+      },
+    }), 200, "write off remaining ₹5 shortage to 5320");
+
+    // 7. Reject Batch 3 (unlocks col3 -> re-submit & verify)
+    const rem3Bad = await expectStatus(api("/api/delivery/cod-remittances", {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rem-batch-3-bad",
+        collectionIds: [col3.id],
+        claimedAmountPaise: col3.collectedAmountPaise,
+        depositMode: "company_cash_office",
+        depositReference: "TEMP-REJ-3",
+      },
+    }), 201, "submit COD-3 batch to reject");
+    await expectStatus(api(`/api/admin/cod-remittances/${rem3Bad.payload.remittance.id}/reject`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-rej-3",
+        reason: "Incorrect office slip reference",
+      },
+    }), 200, "reject COD-3 batch cleanly without GL");
+    const rem3Good = await expectStatus(api("/api/delivery/cod-remittances", {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rem-batch-3-good",
+        collectionIds: [col3.id],
+        claimedAmountPaise: col3.collectedAmountPaise,
+        depositMode: "bank_deposit",
+        depositReference: "CDM-INT-2C2D-003",
+        proofDocumentId: proofDocId,
+      },
+    }), 201, "re-submit unlocked COD-3 via CDM bank deposit");
+    await expectStatus(api(`/api/admin/cod-remittances/${rem3Good.payload.remittance.id}/verify`, {
+      token: context.tokens.admin,
+      json: {
+        idempotencyKey: "int-2c2d-ver-3-good",
+        verifiedAmountPaise: col3.collectedAmountPaise,
+        bankStatementRef: "CDM-STMT-2C2D-3",
+      },
+    }), 200, "verify COD-3 exact match");
+
+    // 8. COD-OD-08: Delivered COD Sales Return -> Cr 2120 + Non-Rider Payout (Riders blocked 403)
+    const cod1VendorDetail = await expectStatus(api(`/api/vendor/orders/${cod1.orderId}`, {
+      token: context.tokens.vendor,
+    }), 200, "load delivered COD-1 vendor order detail");
+    const cod1BatchNumber = cod1VendorDetail.payload.order.items[0]?.batchNumber;
+    const cod1InvRow = opsBefore.payload.inventory.find((r) => r.batchNumber === cod1BatchNumber);
+    assert.ok(cod1InvRow?.id, `Delivered COD-1 batch ${cod1BatchNumber} must exist in vendor inventory`);
+    const codRet = await expectStatus(api("/api/vendor/operations", {
+      token: context.tokens.vendor,
+      json: {
+        action: "return",
+        sourceType: "online",
+        sourceId: cod1.orderId,
+        inventoryId: cod1InvRow.id,
+        quantity: 1,
+        condition: "sealed",
+        reason: "COD-1 post-delivery sealed unit return",
+        idempotencyKey: "int-2c2d-cod-ret-1",
+      },
+    }), 201, "create sales return on delivered COD-1");
+    await expectStatus(api(`/api/vendor/sales-returns/${codRet.payload.returnId}/payout`, {
+      token: context.tokens.delivery,
+      json: {
+        idempotencyKey: "int-2c2d-rider-payout-forbidden",
+        amountPaise: codRet.payload.refundPaise,
+        paymentMode: "cash",
+      },
+    }), 403, "rider blocked from customer refund payout (COD-OD-08)");
+    await expectStatus(api(`/api/vendor/sales-returns/${codRet.payload.returnId}/payout`, {
+      token: context.tokens.vendor,
+      json: {
+        idempotencyKey: "int-2c2d-vendor-payout-1",
+        amountPaise: codRet.payload.refundPaise,
+        paymentMode: "upi",
+        referenceNumber: "UPI-CUST-REFUND-2C2D",
+        notes: "Non-rider vendor UPI refund payout (Dr 2120 / Cr 1013)",
+      },
+    }), 201, "settle COD-1 return via non-rider vendor UPI payout (2120 balanced)");
+
+    // 9. Concurrency Races (`Promise.allSettled`): overlapping remittance & verify-vs-reject
+    const codRace = await createAndAdvanceUrmedCod(1, "COD-RACE");
+    await expectStatus(api(`/api/orders/${codRace.orderId}/tracking`, {
+      token: context.tokens.delivery,
+      json: {
+        status: "delivered",
+        ...nextGpsProof(),
+        codConfirmation: { confirmedCollected: true, collectedAmountPaise: codRace.totalPaise },
+        note: "COD-RACE delivered",
+      },
+    }), 200, "deliver COD-RACE order");
+    const summaryRace = await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.delivery }), 200, "load race collection");
+    const colRace = summaryRace.payload.openCollections.find((c) => c.orderId === codRace.orderId);
+    assert.ok(colRace);
+
+    const remRace = await Promise.allSettled([
+      api("/api/delivery/cod-remittances", {
+        token: context.tokens.delivery,
+        json: {
+          idempotencyKey: "int-2c2d-race-rem-A",
+          collectionIds: [colRace.id],
+          claimedAmountPaise: colRace.collectedAmountPaise,
+          depositMode: "upi_transfer",
+          depositReference: "UTR-RACE-A",
+          proofDocumentId: proofDocId,
+        },
+      }),
+      api("/api/delivery/cod-remittances", {
+        token: context.tokens.delivery,
+        json: {
+          idempotencyKey: "int-2c2d-race-rem-B",
+          collectionIds: [colRace.id],
+          claimedAmountPaise: colRace.collectedAmountPaise,
+          depositMode: "upi_transfer",
+          depositReference: "UTR-RACE-B",
+          proofDocumentId: proofDocId,
+        },
+      }),
+    ]);
+    assert.equal(remRace.every((r) => r.status === "fulfilled"), true);
+    const remWins = remRace.map((r) => r.value).filter((r) => r.status === 201);
+    const remConflicts = remRace.map((r) => r.value).filter((r) => r.status === 409);
+    assert.equal(remWins.length, 1, "exactly one overlapping remittance submission wins");
+    assert.equal(remConflicts.length, 1, "overlapping second remittance fails with 409");
+    const winningRemId = remWins[0].payload.remittance.id;
+
+    // Parallel verify vs reject race on winningRemId
+    const verRejRace = await Promise.allSettled([
+      api(`/api/admin/cod-remittances/${winningRemId}/verify`, {
+        token: context.tokens.admin,
+        json: {
+          idempotencyKey: "int-2c2d-vr-verify",
+          verifiedAmountPaise: colRace.collectedAmountPaise,
+          bankStatementRef: "HDFC-RACE-FINAL",
+        },
+      }),
+      api(`/api/admin/cod-remittances/${winningRemId}/reject`, {
+        token: context.tokens.admin,
+        json: {
+          idempotencyKey: "int-2c2d-vr-reject",
+          reason: "Competing concurrent rejection",
+        },
+      }),
+    ]);
+    assert.equal(verRejRace.every((r) => r.status === "fulfilled"), true);
+    const vrStatuses = verRejRace.map((r) => r.value.status).sort((a, b) => a - b);
+    assert.deepEqual(vrStatuses, [200, 409], "concurrent verify vs reject must allow exactly one 200 and one 409");
+
+    // If reject won the race, re-submit & verify cleanly so rider ends cleanly reconciled
+    const remRaceDetail = await expectStatus(api(`/api/admin/cod-remittances/${winningRemId}`, { token: context.tokens.admin }), 200, "inspect race outcome");
+    if (remRaceDetail.payload.remittance.status === "rejected") {
+      const cleanRem = await expectStatus(api("/api/delivery/cod-remittances", {
+        token: context.tokens.delivery,
+        json: {
+          idempotencyKey: "int-2c2d-race-rem-clean",
+          collectionIds: [colRace.id],
+          claimedAmountPaise: colRace.collectedAmountPaise,
+          depositMode: "upi_transfer",
+          depositReference: "UTR-RACE-CLEAN",
+          proofDocumentId: proofDocId,
+        },
+      }), 201, "re-submit after reject race win");
+      await expectStatus(api(`/api/admin/cod-remittances/${cleanRem.payload.remittance.id}/verify`, {
+        token: context.tokens.admin,
+        json: {
+          idempotencyKey: "int-2c2d-race-ver-clean",
+          verifiedAmountPaise: colRace.collectedAmountPaise,
+          bankStatementRef: "HDFC-RACE-CLEAN",
+        },
+      }), 200, "verify clean re-submission");
+    }
+
+    const finalRiderCheck = await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.delivery }), 200, "verify rider ended reconciled at 0");
+    assert.equal(finalRiderCheck.payload.summary.gl1120BalancePaise, 0);
+    assert.equal(finalRiderCheck.payload.summary.unremittedPaise, 0);
+    assert.equal(finalRiderCheck.payload.summary.openShortagePaise, 0);
+  });
+
+  await scenario("Stage 2C.2E Razorpay settlement sync, webhook, CSV, Telangana 36 GST & 1110/2200 reconciliation", async () => {
+    const todayIst = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    // 1. Authorization & default config checks (Telangana 36, autoSyncEnabled=0, blank GSTIN)
+    await expectStatus(api("/api/admin/razorpay-settlements", { token: context.tokens.vendor }), 403, "vendor blocked from admin settlement center");
+    await expectStatus(api("/api/admin/razorpay-settlements", { token: context.tokens.customer }), 403, "customer blocked from admin settlement center");
+    const initOverview = await expectStatus(api("/api/admin/razorpay-settlements", { token: context.tokens.admin }), 200, "load initial Razorpay settlement overview");
+    assert.equal(initOverview.payload.config.platformStateCode, "36");
+    assert.equal(initOverview.payload.config.razorpaySupplierGstin, "");
+    assert.equal(initOverview.payload.config.autoSyncEnabled, 0);
+    assert.equal(initOverview.payload.summary.reconciled1110, true);
+
+    // Replenish batch #900012 cleanly for Stage 2C.2E online test orders
+    const invBefore = await expectStatus(api("/api/vendor/operations", { token: context.tokens.vendor }), 200, "load batch #900012 for Stage 2C.2E");
+    const batch900012 = invBefore.payload.inventory.find((r) => r.id === 900012);
+    await expectStatus(api("/api/vendor/inventory-reconciliation", {
+      token: context.tokens.vendor,
+      json: {
+        action: "adjust",
+        inventoryId: batch900012.id,
+        expectedQuantity: batch900012.quantity,
+        quantityDelta: 8,
+        reasonCode: "found_stock",
+        notes: "Stage 2C.2E Razorpay settlement test stock",
+        idempotencyKey: "int-2c2e-stock-1",
+      },
+    }), 201, "replenish #900012 for Stage 2C.2E");
+
+    const captureOnlineTestOrder = async (qty) => {
+      const created = await expectStatus(api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: 900012, quantity: qty }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }), 201, "create Stage 2C.2E online order");
+      const orderId = created.payload.order.id;
+      const totalPaise = created.payload.order.totalPaise;
+      const rzpOrd = await expectStatus(api("/api/payments/razorpay/order", {
+        token: context.tokens.customer,
+        json: { orderId },
+      }), 200, "create Razorpay order for Stage 2C.2E");
+      const paymentId = `pay_p009_success_${orderId}_${totalPaise}`;
+      await expectStatus(api("/api/payments/razorpay/verify", {
+        token: context.tokens.customer,
+        json: {
+          razorpay_order_id: rzpOrd.payload.id,
+          razorpay_payment_id: paymentId,
+          razorpay_signature: signed(razorpaySecret, `${rzpOrd.payload.id}|${paymentId}`),
+        },
+      }), 200, "verify & capture Stage 2C.2E online order");
+      return { orderId, totalPaise, paymentId, rzpOrderId: rzpOrd.payload.id };
+    };
+
+    const ordA = await captureOnlineTestOrder(2);
+    const ordB = await captureOnlineTestOrder(1);
+    const ordHold = await captureOnlineTestOrder(1); // Delivered operationally, Razorpay settlement intentionally held back
+
+    for (const o of [ordA, ordB, ordHold]) {
+      for (const st of ["confirmed", "packed", "ready_for_pickup", "delivered"]) {
+        await expectStatus(api(`/api/orders/${o.orderId}/tracking`, {
+          token: context.tokens.vendor,
+          json: { status: st, note: `Stage 2C.2E online delivery ${st}` },
+        }), 200, `deliver Stage 2C.2E online order ${o.orderId} -> ${st}`);
+      }
+    }
+
+    // 2. API Sync without supplier GSTIN -> creates missing_gst_evidence exception & blocks verify (409)
+    const feeA = 200;
+    const taxA = 36;
+    const netA = ordA.totalPaise - feeA - taxA;
+    setRazorpaySettlementMock({
+      settlement: {
+        id: "setl_int_api_1",
+        entity: "settlement",
+        amount: netA,
+        status: "processed",
+        fees: feeA,
+        tax: taxA,
+        utr: "UTRINTAPI001",
+        created_at: Math.floor(Date.now() / 1000),
+      },
+      items: [
+        {
+          entity_id: ordA.paymentId,
+          type: "payment",
+          debit: 0,
+          credit: ordA.totalPaise,
+          amount: ordA.totalPaise,
+          currency: "INR",
+          fee: feeA,
+          tax: taxA,
+          settled: true,
+          created_at: Math.floor(Date.now() / 1000),
+          settled_at: Math.floor(Date.now() / 1000),
+          settlement_id: "setl_int_api_1",
+          order_id: ordA.rzpOrderId,
+          settlement_utr: "UTRINTAPI001",
+        },
+      ],
+    });
+
+    const apiSyncRes = await expectStatus(api("/api/admin/razorpay-settlements", {
+      token: context.tokens.admin,
+      json: { action: "api_sync", settlementId: "setl_int_api_1" },
+    }), 201, "sync settlement from Razorpay API");
+    const syncedSetl = apiSyncRes.payload.synced[0].settlement;
+    assert.equal(syncedSetl.status, "exceptions_open");
+    assert.equal(syncedSetl.gstTaxMode, "unknown");
+    assert.equal(syncedSetl.platformJournalEntryId, null);
+
+    // Verification blocked until GST evidence is verified
+    await expectStatus(api(`/api/admin/razorpay-settlements/${syncedSetl.id}/verify`, {
+      token: context.tokens.admin,
+      json: { bankStatementRef: "HDFC-BLOCKED", verificationDate: todayIst },
+    }), 409, "block verification while GST evidence exception is open");
+
+    const syncedDetail = await expectStatus(api(`/api/admin/razorpay-settlements/${syncedSetl.id}`, {
+      token: context.tokens.admin,
+    }), 200, "load synced settlement detail");
+    const gstExc = syncedDetail.payload.exceptions.find((e) => e.exceptionType === "missing_gst_evidence");
+    assert.ok(gstExc, "missing_gst_evidence exception expected");
+
+    // Resolve GST exception with verified Karnataka (29) supplier GSTIN -> provisional IGST 1523
+    const resolvedGstRes = await expectStatus(api(`/api/admin/razorpay-settlements/exceptions/${gstExc.id}/resolve`, {
+      token: context.tokens.admin,
+      json: {
+        resolutionAction: "gst_evidence_verified",
+        reason: "Verified Razorpay Karnataka GSTIN 29AAHCR1234A1Z5 against B2B tax invoice",
+        supplierGstin: "29AAHCR1234A1Z5",
+        taxInvoiceNumber: "RZP-INV-INT-01",
+        taxInvoiceDate: todayIst,
+      },
+    }), 200, "verify Karnataka supplier GSTIN on exception");
+    assert.equal(resolvedGstRes.payload.settlement.status, "ready_to_verify");
+    assert.equal(resolvedGstRes.payload.settlement.gstTaxMode, "provisional_igst_1523");
+
+    // Concurrent verification race -> exactly 1 succeeds (200) and 1 fails (409)
+    const [raceVer1, raceVer2] = await Promise.all([
+      api(`/api/admin/razorpay-settlements/${syncedSetl.id}/verify`, {
+        token: context.tokens.admin,
+        json: { idempotencyKey: "int-2c2e-ver-race-1", bankStatementRef: "HDFC-INT-RACE1", verificationDate: todayIst },
+      }),
+      api(`/api/admin/razorpay-settlements/${syncedSetl.id}/verify`, {
+        token: context.tokens.admin,
+        json: { idempotencyKey: "int-2c2e-ver-race-2", bankStatementRef: "HDFC-INT-RACE2", verificationDate: todayIst },
+      }),
+    ]);
+    assert.deepEqual([raceVer1.status, raceVer2.status].sort((a, b) => a - b), [200, 409]);
+
+    // Update GSTR-2B status post-verification
+    const gstr2bPatch = await expectStatus(api(`/api/admin/razorpay-settlements/${syncedSetl.id}`, {
+      token: context.tokens.admin,
+      method: "PATCH",
+      json: { gstr2bStatus: "matched_gstr2b", taxInvoiceNumber: "RZP-INV-INT-01" },
+    }), 200, "update GSTR-2B status after verification");
+    assert.equal(gstr2bPatch.payload.settlement.gstr2bStatus, "matched_gstr2b");
+
+    // 3. Signed settlement.processed webhook + replay idempotency + Telangana (36) CSV with explicit 1521/1522 split
+    const feeB = 100;
+    const cgstB = 9;
+    const sgstB = 9;
+    const taxB = cgstB + sgstB;
+    const netB = ordB.totalPaise - feeB - taxB;
+    const setlWebhookBody = JSON.stringify({
+      event: "settlement.processed",
+      payload: {
+        settlement: {
+          entity: {
+            id: "setl_int_wh_2",
+            amount: netB,
+            fees: feeB,
+            tax: taxB,
+            utr: "UTRINTWH002",
+            status: "processed",
+            created_at: Math.floor(Date.now() / 1000),
+            supplier_gstin: "29AAHCR1234A1Z5",
+            items: [
+              {
+                entity_id: ordB.paymentId,
+                type: "payment",
+                amount: ordB.totalPaise,
+                fee: feeB,
+                tax: taxB,
+                order_id: ordB.rzpOrderId,
+              },
+            ],
+          },
+        },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: setlWebhookBody,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, setlWebhookBody) },
+    }), 200, "ingest settlement.processed signed webhook");
+    const whReplay = await expectStatus(api("/api/webhooks/razorpay", {
+      body: setlWebhookBody,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, setlWebhookBody) },
+    }), 200, "replay identical settlement.processed webhook cleanly");
+    assert.equal(whReplay.payload.duplicate, true);
+
+    const overviewAfterWh = await expectStatus(api("/api/admin/razorpay-settlements", { token: context.tokens.admin }), 200, "locate webhook batch");
+    const whBatch = overviewAfterWh.payload.settlements.find((s) => s.providerSettlementId === "setl_int_wh_2");
+    assert.ok(whBatch && whBatch.status === "ready_to_verify" && whBatch.platformJournalEntryId === null);
+
+    await expectStatus(api(`/api/admin/razorpay-settlements/${whBatch.id}/verify`, {
+      token: context.tokens.admin,
+      json: { idempotencyKey: "int-2c2e-ver-wh2", bankStatementRef: "HDFC-INT-WH2", verificationDate: todayIst },
+    }), 200, "verify webhook settlement batch");
+
+    // 4. Reject bad CSV / re-import with Telangana (36) 1521/1522 split on ordC -> refund negative net test via CSV
+    const ordC = await captureOnlineTestOrder(1);
+    const rfC = await expectStatus(api("/api/payments/razorpay/refund", {
+      token: context.tokens.customer,
+      json: { orderId: ordC.orderId, reason: "Stage 2C.2E cancel refund settlement test" },
+    }), 202, "initiate cancel refund for ordC");
+    const rfCWebhook = JSON.stringify({
+      event: "refund.processed",
+      payload: {
+        payment: { entity: { id: ordC.paymentId, order_id: ordC.rzpOrderId, amount: ordC.totalPaise, currency: "INR", status: "captured" } },
+        refund: { entity: { id: rfC.payload.refund.providerRefundId, payment_id: ordC.paymentId, amount: ordC.totalPaise, currency: "INR", status: "processed" } },
+      },
+    });
+    await expectStatus(api("/api/webhooks/razorpay", {
+      body: rfCWebhook,
+      headers: { "content-type": "application/json", "x-razorpay-signature": signed(webhookSecret, rfCWebhook) },
+    }), 200, "process ordC refund via webhook");
+
+    const csvText = [
+      "settlement_id,settlement_utr,settlement_date,entity_id,type,order_id,amount_paise,fee_paise,tax_paise,supplier_gstin,tax_invoice_number,cgst_paise,sgst_paise",
+      `setl_int_csv_3,UTRINTCSV003,${todayIst},${ordC.paymentId},payment,${ordC.rzpOrderId},${ordC.totalPaise},0,0,36AAHCR1234A1Z5,INV-TS-INT-03,0,0`,
+      `setl_int_csv_3,UTRINTCSV003,${todayIst},${rfC.payload.refund.providerRefundId},refund,${ordC.rzpOrderId},${ordC.totalPaise},100,18,36AAHCR1234A1Z5,INV-TS-INT-03,9,9`,
+    ].join("\n");
+    const csvRes = await expectStatus(api("/api/admin/razorpay-settlements", {
+      token: context.tokens.admin,
+      json: { action: "manual_csv", csvText },
+    }), 201, "import manual CSV batch with Telangana 36 CGST/SGST split");
+    const csvSetl = csvRes.payload.imported[0].settlement;
+    assert.equal(csvSetl.gstTaxMode, "provisional_cgst_sgst_1521_1522");
+    assert.equal(csvSetl.netSettlementPaise, -118);
+
+    await expectStatus(api(`/api/admin/razorpay-settlements/${csvSetl.id}/verify`, {
+      token: context.tokens.admin,
+      json: { idempotencyKey: "int-2c2e-ver-csv3", bankStatementRef: "HDFC-INT-CSV3", verificationDate: todayIst },
+    }), 200, "verify negative net CSV batch (1521/1522 + Cr 1012)");
+
+    // Final overview check: ordHold remains open & reconciled1110 === true
+    const finalOverview = await expectStatus(api("/api/admin/razorpay-settlements", { token: context.tokens.admin }), 200, "load final Razorpay overview");
+    assert.equal(finalOverview.payload.summary.reconciled1110, true);
+    assert.ok(finalOverview.payload.summary.gl1110PlatformBalancePaise >= ordHold.totalPaise);
+    assert.ok(finalOverview.payload.interEntity2200Summary.platformPayable2200Paise > 0);
+  });
+
   await scenario("post-run D1 and R2 inspection proves transactional side effects", async () => {
     const evidence = await inspectPersistence(context);
     assert.equal(evidence.migrationCount, migrationCount);
@@ -1950,8 +4685,8 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(evidence.vendorDraftAuditCount, 2);
     assert.equal(evidence.returnedInventoryQuantity, 0);
     assert.equal(evidence.supplierReturn.debitNoteNumber.startsWith("DN-"), true);
-    assert.equal(evidence.supplierReturn.totalPaise, 2_000);
-    assert.deepEqual(evidence.supplierReturnLedgerAccounts, ["PURCHASE_RETURNS", "SUPPLIER_PAYABLE"]);
+    assert.equal(evidence.supplierReturn.totalPaise, 2_100);
+    assert.deepEqual(evidence.supplierReturnLedgerAccounts, ["ACCOUNTS_PAYABLE", "GST_INPUT", "PURCHASE_RETURNS"]);
     assert.deepEqual(evidence.supplierReturnMovements.map((row) => ({ ...row })), [
       { movementType: "supplier_return", quantityDelta: -2, balanceAfter: 3 },
     ]);
@@ -1960,7 +4695,7 @@ export async function runPhase0IntegrationSuite() {
       returnCount: 2,
       returnedQuantity: 5,
       stockMovementCount: 2,
-      ledgerEntryCount: 4,
+      ledgerEntryCount: 6,
       auditEventCount: 2,
     });
     assert.deepEqual({ ...evidence.inventoryAdjustment }, {
@@ -2015,8 +4750,8 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(evidence.refundSalesReturn.refundPaise, evidence.paymentRefund.amountPaise);
     assert.deepEqual({ ...evidence.refundItemSummary }, { lineCount: 1, quantity: 2, amountPaise: evidence.paymentRefund.amountPaise });
     assert.deepEqual(evidence.refundLedgerAccounts.map((row) => ({ ...row })), [
-      { accountCode: "CUSTOMER_REFUNDS", debitPaise: 0, creditPaise: evidence.paymentRefund.amountPaise },
-      { accountCode: "SALES_RETURNS", debitPaise: evidence.paymentRefund.amountPaise, creditPaise: 0 },
+      { accountCode: "CUSTOMER_ADVANCES", debitPaise: evidence.paymentRefund.amountPaise, creditPaise: 0 },
+      { accountCode: "RAZORPAY_CLEARING", debitPaise: 0, creditPaise: evidence.paymentRefund.amountPaise },
     ]);
     assert.deepEqual(evidence.refundStockMovements.map((row) => ({ ...row })), [
       { movementType: "payment_refund_restore", quantityDelta: 2 },
@@ -2135,6 +4870,153 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(evidence.document.sha256, "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460");
     assert.equal(evidence.document.status, "active");
     assert.equal(evidence.documentMetadataFailures, 0);
-    assert.equal(evidence.r2PayloadCount, context.objectsBefore + 1);
+    assert.equal(evidence.r2PayloadCount, context.objectsBefore + 1 + (context.stage1cR2Objects ?? 0));
+    assert.equal(evidence.glFoundation.coaCount, 77);
+    assert.equal(evidence.glFoundation.coaGroupCount, 23);
+    assert.equal(
+      evidence.glFoundation.sequenceLastValue,
+      2 + evidence.procurementGl.journalCount + evidence.salesGl.journalCount + evidence.stage2c2dCod.platformJournalCount,
+    );
+    assert.equal(evidence.procurementGl.journalCount, 6);
+    assert.ok(evidence.salesGl.journalCount >= 18);
+    assert.equal(evidence.salesGl.refundPayoutImmutable, true);
+    assert.ok(evidence.salesGl.gstEvents.some((g) => g.taxEvent === "sale_invoice"));
+    assert.ok(evidence.salesGl.gstEvents.some((g) => g.taxEvent === "credit_note_sale"));
+    assert.ok(evidence.salesGl.accountSums["2200"]?.debitPaise > 0 && evidence.salesGl.accountSums["2200"]?.creditPaise > 0);
+    assert.equal(evidence.salesGl.accountSums["1110"] ?? null, null, "1110 must reside in platform scope per RZP-OD-03");
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["1110"]?.debitPaise > 0 && evidence.stage2c2eSettlement.platformAccountSums["1110"]?.creditPaise > 0);
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["1012"]?.debitPaise > 0 && evidence.stage2c2eSettlement.platformAccountSums["1012"]?.creditPaise > 0);
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["5310"]?.debitPaise > 0);
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["1521"]?.debitPaise === 9);
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["1522"]?.debitPaise === 9);
+    assert.ok(evidence.stage2c2eSettlement.platformAccountSums["1523"]?.debitPaise > 0);
+    assert.equal(evidence.stage2c2eSettlement.verifiedSettlementCount, 3);
+    assert.equal(evidence.stage2c2eSettlement.unbalancedPlatformJournals, 0);
+    assert.equal(evidence.stage2c2eSettlement.duplicateSettlements, 0);
+    assert.equal(evidence.stage2c2eSettlement.duplicateSettledItems, 0);
+    assert.ok(evidence.stage2c2eSettlement.gstRows.length === 3);
+    assert.ok(evidence.stage2c2eSettlement.gstRows.every((g) => g.direction === "input" && g.taxEvent === "expense_itc" && g.itcEligibility === "provisional"));
+    assert.equal(evidence.stage2c2eSettlement.config.platformStateCode, "36");
+    assert.equal(evidence.stage2c2eSettlement.config.autoSyncEnabled, 0);
+    assert.deepEqual({ ...evidence.stage2c2eSettlement.guards }, {
+      directFinalInsertBlocked: true,
+      verifiedImmutable: true,
+      noDelete: true,
+      excNoDelete: true,
+    });
+    assert.ok(evidence.salesGl.accountSums["2110"]?.debitPaise > 0 && evidence.salesGl.accountSums["2110"]?.creditPaise > 0);
+    assert.equal(evidence.salesGl.accountSums["2110"]?.debitPaise, evidence.salesGl.accountSums["2110"]?.creditPaise);
+    assert.ok(evidence.salesGl.accountSums["4110"]?.creditPaise > 0);
+    assert.ok(evidence.salesGl.accountSums["4120"]?.creditPaise > 0);
+    assert.ok(evidence.salesGl.accountSums["1210"]?.debitPaise > 0);
+    assert.equal(evidence.salesGl.accountSums["1210"]?.debitPaise, evidence.salesGl.accountSums["1210"]?.creditPaise);
+    assert.ok(evidence.salesGl.accountSums["2120"]?.debitPaise > 0);
+    assert.equal(evidence.salesGl.accountSums["2120"]?.debitPaise, evidence.salesGl.accountSums["2120"]?.creditPaise);
+    assert.ok(evidence.salesGl.accountSums["5011"]?.debitPaise > 0);
+    assert.ok(evidence.salesGl.accountSums["5110"]?.debitPaise > 0);
+    assert.deepEqual({ ...evidence.salesGl.codOrderStatus }, { deliveryStatus: "delivered", paymentStatus: "paid" });
+    assert.equal(evidence.stage2c2dCod.prohibitedCoaCount, 0, "prohibitedCoaCount");
+    assert.deepEqual({ ...evidence.stage2c2dCod.defaultPolicy }, {
+      maxCodCustodyPaise: 2500000,
+      maxRemittanceAgeHours: 48,
+      autoBlockDispatch: 0,
+    });
+    assert.equal(evidence.stage2c2dCod.unbalancedPlatformJournals, 0, "unbalancedPlatformJournals");
+    assert.ok(evidence.stage2c2dCod.clearing2200.vendorDebitPaise > 0);
+    assert.equal(evidence.stage2c2dCod.clearing2200.vendorDebitPaise, evidence.stage2c2dCod.clearing2200.platformCreditPaise, "clearing2200 balance");
+    assert.equal(evidence.stage2c2dCod.uses1013InCodRemittances, 0, "uses1013InCodRemittances");
+    assert.equal(evidence.stage2c2dCod.negative1120Riders, 0, "negative1120Riders");
+    assert.equal(evidence.stage2c2dCod.unreconciled1120Riders, 0, "unreconciled1120Riders");
+    assert.equal(evidence.stage2c2dCod.duplicateCollectionOrders, 0, "duplicateCollectionOrders");
+    assert.ok(evidence.stage2c2dCod.excessAuditLogs >= 1);
+    assert.deepEqual({ ...evidence.stage2c2dCod.pickupCodCollection }, {
+      accountingMode: "gl",
+      deliveryMethod: "pickup",
+      status: "vendor_self_collected",
+      agentId: null,
+      platformJournalEntryId: null,
+    });
+    assert.deepEqual({ ...evidence.stage2c2dCod.guards }, {
+      collectionImmutable: true,
+      selfVerifyBlocked: true,
+      excessVerifyBlocked: true,
+      refundRiderBlocked: true,
+    });
+    assert.deepEqual({ ...evidence.stage2c2cConcurrency.mixInventory }, {
+      quantity: 1,
+      freeQuantity: 1,
+      reservedQuantity: 0,
+      reservedFreeQuantity: 0,
+    });
+    assert.equal(evidence.stage2c2cConcurrency.mixOrderCount, 1);
+    assert.equal(evidence.stage2c2cConcurrency.mixTotalOrderCount, 2);
+    assert.deepEqual({ ...evidence.stage2c2cConcurrency.mixWinningOrderItem }, {
+      quantity: 3,
+      paidQuantity: 2,
+      freeQuantity: 1,
+      costPaise: 20000,
+    });
+    assert.deepEqual({ ...evidence.stage2c2cConcurrency.mixWinningReservation }, {
+      status: "committed",
+      quantity: 3,
+      paidQuantity: 2,
+      freeQuantity: 1,
+    });
+    assert.deepEqual({ ...evidence.stage2c2cConcurrency.mixSubReservation }, {
+      status: "released",
+      quantity: 1,
+      paidQuantity: 0,
+      freeQuantity: 1,
+    });
+    assert.deepEqual({ ...evidence.stage2c2cConcurrency.mixWinningDeliveryCogs }, {
+      cogsDebitPaise: 20000,
+      invCreditPaise: 20000,
+    });
+    assert.equal(
+      evidence.stage2c2cConcurrency.creditSale1.collectionsPaise + evidence.stage2c2cConcurrency.creditSale1.returnOffsetPaise,
+      evidence.stage2c2cConcurrency.creditSale1.totalPaise,
+    );
+    assert.ok(
+      evidence.stage2c2cConcurrency.creditSale1.collectionCount + evidence.stage2c2cConcurrency.creditSale1.returnCount >= 1,
+    );
+    assert.equal(
+      evidence.stage2c2cConcurrency.creditSale2.collectionsPaise + evidence.stage2c2cConcurrency.creditSale2.returnOffsetPaise,
+      evidence.stage2c2cConcurrency.creditSale2.totalPaise,
+    );
+    assert.equal(evidence.stage2c2cConcurrency.creditSale2.returnOffsetPaise, 500);
+    assert.equal(evidence.stage2c2cConcurrency.unbalancedVendorJournals, 0);
+    assert.equal(evidence.procurementGl.ledgerEntriesTotal, context.stage2c2bLedgerBefore);
+    assert.equal(evidence.procurementGl.cutoverLocked, true);
+    assert.equal(evidence.procurementGl.gstImmutable, true);
+    assert.deepEqual(evidence.procurementGl.accountSums["1310"], { debitPaise: 220000, creditPaise: 20000 });
+    assert.deepEqual(evidence.procurementGl.accountSums["1521"], { debitPaise: 10800, creditPaise: 1200 });
+    assert.deepEqual(evidence.procurementGl.accountSums["1522"], { debitPaise: 10800, creditPaise: 1200 });
+    assert.deepEqual(evidence.procurementGl.accountSums["1523"], { debitPaise: 2000, creditPaise: 0 });
+    assert.deepEqual(evidence.procurementGl.accountSums["2011"], { debitPaise: 72400, creditPaise: 243600 });
+    assert.equal(evidence.procurementGl.accountSums["1013"]?.creditPaise, 50000);
+    assert.equal(evidence.procurementGl.gstRows.length, 5);
+    assert.ok(evidence.procurementGl.gstRows.every((g) => g.direction === "input" && g.itcEligibility === "provisional"));
+    assert.deepEqual({ ...evidence.glFoundation.journalGuards }, {
+      directPostedBlocked: true,
+      headerUpdateBlocked: true,
+      lineUpdateBlocked: true,
+      auditDeleteBlocked: true,
+      openingBalanceDirectPostedBlocked: true,
+      gstLateInsertBlocked: true,
+    });
+    assert.deepEqual({ ...evidence.glFoundation.vendorJournal }, {
+      id: context.glVendorJournalId,
+      status: "reversed",
+      reversedByJournalId: context.glVendorReversalId,
+      totalDebitPaise: 25000,
+      totalCreditPaise: 25000,
+    });
+    assert.deepEqual({ ...evidence.glFoundation.vendorReversal }, {
+      id: context.glVendorReversalId,
+      status: "posted",
+      reversesJournalId: context.glVendorJournalId,
+      totalDebitPaise: 25000,
+      totalCreditPaise: 25000,
+    });
   });
 }

@@ -1,4 +1,39 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import type { DbClient, DbTransaction } from "../db/client.ts";
+import { appendAuditEventInTransaction } from "./audit.ts";
+import { istDateString } from "./date-controls.ts";
+import { resolveVendorAccountingMode } from "./gl-cutover.ts";
+import { GlDomainError } from "./gl-shared.ts";
+
+export type TaxInvoiceDb = D1Database | DbClient | DbTransaction;
+
+function isPgTaxInvoiceDb(db: TaxInvoiceDb): db is DbClient | DbTransaction {
+  return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
+}
+
+function isPgTransaction(db: DbClient | DbTransaction): db is DbTransaction {
+  return "isTransaction" in db && db.isTransaction === true;
+}
+
+async function runInOptionalPgTransaction<T>(
+  db: DbClient | DbTransaction,
+  fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+  if (isPgTransaction(db)) {
+    return fn(db);
+  }
+  return db.transaction(fn);
+}
+
+async function runInOptionalPgReadOnly<T>(
+  db: DbClient | DbTransaction,
+  fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+  if (isPgTransaction(db)) {
+    return fn(db);
+  }
+  return db.transaction(fn, { isolationLevel: "repeatable_read", readOnly: true });
+}
 
 export type TaxInvoiceLine = {
   id: number;
@@ -75,12 +110,91 @@ const HEADER_QUERY = `SELECT invoice.id,invoice.invoice_number AS invoiceNumber,
   invoice.irn,invoice.qr_code_payload AS qrCodePayload,invoice.snapshot_version AS snapshotVersion,
   invoice.issued_at AS issuedAt FROM tax_invoices invoice`;
 
+const PG_HEADER_QUERY = `
+  SELECT
+    invoice.id,
+    invoice.invoice_number AS "invoiceNumber",
+    invoice.vendor_id AS "vendorId",
+    invoice.source_type AS "sourceType",
+    invoice.source_id AS "sourceId",
+    invoice.source_number AS "sourceNumber",
+    invoice.seller_name AS "sellerName",
+    invoice.seller_address AS "sellerAddress",
+    invoice.seller_email AS "sellerEmail",
+    invoice.seller_gstin AS "sellerGstin",
+    invoice.buyer_name AS "buyerName",
+    invoice.buyer_address AS "buyerAddress",
+    invoice.buyer_gstin AS "buyerGstin",
+    invoice.place_of_supply_state_code AS "placeOfSupplyStateCode",
+    invoice.payment_mode AS "paymentMode",
+    invoice.currency,
+    invoice.gross_paise AS "grossPaise",
+    invoice.discount_paise AS "discountPaise",
+    invoice.subtotal_paise AS "subtotalPaise",
+    invoice.cgst_paise AS "cgstPaise",
+    invoice.sgst_paise AS "sgstPaise",
+    invoice.igst_paise AS "igstPaise",
+    invoice.delivery_fee_paise AS "deliveryFeePaise",
+    invoice.total_paise AS "totalPaise",
+    invoice.irn,
+    invoice.qr_code_payload AS "qrCodePayload",
+    invoice.snapshot_version AS "snapshotVersion",
+    invoice.issued_at AS "issuedAt"
+  FROM tax_invoices invoice
+`;
+
 const LINE_QUERY = `SELECT id,line_number AS lineNumber,source_item_id AS sourceItemId,product_name AS productName,
   hsn_code AS hsnCode,batch_number AS batchNumber,expiry_date AS expiryDate,quantity,
   unit_price_paise AS unitPricePaise,gross_paise AS grossPaise,discount_paise AS discountPaise,
   taxable_paise AS taxablePaise,gst_percent AS gstPercent,cgst_paise AS cgstPaise,
   sgst_paise AS sgstPaise,igst_paise AS igstPaise,line_total_paise AS lineTotalPaise
   FROM tax_invoice_lines WHERE invoice_id=? ORDER BY line_number`;
+
+const PG_LINE_QUERY = `
+  SELECT
+    id,
+    line_number AS "lineNumber",
+    source_item_id AS "sourceItemId",
+    product_name AS "productName",
+    hsn_code AS "hsnCode",
+    batch_number AS "batchNumber",
+    COALESCE(expiry_date::text, '') AS "expiryDate",
+    quantity,
+    unit_price_paise AS "unitPricePaise",
+    gross_paise AS "grossPaise",
+    discount_paise AS "discountPaise",
+    taxable_paise AS "taxablePaise",
+    gst_percent AS "gstPercent",
+    cgst_paise AS "cgstPaise",
+    sgst_paise AS "sgstPaise",
+    igst_paise AS "igstPaise",
+    line_total_paise AS "lineTotalPaise"
+  FROM tax_invoice_lines
+  WHERE invoice_id = $1
+  ORDER BY line_number
+`;
+
+function mapPgTaxInvoiceError(error: unknown): never {
+  if (error instanceof TaxInvoiceError) throw error;
+  if (error instanceof GlDomainError) {
+    throw new TaxInvoiceError(error.message, error.status);
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  const code = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  const constraint = error && typeof error === "object" && "constraint" in error
+    ? String((error as { constraint?: unknown }).constraint ?? "")
+    : "";
+  if (
+    code === "23505"
+    || /tax_invoices_number_uidx|tax_invoices_source_uidx/i.test(`${constraint} ${msg}`)
+  ) {
+    throw new TaxInvoiceError("Tax invoice number or source conflict", 409);
+  }
+  if (/invalid immutable tax invoice snapshot|invalid tax invoice line|tax_invoices_identity_check|tax_invoices_source_check|immutable/i.test(`${constraint} ${msg}`)) {
+    throw new TaxInvoiceError("Invalid or immutable tax invoice snapshot", 409);
+  }
+  throw error;
+}
 
 export function prepareOnlineTaxInvoiceStatement(
   database: D1Database,
@@ -101,7 +215,7 @@ export function prepareOnlineTaxInvoiceStatement(
       COALESCE(SUM(item.igst_paise),0),source.delivery_fee_paise,source.total_paise,1,?
     FROM orders source JOIN vendors vendor ON vendor.id=source.vendor_id
     JOIN order_items item ON item.order_id=source.id
-    WHERE source.id=? AND source.delivery_status='delivered' AND source.payment_status='paid'
+    WHERE source.id=? AND source.delivery_status='delivered' AND source.payment_status IN ('paid','partially_refunded')
       AND NOT EXISTS (SELECT 1 FROM tax_invoices invoice WHERE invoice.source_type='online_order' AND invoice.source_id=source.id)
     GROUP BY source.id,source.order_number,source.vendor_id,vendor.business_name,vendor.address,vendor.email,
       vendor.gst_number,source.customer_name,source.delivery_address,source.place_of_supply_state_code,
@@ -145,29 +259,424 @@ function validateSnapshot(invoice: TaxInvoiceSnapshot) {
   }
 }
 
-async function loadInvoice(database: D1Database, row: TaxInvoiceRow | null) {
+async function loadInvoice(database: TaxInvoiceDb, row: TaxInvoiceRow | null) {
   if (!row) return null;
-  const result = await database.prepare(LINE_QUERY).bind(row.id).all<TaxInvoiceLine>();
-  const invoice = { ...row, lines: result.results } as TaxInvoiceSnapshot;
+  const lines = isPgTaxInvoiceDb(database)
+    ? (await database.query<TaxInvoiceLine>(PG_LINE_QUERY, [row.id])).rows
+    : (await (database as D1Database).prepare(LINE_QUERY).bind(row.id).all<TaxInvoiceLine>()).results;
+  const invoice = { ...row, lines } as TaxInvoiceSnapshot;
   validateSnapshot(invoice);
   return invoice;
 }
 
-export async function getCustomerTaxInvoice(database: D1Database, invoiceId: number, customerProfileId: number) {
-  const row = await database.prepare(`${HEADER_QUERY}
+export async function issueOnlineTaxInvoice(input: {
+  db: TaxInvoiceDb;
+  orderId: number;
+  issuedByProfileId: number;
+  requestId?: string;
+}): Promise<{ invoice: TaxInvoiceSnapshot; duplicate: boolean }> {
+  if (!Number.isInteger(input.orderId) || input.orderId < 1) {
+    throw new TaxInvoiceError("Order is invalid", 400);
+  }
+  if (!Number.isInteger(input.issuedByProfileId) || input.issuedByProfileId < 1) {
+    throw new TaxInvoiceError("Issuing profile is invalid", 400);
+  }
+
+  if (isPgTaxInvoiceDb(input.db)) {
+    return runInOptionalPgTransaction(input.db, async (tx) => {
+      try {
+        const order = await tx.queryOne<{
+          id: number;
+          vendorId: number;
+          orderNumber: string;
+          deliveryStatus: string;
+          paymentStatus: string;
+          invoiceId: number | null;
+        }>(
+          `
+            SELECT
+              id,
+              vendor_id AS "vendorId",
+              order_number AS "orderNumber",
+              delivery_status AS "deliveryStatus",
+              payment_status AS "paymentStatus",
+              invoice_id AS "invoiceId"
+            FROM orders
+            WHERE id = $1
+            LIMIT 1
+            FOR UPDATE
+          `,
+          [input.orderId],
+        );
+        if (!order) {
+          throw new TaxInvoiceError("Order not found", 404);
+        }
+
+        const existingHeader = await tx.queryOne<TaxInvoiceRow>(
+          `
+            ${PG_HEADER_QUERY}
+            WHERE invoice.source_type = 'online_order' AND invoice.source_id = $1
+            LIMIT 1
+          `,
+          [order.id],
+        );
+        if (existingHeader) {
+          if (order.invoiceId !== existingHeader.id && order.deliveryStatus === "delivered") {
+            await tx.execute(
+              `
+                UPDATE orders
+                SET invoice_id = COALESCE(invoice_id, $1),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = $2
+              `,
+              [existingHeader.id, order.id],
+            );
+          }
+          const loaded = await loadInvoice(tx, existingHeader);
+          if (!loaded) {
+            throw new TaxInvoiceError("Failed to load existing tax invoice", 500);
+          }
+          return { invoice: loaded, duplicate: true };
+        }
+
+        const accountingMode = await resolveVendorAccountingMode(tx, order.vendorId, istDateString());
+        if (accountingMode.mode === "gl") {
+          throw new TaxInvoiceError("PostgreSQL GL tax invoice lifecycle is deferred while gl_enabled=0", 409);
+        }
+
+        if (order.deliveryStatus !== "delivered" || !["paid", "partially_refunded"].includes(order.paymentStatus)) {
+          throw new TaxInvoiceError("Tax invoice can only be generated for delivered paid online orders", 409);
+        }
+
+        const inserted = await tx.queryOne<{ id: number; invoiceNumber: string; totalPaise: number }>(
+          `
+            INSERT INTO tax_invoices (
+              invoice_number, vendor_id, source_type, source_id, source_number,
+              seller_name, seller_address, seller_email, seller_gstin,
+              buyer_name, buyer_address, buyer_gstin,
+              place_of_supply_state_code, payment_mode, currency,
+              gross_paise, discount_paise, subtotal_paise,
+              cgst_paise, sgst_paise, igst_paise,
+              delivery_fee_paise, total_paise, snapshot_version, issued_by_profile_id
+            )
+            SELECT
+              'GST-' || source.order_number,
+              source.vendor_id,
+              'online_order',
+              source.id,
+              source.order_number,
+              COALESCE(NULLIF(btrim(vendor.business_name), ''), 'Registered pharmacy'),
+              COALESCE(NULLIF(btrim(vendor.address), ''), 'Registered pharmacy address unavailable'),
+              COALESCE(vendor.email, ''),
+              vendor.gst_number,
+              source.customer_name,
+              source.delivery_address,
+              '',
+              source.place_of_supply_state_code,
+              source.payment_method,
+              'INR',
+              COALESCE(SUM(item.unit_price_paise * item.quantity::bigint), 0)::bigint,
+              COALESCE(SUM(item.discount_paise), 0)::bigint,
+              source.subtotal_paise,
+              COALESCE(SUM(item.cgst_paise), 0)::bigint,
+              COALESCE(SUM(item.sgst_paise), 0)::bigint,
+              COALESCE(SUM(item.igst_paise), 0)::bigint,
+              source.delivery_fee_paise,
+              source.total_paise,
+              1,
+              $1
+            FROM orders source
+            JOIN vendors vendor ON vendor.id = source.vendor_id
+            JOIN order_items item ON item.order_id = source.id
+            WHERE source.id = $2
+              AND source.delivery_status = 'delivered'
+              AND source.payment_status IN ('paid', 'partially_refunded')
+              AND NOT EXISTS (
+                SELECT 1 FROM tax_invoices existing
+                WHERE existing.source_type = 'online_order' AND existing.source_id = source.id
+              )
+            GROUP BY
+              source.id, source.order_number, source.vendor_id, vendor.business_name,
+              vendor.address, vendor.email, vendor.gst_number, source.customer_name,
+              source.delivery_address, source.place_of_supply_state_code, source.payment_method,
+              source.subtotal_paise, source.delivery_fee_paise, source.total_paise
+            ON CONFLICT (source_type, source_id) DO NOTHING
+            RETURNING id, invoice_number AS "invoiceNumber", total_paise AS "totalPaise"
+          `,
+          [input.issuedByProfileId, order.id],
+        );
+
+        const invoiceId = inserted?.id;
+        if (!invoiceId) {
+          throw new TaxInvoiceError("Unable to issue tax invoice for online order", 409);
+        }
+
+        await tx.execute(
+          `
+            UPDATE orders
+            SET invoice_id = $1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2 AND delivery_status = 'delivered'
+          `,
+          [invoiceId, order.id],
+        );
+
+        await appendAuditEventInTransaction(tx, {
+          vendorId: order.vendorId,
+          actorProfileId: input.issuedByProfileId,
+          action: "tax_invoice.issued",
+          entityType: "tax_invoice",
+          entityId: invoiceId,
+          after: {
+            invoiceNumber: inserted.invoiceNumber,
+            sourceType: "online_order",
+            sourceId: order.id,
+            totalPaise: inserted.totalPaise,
+          },
+          requestId: input.requestId ?? "",
+        });
+
+        const header = await tx.queryOne<TaxInvoiceRow>(
+          `${PG_HEADER_QUERY} WHERE invoice.id = $1 LIMIT 1`,
+          [invoiceId],
+        );
+        const loaded = await loadInvoice(tx, header);
+        if (!loaded) {
+          throw new TaxInvoiceError("Failed to load generated tax invoice", 500);
+        }
+        return { invoice: loaded, duplicate: false };
+      } catch (error) {
+        mapPgTaxInvoiceError(error);
+      }
+    });
+  }
+
+  const d1 = input.db as D1Database;
+  const existingBefore = await d1.prepare(`${HEADER_QUERY} WHERE invoice.source_type='online_order' AND invoice.source_id=? LIMIT 1`)
+    .bind(input.orderId).first<TaxInvoiceRow>();
+  if (existingBefore) {
+    const loaded = await loadInvoice(d1, existingBefore);
+    if (!loaded) throw new TaxInvoiceError("Failed to load existing tax invoice", 500);
+    return { invoice: loaded, duplicate: true };
+  }
+  await d1.batch([
+    prepareOnlineTaxInvoiceStatement(d1, input.orderId, input.issuedByProfileId),
+    d1.prepare(`UPDATE orders SET invoice_id=(SELECT id FROM tax_invoices WHERE source_type='online_order' AND source_id=orders.id ORDER BY id DESC LIMIT 1) WHERE id=? AND delivery_status='delivered'`).bind(input.orderId),
+  ]);
+  const created = await d1.prepare(`${HEADER_QUERY} WHERE invoice.source_type='online_order' AND invoice.source_id=? LIMIT 1`)
+    .bind(input.orderId).first<TaxInvoiceRow>();
+  const loaded = await loadInvoice(d1, created);
+  if (!loaded) {
+    throw new TaxInvoiceError("Tax invoice can only be generated for delivered paid online orders", 409);
+  }
+  return { invoice: loaded, duplicate: false };
+}
+
+export async function issueOfflineTaxInvoice(input: {
+  db: TaxInvoiceDb;
+  saleNumber: string;
+  issuedByProfileId: number;
+  requestId?: string;
+}): Promise<{ invoice: TaxInvoiceSnapshot; duplicate: boolean }> {
+  const saleNumber = String(input.saleNumber ?? "").trim();
+  if (!saleNumber) {
+    throw new TaxInvoiceError("Sale number is required", 400);
+  }
+  if (!Number.isInteger(input.issuedByProfileId) || input.issuedByProfileId < 1) {
+    throw new TaxInvoiceError("Issuing profile is invalid", 400);
+  }
+
+  if (isPgTaxInvoiceDb(input.db)) {
+    return runInOptionalPgTransaction(input.db, async (tx) => {
+      try {
+        const sale = await tx.queryOne<{ id: number; vendorId: number; saleNumber: string }>(
+          `
+            SELECT id, vendor_id AS "vendorId", sale_number AS "saleNumber"
+            FROM offline_sales
+            WHERE sale_number = $1
+            LIMIT 1
+            FOR UPDATE
+          `,
+          [saleNumber],
+        );
+        if (!sale) {
+          throw new TaxInvoiceError("Counter sale not found", 404);
+        }
+
+        const existingHeader = await tx.queryOne<TaxInvoiceRow>(
+          `
+            ${PG_HEADER_QUERY}
+            WHERE invoice.source_type = 'offline_sale' AND invoice.source_id = $1
+            LIMIT 1
+          `,
+          [sale.id],
+        );
+        if (existingHeader) {
+          const loaded = await loadInvoice(tx, existingHeader);
+          if (!loaded) {
+            throw new TaxInvoiceError("Failed to load existing tax invoice", 500);
+          }
+          return { invoice: loaded, duplicate: true };
+        }
+
+        const accountingMode = await resolveVendorAccountingMode(tx, sale.vendorId, istDateString());
+        if (accountingMode.mode === "gl") {
+          throw new TaxInvoiceError("PostgreSQL GL tax invoice lifecycle is deferred while gl_enabled=0", 409);
+        }
+
+        const inserted = await tx.queryOne<{ id: number; invoiceNumber: string; totalPaise: number }>(
+          `
+            INSERT INTO tax_invoices (
+              invoice_number, vendor_id, source_type, source_id, source_number,
+              seller_name, seller_address, seller_email, seller_gstin,
+              buyer_name, buyer_address, buyer_gstin,
+              place_of_supply_state_code, payment_mode, currency,
+              gross_paise, discount_paise, subtotal_paise,
+              cgst_paise, sgst_paise, igst_paise,
+              delivery_fee_paise, total_paise, snapshot_version, issued_by_profile_id
+            )
+            SELECT
+              'GST-' || source.sale_number,
+              source.vendor_id,
+              'offline_sale',
+              source.id,
+              source.sale_number,
+              COALESCE(NULLIF(btrim(vendor.business_name), ''), 'Registered pharmacy'),
+              COALESCE(NULLIF(btrim(vendor.address), ''), 'Registered pharmacy address unavailable'),
+              COALESCE(vendor.email, ''),
+              vendor.gst_number,
+              source.customer_name,
+              '',
+              source.buyer_gstin,
+              source.place_of_supply_state_code,
+              source.payment_mode,
+              'INR',
+              source.gross_paise,
+              source.discount_paise,
+              source.subtotal_paise,
+              source.cgst_paise,
+              source.sgst_paise,
+              source.igst_paise,
+              0,
+              source.total_paise,
+              1,
+              $1
+            FROM offline_sales source
+            JOIN vendors vendor ON vendor.id = source.vendor_id
+            WHERE source.id = $2
+              AND NOT EXISTS (
+                SELECT 1 FROM tax_invoices existing
+                WHERE existing.source_type = 'offline_sale' AND existing.source_id = source.id
+              )
+            ON CONFLICT (source_type, source_id) DO NOTHING
+            RETURNING id, invoice_number AS "invoiceNumber", total_paise AS "totalPaise"
+          `,
+          [input.issuedByProfileId, sale.id],
+        );
+
+        const invoiceId = inserted?.id;
+        if (!invoiceId) {
+          throw new TaxInvoiceError("Unable to issue tax invoice for counter sale", 409);
+        }
+
+        await appendAuditEventInTransaction(tx, {
+          vendorId: sale.vendorId,
+          actorProfileId: input.issuedByProfileId,
+          action: "tax_invoice.issued",
+          entityType: "tax_invoice",
+          entityId: invoiceId,
+          after: {
+            invoiceNumber: inserted.invoiceNumber,
+            sourceType: "offline_sale",
+            sourceId: sale.id,
+            totalPaise: inserted.totalPaise,
+          },
+          requestId: input.requestId ?? "",
+        });
+
+        const header = await tx.queryOne<TaxInvoiceRow>(
+          `${PG_HEADER_QUERY} WHERE invoice.id = $1 LIMIT 1`,
+          [invoiceId],
+        );
+        const loaded = await loadInvoice(tx, header);
+        if (!loaded) {
+          throw new TaxInvoiceError("Failed to load generated tax invoice", 500);
+        }
+        return { invoice: loaded, duplicate: false };
+      } catch (error) {
+        mapPgTaxInvoiceError(error);
+      }
+    });
+  }
+
+  const d1 = input.db as D1Database;
+  const existingBefore = await d1.prepare(`${HEADER_QUERY} WHERE invoice.source_type='offline_sale' AND invoice.source_number=? LIMIT 1`)
+    .bind(saleNumber).first<TaxInvoiceRow>();
+  if (existingBefore) {
+    const loaded = await loadInvoice(d1, existingBefore);
+    if (!loaded) throw new TaxInvoiceError("Failed to load existing tax invoice", 500);
+    return { invoice: loaded, duplicate: true };
+  }
+  await prepareOfflineTaxInvoiceStatement(d1, saleNumber, input.issuedByProfileId).run();
+  const created = await d1.prepare(`${HEADER_QUERY} WHERE invoice.source_type='offline_sale' AND invoice.source_number=? LIMIT 1`)
+    .bind(saleNumber).first<TaxInvoiceRow>();
+  const loaded = await loadInvoice(d1, created);
+  if (!loaded) {
+    throw new TaxInvoiceError("Unable to issue tax invoice for counter sale", 409);
+  }
+  return { invoice: loaded, duplicate: false };
+}
+
+export async function getCustomerTaxInvoice(database: TaxInvoiceDb, invoiceId: number, customerProfileId: number) {
+  if (isPgTaxInvoiceDb(database)) {
+    return runInOptionalPgReadOnly(database, async (tx) => {
+      const row = await tx.queryOne<TaxInvoiceRow>(
+        `
+          ${PG_HEADER_QUERY}
+          WHERE invoice.id = $1 AND (
+            (invoice.source_type = 'online_order' AND EXISTS (
+              SELECT 1 FROM orders source
+              WHERE source.id = invoice.source_id AND source.customer_profile_id = $2
+            ))
+            OR (invoice.source_type = 'offline_sale' AND EXISTS (
+              SELECT 1 FROM offline_sales source
+              WHERE source.id = invoice.source_id AND source.customer_profile_id = $2
+            ))
+          )
+          LIMIT 1
+        `,
+        [invoiceId, customerProfileId],
+      );
+      return loadInvoice(tx, row);
+    });
+  }
+
+  const d1 = database as D1Database;
+  const row = await d1.prepare(`${HEADER_QUERY}
     WHERE invoice.id=? AND (
       (invoice.source_type='online_order' AND EXISTS (SELECT 1 FROM orders source
         WHERE source.id=invoice.source_id AND source.customer_profile_id=?))
       OR (invoice.source_type='offline_sale' AND EXISTS (SELECT 1 FROM offline_sales source
         WHERE source.id=invoice.source_id AND source.customer_profile_id=?))
     ) LIMIT 1`).bind(invoiceId, customerProfileId, customerProfileId).first<TaxInvoiceRow>();
-  return loadInvoice(database, row);
+  return loadInvoice(d1, row);
 }
 
-export async function getVendorTaxInvoice(database: D1Database, invoiceId: number, vendorId: number) {
-  const row = await database.prepare(`${HEADER_QUERY} WHERE invoice.id=? AND invoice.vendor_id=? LIMIT 1`)
+export async function getVendorTaxInvoice(database: TaxInvoiceDb, invoiceId: number, vendorId: number) {
+  if (isPgTaxInvoiceDb(database)) {
+    return runInOptionalPgReadOnly(database, async (tx) => {
+      const row = await tx.queryOne<TaxInvoiceRow>(
+        `${PG_HEADER_QUERY} WHERE invoice.id = $1 AND invoice.vendor_id = $2 LIMIT 1`,
+        [invoiceId, vendorId],
+      );
+      return loadInvoice(tx, row);
+    });
+  }
+
+  const d1 = database as D1Database;
+  const row = await d1.prepare(`${HEADER_QUERY} WHERE invoice.id=? AND invoice.vendor_id=? LIMIT 1`)
     .bind(invoiceId, vendorId).first<TaxInvoiceRow>();
-  return loadInvoice(database, row);
+  return loadInvoice(d1, row);
 }
 
 function escapeHtml(value: unknown) {
@@ -225,7 +734,11 @@ export async function renderTaxInvoicePdf(invoice: TaxInvoiceSnapshot) {
   const document = await PDFDocument.create();
   const regular = await document.embedFont(StandardFonts.Helvetica);
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
-  const issued = new Date(invoice.issuedAt.endsWith("Z") ? invoice.issuedAt : `${invoice.issuedAt.replace(" ", "T")}Z`);
+  const issued = new Date(
+    invoice.issuedAt.endsWith("Z") || /[+-]\d\d:\d\d$/.test(invoice.issuedAt)
+      ? invoice.issuedAt
+      : `${invoice.issuedAt.replace(" ", "T")}Z`,
+  );
   const stableDate = Number.isNaN(issued.valueOf()) ? new Date("2000-01-01T00:00:00Z") : issued;
   document.setTitle(`GST invoice ${pdfSafe(invoice.invoiceNumber)}`);
   document.setAuthor(pdfSafe(invoice.sellerName));

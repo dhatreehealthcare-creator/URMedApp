@@ -80,10 +80,10 @@ test("dosage forms remain separate from legacy commercial categories", () => {
   const schema = readFileSync(schemaPath, "utf8");
   const documentation = readFileSync(taxonomyDocPath, "utf8");
 
-  assert.match(schema, /categories = sqliteTable\("categories"/);
-  assert.match(schema, /dosageForms = sqliteTable\("dosage_forms"/);
-  assert.match(schema, /categoryId: integer\("category_id"\)\.references\(\(\) => categories\.id\)/);
-  assert.match(schema, /dosageFormId: integer\("dosage_form_id"\)\.references\(\(\) => dosageForms\.id\)/);
+  assert.match(schema, /categories = pgTable\("categories"/);
+  assert.match(schema, /dosageForms = pgTable\("dosage_forms"/);
+  assert.match(schema, /categoryId: bigint\("category_id", \{ mode: "number" \}\)\.references\(\(\) => categories\.id\)/);
+  assert.match(schema, /dosageFormId: bigint\("dosage_form_id", \{ mode: "number" \}\)\.references\(\(\) => dosageForms\.id\)/);
   assert.doesNotMatch(migrationSql, /ALTER TABLE [`"]?products|UPDATE [`"]?categories/iu);
   assert.match(documentation, /They are not commercial product categories\./);
   assert.match(documentation, /leaves those foreign keys and the legacy `categories` rows unchanged/);

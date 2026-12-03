@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  STOREFRONT_CATEGORY_QUERIES,
+  STOREFRONT_POPULAR_SEARCHES,
+  storefrontAddToCartUrl,
+} from "../lib/storefront-navigation";
+import {
   ArrowRight,
   BadgeIndianRupee,
   Baby,
@@ -59,9 +64,15 @@ type CatalogApiProduct = {
 
 export default function Home() {
   const [query, setQuery] = useState("");
+  const [locationOpen, setLocationOpen] = useState(false);
   const [catalogResults, setCatalogResults] = useState<StorefrontProduct[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
+
+  const selectMedicineSearch = (nextQuery: string) => {
+    setQuery(nextQuery);
+    document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
+  };
 
   useEffect(() => {
     const value = query.trim();
@@ -110,7 +121,12 @@ export default function Home() {
             <span>ur<span>med</span></span>
           </a>
 
-          <button className="location-control" type="button">
+          <button
+            aria-expanded={locationOpen}
+            className="location-control"
+            onClick={() => setLocationOpen((current) => !current)}
+            type="button"
+          >
             <MapPin size={18} />
             <span><small>Delivery location</small>Choose your saved address at checkout</span>
             <ChevronDown size={16} />
@@ -127,12 +143,20 @@ export default function Home() {
             <Link className="icon-button" href="/customer" aria-label="Customer account">
               <UserRound size={20} />
             </Link>
-            <Link className="cart-button" href="/customer">
+            <Link className="cart-button" href="/customer?section=orders">
               <ShoppingCart size={20} />
               <span>Live cart</span>
             </Link>
           </div>
         </div>
+        {locationOpen && (
+          <div className="nav-wrap" role="region" aria-label="Delivery address options">
+            <p>
+              Delivery eligibility and service radius are checked per pharmacy using your verified saved address.{" "}
+              <Link href="/customer?section=orders">Open saved addresses & checkout</Link>
+            </p>
+          </div>
+        )}
       </header>
 
       <section className="hero" id="top">
@@ -150,9 +174,18 @@ export default function Home() {
 
             <div className="quick-links">
               <span>Popular:</span>
-              <a href="#medicines">Paracetamol</a>
-              <a href="#medicines">Diabetes care</a>
-              <a href="#medicines">BP monitors</a>
+              {STOREFRONT_POPULAR_SEARCHES.map((term) => (
+                <a
+                  href="#medicines"
+                  key={term}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    selectMedicineSearch(term);
+                  }}
+                >
+                  {term}
+                </a>
+              ))}
             </div>
 
             <div className="trust-row">
@@ -199,7 +232,15 @@ export default function Home() {
         </div>
         <div className="category-grid">
           {categories.map(({ name, note, icon: Icon, tone }) => (
-            <a className="category-card" href="#medicines" key={name}>
+            <a
+              className="category-card"
+              href="#medicines"
+              key={name}
+              onClick={(event) => {
+                event.preventDefault();
+                selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[name] ?? name);
+              }}
+            >
               <span className={`category-icon ${tone}`}><Icon size={26} /></span>
               <span><strong>{name}</strong><small>{note}</small></span>
               <ArrowRight size={18} />
@@ -231,7 +272,13 @@ export default function Home() {
                 <div className="availability"><span /> Available at {product.pharmacy}</div>
                 <div className="product-footer">
                   <div><strong className={product.migrated ? "catalogue-price" : ""}>{product.price}</strong>{product.mrp && <del>{product.mrp}</del>}</div>
-                  <button disabled={!product.inventoryId} onClick={() => product.inventoryId && window.location.assign("/customer")} type="button">{product.inventoryId ? "Add in live cart" : "Stock unavailable"}</button>
+                  <button
+                    disabled={!product.inventoryId}
+                    onClick={() => product.inventoryId && window.location.assign(storefrontAddToCartUrl(product.inventoryId))}
+                    type="button"
+                  >
+                    {product.inventoryId ? "Add in live cart" : "Stock unavailable"}
+                  </button>
                 </div>
               </div>
             </article>
