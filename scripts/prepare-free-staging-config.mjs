@@ -34,6 +34,7 @@ export function makeFreeStagingConfig(built, values) {
     no_bundle: built.no_bundle,
     rules: built.rules,
     workers_dev: true,
+    preview_urls: false,
     assets: built.assets,
     vars: {
       APP_STAGE: "staging",
@@ -57,6 +58,7 @@ export function makeFreeStagingConfig(built, values) {
 export function validateFreeStagingConfig(config) {
   assert.equal(config.name, "urmed-staging-d1");
   assert.equal(config.workers_dev, true);
+  assert.equal(config.preview_urls, false);
   assert.ok(!("routes" in config) && !("r2_buckets" in config) && !("images" in config));
   assert.ok(!("hyperdrive" in config) && !("vpc_services" in config));
   assert.deepEqual(config.triggers, { crons: [] });

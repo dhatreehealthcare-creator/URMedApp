@@ -24,6 +24,7 @@ test("free staging manifest has only isolated D1 and private Supabase storage se
   const config = makeFreeStagingConfig(built, values);
   assert.equal(config.name, "urmed-staging-d1");
   assert.equal(config.workers_dev, true);
+  assert.equal(config.preview_urls, false);
   assert.deepEqual(config.triggers.crons, []);
   assert.equal(config.d1_databases[0].binding, "DB");
   assert.equal(config.vars.URMED_DOCUMENT_STORAGE, "supabase");
