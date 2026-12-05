@@ -7,7 +7,7 @@ import { isProviderIdentityConflict, SAFE_EMAIL_REGISTRATION_NOTICE, verifiedCon
 import { customerVerificationReturnUrl, getCustomerOnboardingStatus } from "../lib/customer-registration";
 import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
 import { inspectEmailVerificationReturn } from "../lib/vendor-verification-return";
-import { getAuthClient, getRuntimeConfig, type RuntimeConfig } from "./marketplace-client";
+import { clearTestAccessToken, getAuthClient, getRuntimeConfig, getTestAccessToken, setTestAccessToken, type RuntimeConfig } from "./marketplace-client";
 
 const roleLabels: Record<WorkspaceRole, string> = {
   customer: "Customer",
@@ -48,7 +48,7 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
       });
       payload = await response.json() as { profile?: WorkspaceProfile; error?: string };
     }
-    if (!response.ok) throw new Error(payload.error || "URMED profile could not be loaded");
+    if (!response.ok) throw new Error(payload.error || "Medby profile could not be loaded");
     if (!payload.profile) throw new Error(`No live ${role} profile is linked to this provider account. Complete the required email/password registration first.`);
     const nextProfile = payload.profile ?? null;
     if (nextProfile && !isRoleSessionAuthorized(nextProfile, role)) throw new Error(`Sign in with an active ${role} account to continue`);
@@ -63,7 +63,18 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
       initializationStarted.current = true;
       const callback = role === "customer" ? inspectEmailVerificationReturn(window.location.href) : { kind: "none" as const };
       if (callback.kind !== "none") window.history.replaceState({}, "", role === "customer" ? "/customer" : window.location.pathname);
-      void getRuntimeConfig().then((value) => mounted.current && setConfig(value)).catch((reason) => mounted.current && setError(reason instanceof Error ? reason.message : "Configuration unavailable"));
+      void getRuntimeConfig().then(async (value) => {
+        if (!mounted.current) return;
+        setConfig(value);
+        if (value.localTestAuth && !value.supabase.ready) {
+          setMode("login");
+          const token = getTestAccessToken();
+          if (token) {
+            try { await syncProfile(token); }
+            catch { clearTestAccessToken(); }
+          }
+        }
+      }).catch((reason) => mounted.current && setError(reason instanceof Error ? reason.message : "Configuration unavailable"));
       void getAuthClient().then(async (client) => {
         if (!client) return;
         try {
@@ -88,7 +99,7 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
             if (metadataPhone) setPhone((current) => current || metadataPhone);
             const fallback = user.email && metadata.role === role && !provisionedRole ? {
               role,
-              name: metadata.name || metadata.owner_name || user.email.split("@")[0] || "URMED user",
+              name: metadata.name || metadata.owner_name || user.email.split("@")[0] || "Medby user",
               businessName: metadata.business_name || "Pharmacy registration",
               phone: metadataPhone,
             } : undefined;
@@ -113,7 +124,7 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
   }, [onProfileChange, provisionedRole, role, syncProfile]);
 
   const finishSignIn = async (accessToken: string, allowProfileCreation = false) => {
-    await syncProfile(accessToken, allowProfileCreation && !provisionedRole ? { role, name: name || email.split("@")[0] || "URMED user", businessName, phone } : undefined);
+    await syncProfile(accessToken, allowProfileCreation && !provisionedRole ? { role, name: name || email.split("@")[0] || "Medby user", businessName, phone } : undefined);
     setMessage(`${roleLabels[role]} sign-in completed.`);
   };
 
@@ -121,6 +132,21 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
     event.preventDefault();
     setBusy(true); setError(""); setMessage("");
     try {
+      if (config?.localTestAuth && !config.supabase.ready) {
+        const response = await fetch("/api/auth/local-test-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim(), password }),
+          cache: "no-store",
+        });
+        const result = await response.json() as { token?: string; error?: string };
+        if (!response.ok || !result.token) throw new Error(result.error || "Local test sign-in failed");
+        setTestAccessToken(result.token);
+        try { await finishSignIn(result.token); }
+        catch (reason) { clearTestAccessToken(); throw reason; }
+        setPassword("");
+        return;
+      }
       const client = await getAuthClient();
       if (!client) throw new Error("Authentication keys are not connected yet");
       if (mode === "register") {
@@ -226,6 +252,13 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
   };
 
   const signOut = async () => {
+    const testToken = getTestAccessToken();
+    if (testToken) {
+      await fetch("/api/auth/local-test-login", {
+        method: "DELETE", headers: { Authorization: `Bearer ${testToken}` }, cache: "no-store",
+      }).catch(() => {});
+      clearTestAccessToken();
+    }
     const client = await getAuthClient();
     await client?.auth.signOut();
     setProfile(null); onProfileChange?.(null); setMessage("Signed out securely.");
@@ -238,10 +271,10 @@ export function AuthPanel({ role, onProfileChange }: { role: WorkspaceRole; onPr
   }
 
   return <section className="portal-panel auth-panel-live">
-    <div className="portal-panel-heading"><div><span className="portal-kicker">LIVE {role.toUpperCase()} ACCESS</span><h2>{mode === "register" ? `Create ${role} account` : `${roleLabels[role]} login`}</h2><p>{provisionedRole ? `${roleLabels[role]} access requires a pre-provisioned active profile. Public registration cannot create this role.` : "Supabase secures the account, Twilio sends phone OTPs, and verified email links return the user to URMED."}</p></div><ShieldCheck size={23} /></div>
-    {!config?.supabase.ready && <div className="integration-warning"><KeyRound size={18} /><span><strong>Private integration setup</strong><small>The screens are ready. Connect the test keys to send real OTPs and verification emails.</small></span></div>}
-    {!provisionedRole && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")} type="button">Login</button></div>}
-    {!provisionedRole && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
+    <div className="portal-panel-heading"><div><span className="portal-kicker">LIVE {role.toUpperCase()} ACCESS</span><h2>{mode === "register" ? `Create ${role} account` : `${roleLabels[role]} login`}</h2><p>{config?.localTestAuth ? "Sign in with a provisioned local test account." : provisionedRole ? `${roleLabels[role]} access requires a pre-provisioned active profile. Public registration cannot create this role.` : "Supabase secures the account, Twilio sends phone OTPs, and verified email links return the user to Medby."}</p></div><ShieldCheck size={23} /></div>
+    {!config?.supabase.ready && <div className="integration-warning"><KeyRound size={18} /><span><strong>{config?.localTestAuth ? "Local test account access" : "Private integration setup"}</strong><small>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "The screens are ready. Connect the test keys to send real OTPs and verification emails."}</small></span></div>}
+    {!provisionedRole && !config?.localTestAuth && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")} type="button">Login</button></div>}
+    {!provisionedRole && !config?.localTestAuth && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
     {message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}
     {provisionedRole || method === "email" ? <form className="portal-form-grid one" onSubmit={submitEmail}>
       {mode === "register" && <><label className="portal-field"><span>{role === "vendor" ? "Owner name" : "Name"} *</span><input autoComplete="name" onChange={(event) => setName(event.target.value)} required value={name} /></label>{role === "vendor" && <label className="portal-field"><span>Shop / business name *</span><input onChange={(event) => setBusinessName(event.target.value)} required value={businessName} /></label>}{(role === "vendor" || role === "customer") && <label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input autoComplete="tel" inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>}</>}

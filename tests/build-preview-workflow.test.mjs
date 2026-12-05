@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -10,11 +11,11 @@ test("the bounded build runner works without GNU timeout", () => {
   assert.doesNotMatch(build, /command -v timeout|GNU timeout|\ntimeout \\/);
   assert.match(build, /run-with-timeout\.mjs/);
 
-  const runner = new URL("../scripts/run-with-timeout.mjs", import.meta.url);
-  const success = spawnSync(process.execPath, [runner.pathname, "--timeout", "2s", "--", process.execPath, "-e", "process.exit(0)"], { encoding: "utf8" });
+  const runner = fileURLToPath(new URL("../scripts/run-with-timeout.mjs", import.meta.url));
+  const success = spawnSync(process.execPath, [runner, "--timeout", "2s", "--", process.execPath, "-e", "process.exit(0)"], { encoding: "utf8" });
   assert.equal(success.status, 0, success.stderr);
 
-  const timeout = spawnSync(process.execPath, [runner.pathname, "--timeout", "50ms", "--kill-after", "50ms", "--", process.execPath, "-e", "setInterval(() => {}, 1000)"], { encoding: "utf8", timeout: 2_000 });
+  const timeout = spawnSync(process.execPath, [runner, "--timeout", "50ms", "--kill-after", "50ms", "--", process.execPath, "-e", "setInterval(() => {}, 1000)"], { encoding: "utf8", timeout: 2_000 });
   assert.equal(timeout.status, 124, timeout.stderr);
   assert.match(timeout.stderr, /exceeded 50ms/);
 });

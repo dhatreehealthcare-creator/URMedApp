@@ -1,6 +1,11 @@
 import { desc } from "drizzle-orm";
-import { getDb } from "../../../../../db";
+import { drizzle } from "drizzle-orm/d1";
+import { getD1 } from "../../../../../db/d1";
 import { notes } from "../../../db/schema";
+
+function getNotesDb() {
+  return drizzle(getD1(), { schema: { notes } });
+}
 
 function toRouteErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "Unexpected error";
@@ -17,7 +22,7 @@ function toRouteErrorMessage(error: unknown) {
 
 export async function GET() {
   try {
-    const db = getDb();
+    const db = getNotesDb();
     const rows = await db
       .select()
       .from(notes)
@@ -46,7 +51,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "title is required" }, { status: 400 });
     }
 
-    const db = getDb();
+    const db = getNotesDb();
     const [note] = await db.insert(notes).values({ title, content }).returning();
     return Response.json({ note }, { status: 201 });
   } catch (error) {

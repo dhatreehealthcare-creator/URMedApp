@@ -65,5 +65,6 @@ test("supplier UI preserves create/edit and adds live directory, balance, histor
   assert.match(directory, /Recorded payable/);
   assert.match(directory, /detail\.purchases\.map/);
   assert.match(directory, /detail\.ledger\.map/);
-  assert.match(directory, /Supplier payment posting is not yet implemented/);
+  assert.match(directory, /Record supplier payment/);
+  assert.match(directory, /\/api\/vendor\/suppliers\/\$\{supplierId\}\/payments/);
 });

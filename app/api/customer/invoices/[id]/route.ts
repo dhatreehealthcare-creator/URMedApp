@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { errorResponse, requireLocalProfile } from "../../../../../lib/auth-server";
 import { getCustomerTaxInvoice, taxInvoiceResponse } from "../../../../../lib/tax-invoice";
 
@@ -9,7 +9,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!Number.isInteger(invoiceId) || invoiceId < 1) {
       return Response.json({ error: "Invoice is invalid" }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
     }
-    const invoice = await getCustomerTaxInvoice(getD1(), invoiceId, profile.id);
+    const invoice = await withDomainDb((conn) => getCustomerTaxInvoice(conn, invoiceId, profile.id));
     if (!invoice) return Response.json({ error: "Invoice not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
     return taxInvoiceResponse(invoice, new URL(request.url).searchParams.get("format"));
   } catch (error) {

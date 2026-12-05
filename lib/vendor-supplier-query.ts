@@ -56,3 +56,10 @@ export function vendorSupplierSortExpression(sort: VendorSupplierSort) {
   return "supplier.business_name COLLATE NOCASE, supplier.id";
 }
 
+export function vendorSupplierPgSortExpression(sort: VendorSupplierSort) {
+  if (sort === "recent_purchase") return `"lastPurchaseDate" DESC NULLS LAST, LOWER(supplier.business_name), supplier.id`;
+  if (sort === "payable_high") return `"payablePaise" DESC, LOWER(supplier.business_name), supplier.id`;
+  if (sort === "purchase_value_high") return `"grossPurchasePaise" DESC, LOWER(supplier.business_name), supplier.id`;
+  return `LOWER(supplier.business_name), supplier.id`;
+}
+

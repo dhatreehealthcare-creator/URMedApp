@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { requireAdminProfile } from "../../../../../lib/admin-access";
 import { errorResponse } from "../../../../../lib/auth-server";
 import { AdminReportError, csvResponse, loadAdminStockReport, wantsCsv } from "../../../../../lib/admin-reporting";
@@ -7,9 +7,9 @@ export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
     const url = new URL(request.url);
-    const result = await loadAdminStockReport(getD1(), url);
+    const result = await withDomainDb((db) => loadAdminStockReport(db, url));
     if (wantsCsv(url)) {
-      return csvResponse("urmed-stock-report.csv", [
+      return csvResponse("medby-stock-report.csv", [
         "Medicine", "Manufacturer", "Medicines", "Stores", "Batches", "Physical quantity",
         "Reserved quantity", "Available quantity", "Quarantined quantity", "Expired quantity",
         "Low batches", "Stock cost paise", "Retail value paise", "Nearest expiry",

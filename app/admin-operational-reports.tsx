@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Download, Landmark, ReceiptIndianRupee, RefreshCw, Search, Truck } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { defaultReportDateRange } from "../lib/date-controls";
 import styles from "./admin-operational-reports.module.css";
 
 type ReportKind = "stock" | "sales" | "expenses" | "home-delivery";
@@ -21,9 +22,6 @@ const reportTabs: Array<{ id: ReportKind; label: string; detail: string; icon: t
   { id: "expenses", label: "Expenses", detail: "Date, head and store spending", icon: Landmark },
   { id: "home-delivery", label: "Home delivery", detail: "Method, rider, fees and SLA", icon: Truck },
 ];
-
-const today = new Date().toISOString().slice(0, 10);
-const monthAgo = (() => { const date = new Date(); date.setUTCDate(date.getUTCDate() - 29); return date.toISOString().slice(0, 10); })();
 
 function money(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format((paise || 0) / 100);
@@ -56,12 +54,13 @@ const columns: Record<ReportKind, Array<[string, string]>> = {
 };
 
 export function AdminOperationalReports() {
+  const [initialDates] = useState(() => defaultReportDateRange());
   const [report, setReport] = useState<ReportKind>("stock");
   const [data, setData] = useState<ReportResponse | null>(null);
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
-  const [dateFrom, setDateFrom] = useState(monthAgo);
-  const [dateTo, setDateTo] = useState(today);
+  const [dateFrom, setDateFrom] = useState(initialDates.dateFrom);
+  const [dateTo, setDateTo] = useState(initialDates.dateTo);
   const [groupBy, setGroupBy] = useState("medicine");
   const [channel, setChannel] = useState("all");
   const [status, setStatus] = useState("all");
@@ -136,7 +135,7 @@ export function AdminOperationalReports() {
       if (!response.ok) { const result = await response.json() as { error?: string }; throw new Error(result.error || "CSV export failed"); }
       const blob = await response.blob();
       const href = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = href;
-      anchor.download = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? `urmed-${report}.csv`;
+      anchor.download = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? `medby-${report}.csv`;
       anchor.click(); URL.revokeObjectURL(href);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "CSV export failed"); }
   };
@@ -153,7 +152,7 @@ export function AdminOperationalReports() {
         {(report === "stock" || report === "sales") && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="medicine">Medicine</option>{report === "stock" ? <option value="manufacturer">Manufacturer</option> : <option value="date">Date</option>}</select></label>}
         {report === "expenses" && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="date">Date</option><option value="head">Expense head</option><option value="store">Store</option><option value="entry">Entry</option></select></label>}
         {report === "sales" && <label><span>Channel</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All channels</option><option value="online">Online</option><option value="offline">Offline</option></select></label>}
-        {report === "home-delivery" && <label><span>Method</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All methods</option><option value="pharmacy">Pharmacy delivery</option><option value="urmed">URMED delivery</option></select></label>}
+        {report === "home-delivery" && <label><span>Method</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All methods</option><option value="pharmacy">Pharmacy delivery</option><option value="urmed">Medby delivery</option></select></label>}
         <label><span>{report === "expenses" ? "Scope" : report === "stock" ? "Stock state" : "Status"}</span><select onChange={(event) => setStatus(event.target.value)} value={status}>
           {report === "stock" ? <><option value="all">All stock</option><option value="available">Available</option><option value="low">Low</option><option value="zero">Zero</option><option value="reserved">Reserved</option><option value="quarantined">Quarantined</option><option value="expired">Expired</option></> : report === "expenses" ? <><option value="all">All expenses</option><option value="store">Store expenses</option><option value="platform">Platform / unallocated</option></> : <><option value="all">All statuses</option><option value="awaiting_confirmation">Awaiting confirmation</option><option value="pharmacist_review">Pharmacist review</option><option value="confirmed">Confirmed</option><option value="packed">Packed</option><option value="ready_for_pickup">Ready for pickup</option><option value="assigned">Assigned</option><option value="picked_up">Picked up</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></>}
         </select></label>

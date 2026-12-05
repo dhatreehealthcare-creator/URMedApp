@@ -1,0 +1,30 @@
+export const STOREFRONT_POPULAR_SEARCHES = [
+  "Paracetamol",
+  "Diabetes care",
+  "BP monitors",
+] as const;
+
+export const STOREFRONT_CATEGORY_QUERIES: Record<string, string> = {
+  Medicines: "",
+  Wellness: "vitamin",
+  "Baby care": "baby",
+  Devices: "monitor",
+};
+
+export function storefrontAddToCartUrl(inventoryId: number): string {
+  if (!Number.isInteger(inventoryId) || inventoryId < 1) return "/customer?section=orders";
+  return `/customer?section=orders&addInventoryId=${inventoryId}`;
+}
+
+export type CustomerPortalIntent = {
+  openOrders: boolean;
+  addInventoryId: number | null;
+};
+
+export function parseCustomerPortalIntent(search: string): CustomerPortalIntent {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const rawInventoryId = Number(params.get("addInventoryId"));
+  const addInventoryId = Number.isInteger(rawInventoryId) && rawInventoryId >= 1 ? rawInventoryId : null;
+  const openOrders = addInventoryId !== null || params.get("section") === "orders";
+  return { openOrders, addInventoryId };
+}

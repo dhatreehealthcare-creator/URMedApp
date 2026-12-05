@@ -77,6 +77,10 @@ test("phone-only provider identities cannot create a customer profile, while exi
 test("production authentication UI no longer exposes fixture credentials or test-login", () => {
   const panel = read("../app/auth-panel.tsx");
   const styles = read("../app/globals.css");
-  assert.doesNotMatch(panel, /@urmed\.test|Urmed@Test2026|\/api\/auth\/test-login|setTestAccessToken|getTestAccessToken|test-credentials-card/);
+  const localTestRoute = read("../app/api/auth/local-test-login/route.ts");
+  assert.doesNotMatch(panel, /@urmed\.test|Urmed@Test2026|\/api\/auth\/test-login|test-credentials-card/);
+  assert.match(panel, /if \(config\?\.localTestAuth && !config\.supabase\.ready\)/);
+  assert.match(localTestRoute, /isSameOriginLocalTestRequest\(request\)/);
+  assert.match(localTestRoute, /resolveDomainPgConnectionString\(\)/);
   assert.doesNotMatch(styles, /\.test-credentials-card/);
 });

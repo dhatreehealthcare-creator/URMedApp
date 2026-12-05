@@ -69,6 +69,7 @@ type SupplierDetailResponse = {
     subtotalPaise: number;
     taxPaise: number;
     totalPaise: number;
+    paidPaise?: number;
     paymentStatus: string;
     status: StoredPurchaseStatus;
     lineCount: number;
@@ -85,6 +86,36 @@ type SupplierDetailResponse = {
     referenceNumber: string;
   }>;
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
+};
+
+type SupplierPayableItem = {
+  purchaseOrderId: number;
+  purchaseNumber: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  totalPaise: number;
+  returnedPaise: number;
+  paidPaise: number;
+  outstandingPaise: number;
+  paymentStatus: string;
+};
+
+type SupplierPaymentHistoryRow = {
+  id: number;
+  paymentNumber: string;
+  purchaseOrderId: number;
+  purchaseNumber: string;
+  invoiceNumber: string;
+  amountPaise: number;
+  paymentMode: string;
+  referenceNumber: string;
+  paymentDate: string;
+  notes: string;
+};
+
+type SupplierPaymentsResponse = {
+  payables: SupplierPayableItem[];
+  payments: SupplierPaymentHistoryRow[];
 };
 
 const initialList: SupplierListResponse = {
@@ -126,9 +157,26 @@ export function SupplierDirectory({ refreshVersion, onEdit }: { refreshVersion: 
   const [reloadVersion, setReloadVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [payables, setPayables] = useState<SupplierPayableItem[]>([]);
+  const [payments, setPayments] = useState<SupplierPaymentHistoryRow[]>([]);
+  const [paymentPoId, setPaymentPoId] = useState("");
+  const [paymentAmountRupees, setPaymentAmountRupees] = useState("");
+  const [paymentMode, setPaymentMode] = useState("bank_transfer");
+  const [paymentRef, setPaymentRef] = useState("");
+  const [paymentDate, setPaymentDate] = useState(() => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
+  const [paymentNotes, setPaymentNotes] = useState("");
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState("");
   const [error, setError] = useState("");
 
-  const clearDetail = () => { setSelectedId(null); setDetail(null); setDetailPage(1); };
+  const clearDetail = () => {
+    setSelectedId(null);
+    setDetail(null);
+    setDetailPage(1);
+    setPayables([]);
+    setPayments([]);
+    setPaymentNotice("");
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,13 +198,63 @@ export function SupplierDirectory({ refreshVersion, onEdit }: { refreshVersion: 
   const loadDetail = useCallback(async (supplierId: number, historyPage: number, signal?: AbortSignal) => {
     setDetailLoading(true); setError("");
     try {
-      const response = await authenticatedFetch(`/api/vendor/suppliers/${supplierId}?page=${historyPage}&pageSize=10`, { cache: "no-store", signal });
-      setDetail(await responsePayload<SupplierDetailResponse>(response));
+      const [detailResponse, paymentsResponse] = await Promise.all([
+        authenticatedFetch(`/api/vendor/suppliers/${supplierId}?page=${historyPage}&pageSize=10`, { cache: "no-store", signal }),
+        authenticatedFetch(`/api/vendor/suppliers/${supplierId}/payments`, { cache: "no-store", signal }),
+      ]);
+      const [detailData, paymentsData] = await Promise.all([
+        responsePayload<SupplierDetailResponse>(detailResponse),
+        responsePayload<SupplierPaymentsResponse>(paymentsResponse),
+      ]);
+      setDetail(detailData);
+      setPayables(paymentsData.payables);
+      setPayments(paymentsData.payments);
+      const firstOpen = paymentsData.payables.find((item) => item.outstandingPaise > 0);
+      setPaymentPoId((current) => current && paymentsData.payables.some((item) => String(item.purchaseOrderId) === current && item.outstandingPaise > 0)
+        ? current
+        : firstOpen ? String(firstOpen.purchaseOrderId) : "");
+      if (firstOpen) {
+        setPaymentAmountRupees((current) => current || (firstOpen.outstandingPaise / 100).toFixed(2));
+      }
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === "AbortError") return;
       setError(reason instanceof Error ? reason.message : "Supplier details could not be loaded");
     } finally { if (!signal?.aborted) setDetailLoading(false); }
   }, []);
+
+  const submitSupplierPayment = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selectedId || !paymentPoId) return;
+    setPaymentSubmitting(true);
+    setPaymentNotice("");
+    setError("");
+    try {
+      const response = await authenticatedFetch(`/api/vendor/suppliers/${selectedId}/payments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purchaseOrderId: Number(paymentPoId),
+          amountRupees: Number(paymentAmountRupees),
+          paymentMode,
+          referenceNumber: paymentRef.trim(),
+          paymentDate,
+          notes: paymentNotes.trim(),
+          idempotencyKey: `sp-${selectedId}-${crypto.randomUUID()}`,
+        }),
+      });
+      const result = await responsePayload<{ payment: { paymentNumber: string; amountPaise: number } }>(response);
+      setPaymentNotice(`Recorded ${result.payment.paymentNumber} (${money(result.payment.amountPaise)})`);
+      setPaymentRef("");
+      setPaymentNotes("");
+      setPaymentAmountRupees("");
+      setReloadVersion((current) => current + 1);
+      await loadDetail(selectedId, detailPage);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Supplier payment could not be recorded");
+    } finally {
+      setPaymentSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     if (!selectedId) return;
@@ -194,8 +292,50 @@ export function SupplierDirectory({ refreshVersion, onEdit }: { refreshVersion: 
       <div className={styles.metrics}><article><small>Recorded payable</small><strong>{money(detail.summary.payablePaise)}</strong><em>Liability credits less supplier-return debits</em></article><article><small>Received purchases</small><strong>{money(detail.summary.grossPurchasePaise)}</strong><em>{detail.summary.purchaseCount} invoices</em></article><article><small>Completed returns</small><strong>{money(detail.summary.returnPaise)}</strong><em>{detail.summary.returnCount} debit notes</em></article><article><small>Last purchase</small><strong>{detail.summary.lastPurchaseDate || "No purchases"}</strong><em>{detail.summary.unpaidPurchaseCount} invoices marked unpaid</em></article></div>
       <div className={styles.contact}><article><span><Building2 size={13} /> Contact</span><strong>{detail.supplier.contactName}</strong><strong><Phone size={11} /> {detail.supplier.phone}</strong></article><article><span><Mail size={13} /> Email</span><strong>{detail.supplier.email || "Not recorded"}</strong></article><article><span><FileText size={13} /> Compliance</span><strong>GSTIN: {detail.supplier.gstNumber || "Not recorded"}</strong><strong>Drug licence: {detail.supplier.drugLicenceNumber || "Not recorded"}</strong></article><article><span><MapPin size={13} /> Address</span><address>{detail.supplier.address || "Not recorded"}</address></article></div>
       <div className={styles.section}><h3>Purchase history</h3><div className={styles.tableWrap}><table className={styles.purchaseTable}><thead><tr><th>Purchase</th><th>Invoice</th><th>Medicines</th><th>Value</th><th>Status</th></tr></thead><tbody>{detail.purchases.map((purchase) => <tr key={purchase.id}><td><strong>{purchase.purchaseNumber}</strong><small>{purchase.invoiceDate}</small></td><td>{purchase.invoiceNumber}</td><td>{purchase.lineCount} lines · {purchase.unitCount} units<small title={purchase.itemPreview}>{purchase.itemPreview}</small></td><td><strong>{money(purchase.totalPaise)}</strong><small>Tax {money(purchase.taxPaise)}</small></td><td><span className={styles.status}>{purchaseStatusLabel(purchase.status)}</span><small>{purchase.paymentStatus}</small></td></tr>)}</tbody></table></div>{!detail.purchases.length && <div className={styles.empty}>No received purchase history for this supplier.</div>}<div className={styles.pagination}><span>Purchase page {detail.pagination.page} of {detail.pagination.totalPages}</span><div><button className={styles.pageButton} disabled={detailLoading || detailPage <= 1} onClick={() => setDetailPage((current) => Math.max(1, current - 1))} type="button"><ChevronLeft size={14} /> Previous</button><button className={styles.pageButton} disabled={detailLoading || detailPage >= detail.pagination.totalPages} onClick={() => setDetailPage((current) => current + 1)} type="button">Next <ChevronRight size={14} /></button></div></div></div>
+      <div className={styles.section}>
+        <h3>Record supplier payment</h3>
+        {paymentNotice && <div className={styles.notice}>{paymentNotice}</div>}
+        {payables.some((item) => item.outstandingPaise > 0) ? (
+          <form className={styles.toolbar} onSubmit={(event) => void submitSupplierPayment(event)}>
+            <select aria-label="Purchase invoice" onChange={(event) => {
+              setPaymentPoId(event.target.value);
+              const selected = payables.find((row) => String(row.purchaseOrderId) === event.target.value);
+              if (selected) setPaymentAmountRupees((selected.outstandingPaise / 100).toFixed(2));
+            }} value={paymentPoId}>
+              {payables.filter((item) => item.outstandingPaise > 0).map((item) => (
+                <option key={item.purchaseOrderId} value={String(item.purchaseOrderId)}>
+                  {item.purchaseNumber} ({item.invoiceNumber}) · Due {money(item.outstandingPaise)}
+                </option>
+              ))}
+            </select>
+            <input aria-label="Payment amount" min="0.01" onChange={(event) => setPaymentAmountRupees(event.target.value)} placeholder="Amount ₹" required step="0.01" type="number" value={paymentAmountRupees} />
+            <select aria-label="Supplier payment mode" onChange={(event) => setPaymentMode(event.target.value)} value={paymentMode}>
+              <option value="bank_transfer">Bank transfer</option>
+              <option value="upi">UPI</option>
+              <option value="cash">Cash</option>
+              <option value="cheque">Cheque</option>
+              <option value="card">Card</option>
+            </select>
+            <input aria-label="Reference or UTR" onChange={(event) => setPaymentRef(event.target.value)} placeholder="UTR / cheque / ref" required={paymentMode !== "cash"} value={paymentRef} />
+            <input aria-label="Payment date" onChange={(event) => setPaymentDate(event.target.value)} required type="date" value={paymentDate} />
+            <input aria-label="Payment notes" onChange={(event) => setPaymentNotes(event.target.value)} placeholder="Notes (optional)" value={paymentNotes} />
+            <button className={styles.button} disabled={paymentSubmitting || !paymentPoId} type="submit">{paymentSubmitting ? "Posting…" : "Post payment"}</button>
+          </form>
+        ) : <p className={styles.balanceNote}>All received invoices for this supplier are currently settled.</p>}
+        {payments.length > 0 && (
+          <div className={styles.ledger}>
+            {payments.map((payment) => (
+              <article key={payment.id}>
+                <span>{payment.paymentDate}</span>
+                <div><strong>{payment.paymentNumber} · {payment.purchaseNumber}</strong><small>{payment.paymentMode.replaceAll("_", " ")}{payment.referenceNumber ? ` · ${payment.referenceNumber}` : ""}</small></div>
+                <em>Paid {money(payment.amountPaise)}</em>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
       <div className={styles.section}><h3><Landmark size={14} /> Supplier-linked ledger activity</h3><div className={styles.ledger}>{detail.ledger.map((entry) => <article key={entry.id}><span>{entry.entryDate}</span><div><strong>{entry.accountCode.replaceAll("_", " ")} · {entry.referenceNumber}</strong><small>{entry.description}</small></div><em>{entry.debitPaise ? `Dr ${money(entry.debitPaise)}` : `Cr ${money(entry.creditPaise)}`}</em></article>)}{!detail.ledger.length && <div className={styles.empty}>No supplier-linked ledger entries yet.</div>}</div></div>
-      <p className={styles.balanceNote}>This balance reflects recorded purchase payables and completed supplier returns. Supplier payment posting is not yet implemented, so it is not a bank-settlement statement.</p>
+      <p className={styles.balanceNote}>This balance reflects recorded purchase payables, completed supplier returns, and posted supplier payments against accounts payable.</p>
     </>}</section>}
   </div>;
 }

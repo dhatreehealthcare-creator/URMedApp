@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { allocateFefo } from "../lib/order-controls.ts";
 import {
   captureOnlineOrderPayment,
   ensureOnlineReservationPayable,
@@ -80,6 +81,7 @@ function createFixture(t) {
       id INTEGER PRIMARY KEY,
       vendor_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
+      free_quantity INTEGER DEFAULT 0 NOT NULL,
       reserved_quantity INTEGER DEFAULT 0 NOT NULL,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
@@ -87,11 +89,13 @@ function createFixture(t) {
       id INTEGER PRIMARY KEY,
       order_number TEXT UNIQUE NOT NULL,
       vendor_id INTEGER NOT NULL,
+      total_paise INTEGER DEFAULT 0 NOT NULL,
       payment_method TEXT NOT NULL,
       payment_status TEXT DEFAULT 'pending' NOT NULL,
       order_status TEXT DEFAULT 'awaiting_payment' NOT NULL,
       delivery_status TEXT DEFAULT 'awaiting_confirmation' NOT NULL,
       razorpay_payment_id TEXT DEFAULT '' NOT NULL,
+      captured_at TEXT,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
     CREATE TABLE order_items (
@@ -122,6 +126,18 @@ function createFixture(t) {
       actor_profile_id INTEGER,
       note TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+    );
+    CREATE TABLE ledger_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      vendor_id INTEGER NOT NULL,
+      account_code TEXT NOT NULL,
+      entry_date TEXT NOT NULL,
+      description TEXT NOT NULL,
+      debit_paise INTEGER NOT NULL,
+      credit_paise INTEGER NOT NULL,
+      reference_type TEXT NOT NULL,
+      reference_id INTEGER NOT NULL,
+      created_by_profile_id INTEGER
     );
     INSERT INTO account_profiles (id) VALUES (11);
     INSERT INTO vendors (id) VALUES (1);
@@ -154,6 +170,84 @@ async function seedReservedOrder(fixture, {
   await prepareOnlineOrderReservation(db, { orderNumber, inventoryId, expiresAt }).run();
   return { orderId, orderNumber, orderItemId, inventoryId, expiresAt };
 }
+
+async function seedSplitFefoOrder({ db, sqlite }) {
+  // Insert the latest expiry first so row identity cannot stand in for FEFO rank.
+  const batches = [
+    { name: "latest", expiryDate: "2029-12-31", quantity: 8 },
+    { name: "earliest", expiryDate: "2028-01-31", quantity: 2 },
+    { name: "middle", expiryDate: "2028-06-30", quantity: 4 },
+  ].map((batch) => ({
+    ...batch,
+    inventoryId: Number(sqlite.prepare("INSERT INTO pharmacy_inventory (vendor_id,quantity) VALUES (1,?)")
+      .run(batch.quantity).lastInsertRowid),
+  }));
+  const allocations = allocateFefo(5, batches.map((batch) => ({
+    inventoryId: batch.inventoryId, expiryDate: batch.expiryDate, availableQuantity: batch.quantity,
+  })));
+  assert.deepEqual(allocations.map(({ expiryDate, allocatedQuantity }) => ({ expiryDate, allocatedQuantity })), [
+    { expiryDate: "2028-01-31", allocatedQuantity: 2 },
+    { expiryDate: "2028-06-30", allocatedQuantity: 3 },
+  ]);
+  assert.throws(() => allocateFefo(15, batches.map((batch) => ({
+    inventoryId: batch.inventoryId, expiryDate: batch.expiryDate, availableQuantity: batch.quantity,
+  }))), /Insufficient eligible stock/);
+  const expiresAt = reservationExpiresAt();
+  sqlite.prepare(`INSERT INTO orders
+    (id,order_number,vendor_id,payment_method,payment_status,order_status,delivery_status,inventory_status,reservation_expires_at)
+    VALUES (1,'ORD-FEFO',1,'online','pending','awaiting_payment','awaiting_confirmation','reserved',?)`).run(expiresAt);
+  for (const [index, allocation] of allocations.entries()) {
+    sqlite.prepare("INSERT INTO order_items (id,order_id,inventory_id,product_id,batch_number,quantity) VALUES (?,1,?,1,?,?)")
+      .run(index + 1, allocation.inventoryId, `FEFO-${index}`, allocation.allocatedQuantity);
+  }
+  await db.batch(allocations.map(({ inventoryId }) => prepareOnlineOrderReservation(db, {
+    orderNumber: "ORD-FEFO", inventoryId, expiresAt,
+  })));
+  return { batches, allocations };
+}
+
+test("multi-batch prepaid FEFO capture is partial and replay safe", async (t) => {
+  const { db, sqlite } = createFixture(t);
+  const { batches, allocations } = await seedSplitFefoOrder({ db, sqlite });
+  for (const allocation of allocations) {
+    const row = sqlite.prepare("SELECT quantity,reserved_quantity FROM pharmacy_inventory WHERE id=?")
+      .get(allocation.inventoryId);
+    assert.equal(row.reserved_quantity, allocation.allocatedQuantity);
+    assert.equal(row.quantity, batches.find((batch) => batch.inventoryId === allocation.inventoryId).quantity);
+  }
+  const input = { db, orderId: 1, paymentId: "pay-fefo-split", actorProfileId: 11, note: "Synthetic FEFO payment" };
+  assert.deepEqual(await captureOnlineOrderPayment(input), { committed: true, duplicate: false });
+  const after = sqlite.prepare("SELECT id,quantity,reserved_quantity FROM pharmacy_inventory ORDER BY id").all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(await captureOnlineOrderPayment(input), { committed: false, duplicate: true });
+  assert.deepEqual(sqlite.prepare("SELECT id,quantity,reserved_quantity FROM pharmacy_inventory ORDER BY id").all()
+    .map((row) => ({ ...row })), after);
+  for (const allocation of allocations) {
+    const row = after.find((batch) => batch.id === allocation.inventoryId);
+    assert.equal(row.quantity, batches.find((batch) => batch.inventoryId === allocation.inventoryId).quantity - allocation.allocatedQuantity);
+    assert.equal(row.reserved_quantity, 0);
+  }
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM inventory_reservations WHERE status='committed'").get().n, 2);
+});
+
+test("multi-batch prepaid FEFO release restores availability exactly once", async (t) => {
+  const { db, sqlite } = createFixture(t);
+  const { batches } = await seedSplitFefoOrder({ db, sqlite });
+  assert.deepEqual(await releaseOrderReservations({ db, orderId: 1, reason: "Synthetic failed payment" }),
+    { releasedReservations: 2, orderReleased: true });
+  const after = sqlite.prepare("SELECT id,quantity,reserved_quantity FROM pharmacy_inventory ORDER BY id").all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(await releaseOrderReservations({ db, orderId: 1, reason: "Synthetic failed payment" }),
+    { releasedReservations: 0, orderReleased: false });
+  assert.deepEqual(sqlite.prepare("SELECT id,quantity,reserved_quantity FROM pharmacy_inventory ORDER BY id").all()
+    .map((row) => ({ ...row })), after);
+  for (const batch of batches) {
+    const row = after.find((item) => item.id === batch.inventoryId);
+    assert.equal(row.quantity, batch.quantity);
+    assert.equal(row.reserved_quantity, 0);
+  }
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM inventory_reservations WHERE status='released'").get().n, 2);
+});
 
 async function expectReservationError(promise, message) {
   await assert.rejects(promise, (error) => {

@@ -17,7 +17,7 @@ type StatusPayload = {
 };
 
 const actionCopy: Record<string, { title: string; detail: string }> = {
-  verify_email: { title: "Verify your account email", detail: "Open the verification message, then return to URMED and sign in again." },
+  verify_email: { title: "Verify your account email", detail: "Open the verification message, then return to Medby and sign in again." },
   verify_phone: { title: "Verify your mobile number", detail: "Return to vendor onboarding and complete the phone OTP step." },
   complete_registration: { title: "Complete vendor registration", detail: "Add the business, private location, and current drug-licence package." },
   resolve_rejection: { title: "Registration needs correction", detail: "Review the administrator note and update the rejected compliance record." },

@@ -151,17 +151,18 @@ test("atomic upload_pending reservations close concurrent quota attempts", async
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM stored_documents WHERE owner_profile_id=7 AND status='upload_pending'").get().count, 1);
 });
 
-test("delivery proof is disabled before bytes or storage and R2 follows an atomic quota reservation", () => {
-  assert.doesNotMatch(route.match(/const allowedPurposes[^;]+/)?.[0] ?? "", /delivery_proof/);
-  const disabled = route.indexOf('purpose === "delivery_proof"');
-  assert.ok(disabled >= 0);
-  assert.ok(disabled < route.indexOf("file.arrayBuffer()"));
-  assert.ok(disabled < route.indexOf("getR2().put"));
-  assert.match(route, /This document upload is not available/);
-
+test("delivery proof authorizes assigned active rider before bytes or storage and R2 follows atomic quota reservation", () => {
+  assert.match(route.match(/const allowedPurposes[^;]+/)?.[0] ?? "", /delivery_proof/);
+  const proofCheck = route.indexOf('if (purpose === "delivery_proof")');
+  const bytesRead = route.indexOf("file.arrayBuffer()");
   const reservation = route.indexOf("await reserveDocumentUpload(db");
   const r2Put = route.indexOf("await getR2().put");
-  assert.ok(reservation >= 0 && reservation < r2Put);
+  assert.ok(proofCheck >= 0);
+  assert.ok(proofCheck < bytesRead, "delivery_proof authorization must run before reading file bytes");
+  assert.ok(bytesRead < reservation && reservation < r2Put);
+  assert.match(route, /proofExtensions = new Set\(\["jpg", "jpeg", "png", "pdf"\]\)/);
+  assert.match(route, /assignment\.proofDocumentId !== null/);
+  assert.match(route, /UPDATE delivery_assignments SET proof_document_id=\?/);
   assert.match(route, /status='upload_pending'/);
   assert.match(route, /UPDATE stored_documents SET status='active'/);
   assert.match(route, /DELETE FROM stored_documents WHERE id=\?/);

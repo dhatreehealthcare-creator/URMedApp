@@ -1,18 +1,32 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import type { DbClient } from "../db/client.ts";
+import { withDomainDb } from "../db/runtime.ts";
 import { runReservationRecovery } from "../lib/reservation-recovery.ts";
 import { processDueReminders, reminderProcessingWindow } from "../lib/reminder-processing.ts";
-import { REMINDER_PROCESSING_CRON, RESERVATION_RECOVERY_CRON, VENDOR_INVENTORY_ALERT_CRON } from "../lib/scheduled-job-config.ts";
+import {
+  REMINDER_PROCESSING_CRON,
+  RESERVATION_RECOVERY_CRON,
+  TRANSACTIONAL_EMAIL_OUTBOX_CRON,
+  VENDOR_INVENTORY_ALERT_CRON,
+} from "../lib/scheduled-job-config.ts";
+import { processTransactionalEmailOutbox } from "../lib/transactional-email-outbox.ts";
 import { generateVendorInventoryAlerts } from "../lib/vendor-inventory-alerts.ts";
 import { withSecurityHeaders } from "../lib/security-headers.ts";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
-  BUCKET: R2Bucket;
+  BUCKET?: R2Bucket;
+  URMED_USE_POSTGRES?: string;
+  DATABASE_URL?: string;
+  URMED_PG_DATABASE_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_STORAGE_SECRET_KEY?: string;
+  SUPABASE_STORAGE_BUCKET?: string;
+  URMED_DOCUMENT_STORAGE?: string;
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   RAZORPAY_KEY_ID?: string;
@@ -21,10 +35,11 @@ interface Env {
   DATA_ENCRYPTION_KEY?: string;
   APP_STAGE?: string;
   INTEGRATION_TEST_AUTH_SECRET?: string;
+  URMED_LOCAL_TEST_AUTH?: string;
   REMINDER_JOB_SECRET?: string;
   EINVOICE_API_URL?: string;
   EINVOICE_API_KEY?: string;
-  IMAGES: {
+  IMAGES?: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
         output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
@@ -56,11 +71,18 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname === "/_vinext/image") {
+      const images = env.IMAGES;
+      if (!images) {
+        return withSecurityHeaders(request, Response.json(
+          { error: "Image optimization is unavailable in this staging environment" },
+          { status: 503 },
+        ));
+      }
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
       const response = await handleImageOptimization(request, {
         fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
         transformImage: async (body, { width, format, quality }) => {
-          const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
+          const result = await images.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
           return result.response();
         },
       }, allowedWidths);
@@ -72,10 +94,12 @@ const worker = {
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
     installRuntimeBindings(env);
     if (controller.cron === RESERVATION_RECOVERY_CRON) {
-      ctx.waitUntil(runReservationRecovery({
-        db: env.DB,
-        scheduledAt: controller.scheduledTime,
-      }).then((result) => {
+      ctx.waitUntil(runWithWorkerDb(env, (db) =>
+        runReservationRecovery({
+          db,
+          scheduledAt: controller.scheduledTime,
+        }),
+      ).then((result) => {
         console.info("Scheduled inventory reservation recovery completed", {
           cron: controller.cron,
           runKey: result.runKey,
@@ -92,11 +116,13 @@ const worker = {
       return;
     }
     if (controller.cron === REMINDER_PROCESSING_CRON) {
-      ctx.waitUntil(processDueReminders({
-        db: env.DB,
-        now: controller.scheduledTime,
-        requestId: `cloudflare-scheduled:${controller.scheduledTime}`,
-      }).then((result) => {
+      ctx.waitUntil(runWithWorkerDb(env, (db) =>
+        processDueReminders({
+          db,
+          now: controller.scheduledTime,
+          requestId: `cloudflare-scheduled:${controller.scheduledTime}`,
+        }),
+      ).then((result) => {
         console.info("Scheduled customer reminder processing completed", {
           cron: controller.cron,
           window: result.window,
@@ -111,10 +137,12 @@ const worker = {
     }
     if (controller.cron === VENDOR_INVENTORY_ALERT_CRON) {
       const processingDate = reminderProcessingWindow(controller.scheduledTime).localDate;
-      ctx.waitUntil(generateVendorInventoryAlerts({
-        db: env.DB,
-        processingDate,
-      }).then((result) => {
+      ctx.waitUntil(runWithWorkerDb(env, (db) =>
+        generateVendorInventoryAlerts({
+          db,
+          processingDate,
+        }),
+      ).then((result) => {
         console.info("Scheduled vendor inventory alert processing completed", {
           cron: controller.cron,
           processingDate: result.processingDate,
@@ -126,14 +154,58 @@ const worker = {
       }));
       return;
     }
+    if (controller.cron === TRANSACTIONAL_EMAIL_OUTBOX_CRON) {
+      ctx.waitUntil(runWithWorkerDb(env, (db) =>
+        processTransactionalEmailOutbox({
+          db,
+          now: controller.scheduledTime,
+          leaseOwner: `cloudflare-scheduled:${controller.scheduledTime}`,
+        }),
+      ).then((result) => {
+        console.info("Scheduled transactional email outbox processing completed", {
+          cron: controller.cron,
+          leaseOwner: result.leaseOwner,
+          recoveredLeases: result.recoveredLeases,
+          claimed: result.claimed,
+          sent: result.sent,
+          retryWaiting: result.retryWaiting,
+          deadLettered: result.deadLettered,
+          cancelled: result.cancelled,
+          remainingDue: result.remainingDue,
+        });
+      }).catch((error) => {
+        console.error("Scheduled transactional email outbox processing failed", error);
+        throw error;
+      }));
+      return;
+    }
     console.warn("Ignored unknown scheduled event", { cron: controller.cron });
   },
 };
 
+function runWithWorkerDb<T>(env: Env, fn: (db: D1Database | DbClient) => Promise<T>): Promise<T> {
+  const flag = env.URMED_USE_POSTGRES?.trim().toLowerCase();
+  const explicitPgUrl = (flag === "1" || flag === "true")
+    ? (env.URMED_PG_DATABASE_URL?.trim() || env.DATABASE_URL?.trim() || undefined)
+    : undefined;
+  return withDomainDb(fn, explicitPgUrl ? { connectionString: explicitPgUrl } : undefined);
+}
+
 function installRuntimeBindings(env: Env) {
   (globalThis as typeof globalThis & { __URMED_D1__?: D1Database }).__URMED_D1__ = env.DB;
   (globalThis as typeof globalThis & { __URMED_R2__?: R2Bucket }).__URMED_R2__ = env.BUCKET;
+  (globalThis as typeof globalThis & { __URMED_DOCUMENT_STORAGE__?: {
+    provider: string; url?: string; secretKey?: string; bucket?: string;
+  } }).__URMED_DOCUMENT_STORAGE__ = {
+    provider: env.URMED_DOCUMENT_STORAGE ?? "r2",
+    url: env.SUPABASE_URL,
+    secretKey: env.SUPABASE_STORAGE_SECRET_KEY,
+    bucket: env.SUPABASE_STORAGE_BUCKET,
+  };
   (globalThis as typeof globalThis & { __URMED_RUNTIME__?: Record<string, string | undefined> }).__URMED_RUNTIME__ = {
+    URMED_USE_POSTGRES: env.URMED_USE_POSTGRES,
+    DATABASE_URL: env.DATABASE_URL,
+    URMED_PG_DATABASE_URL: env.URMED_PG_DATABASE_URL,
     SUPABASE_URL: env.SUPABASE_URL,
     SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY,
     RESEND_API_KEY: env.RESEND_API_KEY,
@@ -144,6 +216,7 @@ function installRuntimeBindings(env: Env) {
     DATA_ENCRYPTION_KEY: env.DATA_ENCRYPTION_KEY,
     APP_STAGE: env.APP_STAGE,
     INTEGRATION_TEST_AUTH_SECRET: env.INTEGRATION_TEST_AUTH_SECRET,
+    URMED_LOCAL_TEST_AUTH: env.URMED_LOCAL_TEST_AUTH,
     REMINDER_JOB_SECRET: env.REMINDER_JOB_SECRET,
     EINVOICE_API_URL: env.EINVOICE_API_URL,
     EINVOICE_API_KEY: env.EINVOICE_API_KEY,

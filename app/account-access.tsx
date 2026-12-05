@@ -195,7 +195,7 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
 
   return <main className="vendor-milestone-page">
     <section className="vendor-milestone-shell">
-      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> URMED marketplace</Link>
+      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> Medby marketplace</Link>
       <div className={`milestone-hero ${notice?.tone === "error" ? "error" : ""}`}>
         <span className="milestone-icon"><Icon size={30} /></span>
         <small>{role.toUpperCase()} ACCOUNT ACCESS</small>

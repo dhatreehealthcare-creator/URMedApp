@@ -1,9 +1,11 @@
 import { getRuntimeEnv } from "../../../lib/runtime-env";
+import { isLocalTestAuthenticationEnabled } from "../../../lib/test-auth";
 
-export async function GET() {
+export async function GET(request: Request) {
   const env = getRuntimeEnv();
   return Response.json({
     stage: env.APP_STAGE || "testing",
+    localTestAuth: isLocalTestAuthenticationEnabled(request, env),
     supabase: env.SUPABASE_URL && env.SUPABASE_ANON_KEY ? {
       url: env.SUPABASE_URL,
       anonKey: env.SUPABASE_ANON_KEY,

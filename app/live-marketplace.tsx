@@ -74,10 +74,12 @@ function IntegrationReadiness({ config }: { config: RuntimeConfig | null }) {
   return <div className="integration-readiness"><div><span className="portal-kicker">PRIVATE TEST MODE</span><h3>Service readiness</h3></div>{entries.map(([label, ready]) => <span className={ready ? "ready" : "pending"} key={label}>{ready ? <CheckCircle2 size={14} /> : <span className="status-dot" />}{label}<b>{ready ? "Connected" : "Key needed"}</b></span>)}</div>;
 }
 
-export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared }: {
+export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared, initialAddInventoryId = 0, onInitialAddConsumed }: {
   role: Role;
   reorderRequest?: CustomerReorderRequest | null;
   onReorderPrepared?: () => void;
+  initialAddInventoryId?: number;
+  onInitialAddConsumed?: () => void;
 }) {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [signedIn, setSignedIn] = useState(false);
@@ -145,6 +147,35 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
     if (role === "customer" && reorderRequest) onReorderPrepared?.();
   }, [onReorderPrepared, reorderRequest, role]);
 
+  useEffect(() => {
+    if (role !== "customer" || !initialAddInventoryId || !inventory.length) return;
+    const target = inventory.find((item) => item.id === initialAddInventoryId);
+    if (!target) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedInventoryId(target.id);
+    setCart((current) => addCustomerCartLine(current, {
+      inventoryId: target.id,
+      vendorId: target.vendorId,
+      productId: target.productId,
+      businessName: target.businessName,
+      productName: target.productName,
+      salePricePaise: target.salePricePaise,
+      gstPercent: target.gstPercent,
+      availableQuantity: target.quantity,
+      prescriptionRequired: Boolean(target.prescriptionRequired),
+      homeDelivery: Boolean(target.homeDelivery),
+      publicLocation: target.publicLocation,
+    }, 1));
+    setCheckoutVendorId((current) => current || target.vendorId);
+    setMessage(`${target.productName} was added from the storefront. Review stock, delivery, address, and submit when ready.`);
+    if (typeof window !== "undefined") {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete("addInventoryId");
+      window.history.replaceState({}, "", `${nextUrl.pathname}${nextUrl.search}`);
+    }
+    onInitialAddConsumed?.();
+  }, [initialAddInventoryId, inventory, onInitialAddConsumed, role]);
+
   const saveStock = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(""); setMessage("");
     try {
@@ -162,7 +193,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
     await loadRazorpay();
     if (!window.Razorpay) throw new Error("Razorpay Checkout is unavailable");
     const instance = new window.Razorpay({
-      key: payment.keyId, amount: payment.amount, currency: payment.currency, name: "URMED",
+      key: payment.keyId, amount: payment.amount, currency: payment.currency, name: "Medby",
       description: "Pharmacy medicine order", order_id: payment.id,
       prefill: { name: customerName, contact: customerPhone ? `+91${customerPhone}` : "" },
       handler: async (confirmation: Record<string, string>) => {
@@ -328,7 +359,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
         <label className="portal-field"><span>Place of supply · 2-digit GST state code *</span><input inputMode="numeric" maxLength={2} minLength={2} onChange={(event) => setPlaceOfSupplyStateCode(event.target.value.replace(/\D/g, "").slice(0, 2))} pattern="[0-9]{2}" required value={placeOfSupplyStateCode} /></label>
         {deliveryMethod === "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.label : "Public pickup point unavailable"}</strong><small>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.address : "Choose delivery. The pharmacy's private registered location is not shown."}</small></span></div>}
         {deliveryMethod !== "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{checkoutDistanceKm !== undefined ? formatDistance(checkoutDistanceKm) : selectedDeliveryOptionAvailable ? "Serviceability checked securely" : "Delivery option unavailable"}</strong><small>{checkoutDistanceKm !== undefined ? withinPublishedServiceRadius ? `Inside the published ${checkoutOffer?.publicLocation?.serviceRadiusKm} km service area` : "Outside the published service area — choose pickup or another pharmacy" : selectedDeliveryOptionAvailable ? "No public service pin is shared; final range is checked securely when the order is submitted." : "Choose another delivery option for this pharmacy."}</small></span></div>}
-        <div className="portal-split compact-fields"><label className="portal-field"><span>Payment</span><select onChange={(event) => setPaymentMethod(event.target.value as "online" | "cod")} value={paymentMethod}><option value="online">Online — Razorpay</option><option value="cod">Cash on delivery</option></select></label><label className="portal-field"><span>Delivery</span><select onChange={(event) => setDeliveryMethod(event.target.value as "pickup" | "pharmacy" | "urmed")} value={deliveryMethod}><option value="urmed">URMED delivery team</option><option value="pharmacy">Pharmacy self-delivery</option><option value="pickup">Customer pickup</option></select></label></div>
+        <div className="portal-split compact-fields"><label className="portal-field"><span>Payment</span><select onChange={(event) => setPaymentMethod(event.target.value as "online" | "cod")} value={paymentMethod}><option value="online">Online — Razorpay</option><option value="cod">Cash on delivery</option></select></label><label className="portal-field"><span>Delivery</span><select onChange={(event) => setDeliveryMethod(event.target.value as "pickup" | "pharmacy" | "urmed")} value={deliveryMethod}><option value="urmed">Medby delivery team</option><option value="pharmacy">Pharmacy self-delivery</option><option value="pickup">Customer pickup</option></select></label></div>
         <div className="bill-summary"><span>Taxable medicine value <strong>₹{(previewSubtotalPaise / 100).toFixed(2)}</strong></span><span>Estimated GST <strong>₹{(previewTaxPaise / 100).toFixed(2)}</strong></span><span>Delivery <strong>₹{(previewDeliveryPaise / 100).toFixed(2)}</strong></span><span className="bill-total">Estimated payable <strong>₹{((previewSubtotalPaise + previewTaxPaise + previewDeliveryPaise) / 100).toFixed(2)}</strong></span></div>
         <button className="portal-primary wide" disabled={busy || !signedIn || !checkoutGroup || !customerAddressId || !selectedDeliveryOptionAvailable || Boolean(checkoutGroup.requiresPrescription && !prescriptionByVendor[checkoutGroup.vendorId])} type="submit">{!checkoutGroup ? "Add live medicines to the cart" : !customerAddressId ? "Select a saved delivery address" : !selectedDeliveryOptionAvailable ? "Choose another delivery option" : checkoutGroup.requiresPrescription ? "Place pharmacy order for Rx review" : paymentMethod === "online" ? <><CreditCard size={16} /> Create pharmacy order and pay</> : "Place pharmacy cash-on-delivery order"}</button>
       </form></section>

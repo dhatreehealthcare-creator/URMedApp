@@ -25,6 +25,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { LiveMarketplace } from "./live-marketplace";
+import { BrandLogo } from "./brand-logo";
 import { VendorSetup } from "./vendor-setup";
 import { VendorOrderQueue } from "./vendor-order-queue";
 import { VendorPublicLocation } from "./vendor-public-location";
@@ -37,15 +38,18 @@ import { AdminOperationalReports } from "./admin-operational-reports";
 import { ProcurementCenter } from "./procurement-center";
 import { RefillCenter } from "./refill-center";
 import { AdminOperationsCenter, CustomerSafetyCenter, VendorOperationsCenter } from "./operations-centers";
+import { AdminCodCustodyCenter } from "./admin-cod-custody-center";
+import { AdminRazorpaySettlementCenter } from "./admin-razorpay-settlement-center";
 import { authenticatedFetch } from "./marketplace-client";
 import { ProductMaster } from "./product-master";
 import { CustomerOrderHistory } from "./customer-order-history";
 import type { CustomerReorderRequest } from "../lib/customer-order-history";
+import { parseCustomerPortalIntent } from "../lib/storefront-navigation";
 
 type PortalRole = "vendor" | "customer" | "admin";
 type VendorSection = "overview" | "registration" | "profile" | "orders" | "sales" | "purchase" | "products" | "masters" | "reports";
 type CustomerSection = "account" | "orders" | "history" | "reminders";
-type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "reports";
+type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "cod_custody" | "razorpay_settlements" | "reports";
 
 const portalNavigation = {
   vendor: [
@@ -58,7 +62,7 @@ const portalNavigation = {
   ],
   admin: [
     ["overview", "Admin overview", LayoutDashboard], ["architecture", "Database foundation", Database], ["registrations", "Store registrations", Store], ["categories", "Product categories", Pill],
-    ["accounts", "Ledgers & expenses", Landmark], ["reports", "Operational reports", FileText],
+    ["accounts", "Ledgers & expenses", Landmark], ["cod_custody", "COD custody & remittance", ReceiptIndianRupee], ["razorpay_settlements", "Razorpay settlements & MDR", Landmark], ["reports", "Operational reports", FileText],
   ],
 } as const;
 
@@ -119,7 +123,7 @@ function RecoveredDataCard() {
   }, [load]);
 
   return <section className="portal-panel recovered-data-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">RECOVERED SQL BACKUP</span><h2>Migration control centre</h2><p>Verified import totals from the February 2025 URMED database backup.</p></div><button className="portal-outline" onClick={() => void load(page, search)} type="button"><RefreshCw size={15} /> Refresh</button></div>
-    {loading && <div className="recovery-loading"><span className="catalogue-loader" /> Reading the secured URMED database…</div>}
+    {loading && <div className="recovery-loading"><span className="catalogue-loader" /> Reading the secured Medby database…</div>}
     {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>Protected data unavailable</strong><small>{error}</small></span></div>}
     {data && <><div className="recovery-counts"><article><Database size={20} /><span><small>Recovered products</small><strong>{data.counts.products.toLocaleString("en-IN")}</strong></span></article><article><UserRound size={20} /><span><small>Legacy references</small><strong>{data.counts.customers}</strong></span></article><article><Building2 size={20} /><span><small>Manufacturers</small><strong>{data.counts.manufacturers.toLocaleString("en-IN")}</strong></span></article><article><Pill size={20} /><span><small>Categories</small><strong>{data.counts.categories}</strong></span></article></div>
       <div className="recovery-grid"><div><h3>Legacy customer archive</h3><p className="secure-recovery-note"><ShieldCheck size={16} /> Reference only: these records cannot sign in and are not automatically linked by email or phone. Live customer identity comes from account profiles.</p><form className="portal-form-grid one" onSubmit={(event) => { event.preventDefault(); void load(1, search); }}><label className="portal-field"><span>Search the archive</span><input onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, or mobile" value={search}/></label><button className="portal-outline" type="submit">Search</button></form><div className="recovered-customers">{data.customers.map((customer) => <article key={customer.legacyId}><span>{customer.name.slice(0, 2).toUpperCase()}</span><div><strong>{customer.name}</strong><small>{customer.email} · {customer.mobile}</small><em>Registered {customer.registeredAt?.slice(0, 10) || "date unavailable"} · No live account link</em></div></article>)}</div><div className="pagination-controls"><button disabled={data.pagination.page<=1} onClick={() => void load(data.pagination.page-1,search)} type="button">Previous</button><span>Page {data.pagination.page} of {data.pagination.totalPages} · {data.pagination.total} records</span><button disabled={data.pagination.page>=data.pagination.totalPages} onClick={() => void load(data.pagination.page+1,search)} type="button">Next</button></div></div><div><h3>Import audit</h3><div className="migration-audit">{data.audit.map((row) => <article key={row.entity}><div><strong>{row.entity}</strong><span>{row.importedRows.toLocaleString("en-IN")} imported</span></div><small>{row.sourceRows.toLocaleString("en-IN")} source · {row.rejectedRows.toLocaleString("en-IN")} rejected</small><p>{row.notes}</p></article>)}</div></div></div></>}
@@ -173,6 +177,8 @@ function AdminPortal({ section }: { section: AdminSection }) {
   if (section === "registrations") return <div className="portal-stack"><AdminRegistrationList /><AdminStoreMap /><VendorCompliance /></div>;
   if (section === "categories") return <ProductMaster role="admin" />;
   if (section === "accounts") return <AdminOperationsCenter mode="accounts" />;
+  if (section === "cod_custody") return <AdminCodCustodyCenter />;
+  if (section === "razorpay_settlements") return <AdminRazorpaySettlementCenter />;
   return <AdminOperationalReports />;
 }
 
@@ -181,19 +187,31 @@ export function RequirementsPortal({ initialRole, onBack }: { initialRole: Porta
   const [vendorSection, setVendorSection] = useState<VendorSection>(initialRole === "vendor" ? "overview" : "overview");
   const [customerSection, setCustomerSection] = useState<CustomerSection>("account");
   const [customerReorder, setCustomerReorder] = useState<CustomerReorderRequest | null>(null);
+  const [initialAddInventoryId, setInitialAddInventoryId] = useState<number>(0);
   const [adminSection, setAdminSection] = useState<AdminSection>("overview");
+  useEffect(() => {
+    if (role !== "customer") return;
+    const intent = parseCustomerPortalIntent(window.location.search);
+    if (intent.openOrders) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCustomerSection("orders");
+    }
+    if (intent.addInventoryId) {
+      setInitialAddInventoryId(intent.addInventoryId);
+    }
+  }, [role]);
   const section = role === "vendor" ? vendorSection : role === "customer" ? customerSection : adminSection;
   const setSection = (value: string) => { if (role === "vendor") setVendorSection(value as VendorSection); else if (role === "customer") setCustomerSection(value as CustomerSection); else setAdminSection(value as AdminSection); };
-  const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "URMED administration";
+  const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "Medby administration";
   let content: React.ReactNode;
   if (role === "vendor") {
     content = vendorSection === "overview" ? <div className="portal-stack"><VendorOverview setSection={setVendorSection} /><NotificationPreferences /><LiveMarketplace role="vendor" /></div> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
   } else if (role === "customer") {
-    if (customerSection === "orders") content = <LiveMarketplace onReorderPrepared={() => setCustomerReorder(null)} reorderRequest={customerReorder} role="customer" />;
+    if (customerSection === "orders") content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} reorderRequest={customerReorder} role="customer" />;
     else if (customerSection === "history") content = <CustomerOrderHistory onReorder={(request) => { setCustomerReorder(request); setCustomerSection("orders"); }} />;
     else content = <CustomerPortal section={customerSection} />;
   }
   else content = <AdminPortal section={adminSection} />;
 
-  return <main className="requirements-shell"><aside className="requirements-sidebar"><button className="brand sidebar-brand" onClick={onBack} type="button"><span className="brand-mark"><Pill size={21} /></span><span>ur<span>med</span></span></button><div className="portal-role-card"><span>{role === "vendor" ? <Store size={18} /> : role === "customer" ? <UserRound size={18} /> : <ShieldCheck size={18} />}</span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div><nav className="requirements-nav">{portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav><button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button></aside><section className="requirements-main"><header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>URMED Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> {role === "vendor" ? "VE" : role === "admin" ? "AD" : "CU"}</button></div></header>{content}</section></main>;
+  return <main className="requirements-shell"><aside className="requirements-sidebar"><button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo /></button><div className="portal-role-card"><span>{role === "vendor" ? <Store size={18} /> : role === "customer" ? <UserRound size={18} /> : <ShieldCheck size={18} />}</span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div><nav className="requirements-nav">{portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav><button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button></aside><section className="requirements-main"><header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>Medby Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> {role === "vendor" ? "VE" : role === "admin" ? "AD" : "CU"}</button></div></header>{content}</section></main>;
 }

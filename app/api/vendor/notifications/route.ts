@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../db/d1";
+import { withDomainDb } from "../../../../db/runtime";
 import { errorResponse } from "../../../../lib/auth-server";
 import {
   listVendorNotifications,
@@ -21,7 +21,9 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const includeResolved = url.searchParams.get("includeResolved") === "true";
     const limit = Number(url.searchParams.get("limit") ?? 50);
-    const inbox = await listVendorNotifications(getD1(), access.vendorId, { includeResolved, limit });
+    const inbox = await withDomainDb((conn) =>
+      listVendorNotifications(conn, access.vendorId, { includeResolved, limit }),
+    );
     return Response.json({ ...inbox, canManage }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof VendorNotificationError) return Response.json({ error: error.message }, { status: error.status });
@@ -35,17 +37,19 @@ export async function POST(request: Request) {
     const action = String(body.action ?? "") as VendorNotificationAction;
     const permission = action === "read" ? "inventory.read" : "inventory.write";
     const { profile, vendorId } = await requireVendorPermission(request, permission);
-    const result = await transitionVendorNotification({
-      db: getD1(),
-      vendorId,
-      actorProfileId: profile.id,
-      notificationId: Number(body.id),
-      expectedVersion: Number(body.version),
-      action,
-      snoozedUntil: typeof body.snoozedUntil === "string" ? body.snoozedUntil : undefined,
-      reason: typeof body.reason === "string" ? body.reason : undefined,
-      requestId: request.headers.get("cf-ray") ?? "",
-    });
+    const result = await withDomainDb((conn) =>
+      transitionVendorNotification({
+        db: conn,
+        vendorId,
+        actorProfileId: profile.id,
+        notificationId: Number(body.id),
+        expectedVersion: Number(body.version),
+        action,
+        snoozedUntil: typeof body.snoozedUntil === "string" ? body.snoozedUntil : undefined,
+        reason: typeof body.reason === "string" ? body.reason : undefined,
+        requestId: request.headers.get("cf-ray") ?? "",
+      }),
+    );
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof VendorNotificationError) return Response.json({ error: error.message }, { status: error.status });

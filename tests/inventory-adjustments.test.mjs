@@ -42,7 +42,8 @@ function fixture(t) {
     CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE pharmacy_inventory (
       id INTEGER PRIMARY KEY, vendor_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
-      batch_number TEXT NOT NULL, quantity INTEGER NOT NULL, reserved_quantity INTEGER NOT NULL,
+      batch_number TEXT NOT NULL, quantity INTEGER NOT NULL, free_quantity INTEGER NOT NULL DEFAULT 0,
+      purchase_price_paise INTEGER NOT NULL DEFAULT 0, reserved_quantity INTEGER NOT NULL,
       last_counted_at TEXT, active INTEGER DEFAULT 1 NOT NULL,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
     );
@@ -72,7 +73,9 @@ function fixture(t) {
       reason_label TEXT NOT NULL,
       expected_quantity INTEGER NOT NULL, quantity_before INTEGER NOT NULL,
       quantity_delta INTEGER NOT NULL, balance_after INTEGER NOT NULL,
-      reserved_quantity_snapshot INTEGER NOT NULL, notes TEXT NOT NULL,
+      reserved_quantity_snapshot INTEGER NOT NULL,
+      unit_cost_paise INTEGER NOT NULL DEFAULT 0, cost_paise INTEGER NOT NULL DEFAULT 0,
+      free_quantity_delta INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL,
       created_by_profile_id INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
       UNIQUE(vendor_id,idempotency_key)
     );
@@ -81,6 +84,12 @@ function fixture(t) {
       inventory_id INTEGER NOT NULL, movement_type TEXT NOT NULL, quantity_delta INTEGER NOT NULL,
       balance_after INTEGER NOT NULL, reference_type TEXT NOT NULL, reference_id INTEGER NOT NULL,
       reason TEXT NOT NULL, actor_profile_id INTEGER NOT NULL
+    );
+    CREATE TABLE ledger_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, vendor_id INTEGER NOT NULL, account_code TEXT NOT NULL,
+      entry_date TEXT NOT NULL, description TEXT NOT NULL, debit_paise INTEGER NOT NULL,
+      credit_paise INTEGER NOT NULL, reference_type TEXT NOT NULL, reference_id INTEGER NOT NULL,
+      created_by_profile_id INTEGER
     );
     CREATE TABLE audit_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT, vendor_id INTEGER, actor_profile_id INTEGER,

@@ -344,6 +344,76 @@
       "when": 1786581786911,
       "tag": "0048_cool_gertrude_yorkes",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1786590000000,
+      "tag": "0049_stage1b_financial_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1786600000000,
+      "tag": "0050_stage2b_subledger_foundations",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1786700000000,
+      "tag": "0051_stage2c_gl_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1786800000000,
+      "tag": "0052_stage2c2a_gl_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1786900000000,
+      "tag": "0053_stage2c2b_procurement_gst_gl",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1787000000000,
+      "tag": "0054_stage2c2c_sales_cogs_inventory_gl",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1787100000000,
+      "tag": "0055_stage2c2c_accounting_remediation",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1787200000000,
+      "tag": "0056_stage2c2d_cod_custody_remittance",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1787300000000,
+      "tag": "0057_stage2c2e_razorpay_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1787400000000,
+      "tag": "0058_stage2c2f_phase0_reconciliation_guards",
+      "breakpoints": true
     }
   ]
 }

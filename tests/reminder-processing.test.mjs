@@ -8,6 +8,10 @@ import {
   REMINDER_PROCESSING_CRON,
   reminderProcessingWindow,
 } from "../lib/reminder-processing.ts";
+import {
+  processTransactionalEmailOutbox,
+  TRANSACTIONAL_EMAIL_OUTBOX_CRON,
+} from "../lib/transactional-email-outbox.ts";
 
 class Statement {
   constructor(owner, sql) { this.owner = owner; this.sql = sql; this.values = []; }
@@ -71,6 +75,16 @@ function fixture(t) {
       before_json TEXT NOT NULL,after_json TEXT NOT NULL,reason TEXT NOT NULL,request_id TEXT NOT NULL,
       previous_event_hash TEXT NOT NULL,event_hash TEXT NOT NULL,created_at TEXT NOT NULL
     );
+    CREATE TABLE transactional_email_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,profile_id INTEGER NOT NULL,recipient_email TEXT NOT NULL,
+      category TEXT NOT NULL,event_type TEXT NOT NULL,payload_json TEXT NOT NULL,dedupe_key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',attempt_count INTEGER NOT NULL DEFAULT 0,max_attempts INTEGER NOT NULL DEFAULT 5,
+      next_attempt_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,lease_owner TEXT NOT NULL DEFAULT '',
+      lease_expires_at TEXT,provider_message_id TEXT NOT NULL DEFAULT '',last_error_code TEXT NOT NULL DEFAULT '',
+      last_error_reason TEXT NOT NULL DEFAULT '',sent_at TEXT,dead_lettered_at TEXT,cancelled_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE UNIQUE INDEX transactional_email_outbox_dedupe_uidx ON transactional_email_outbox(dedupe_key);
     INSERT INTO account_profiles VALUES
       (1,'active@example.test',1,'active'),
       (2,'revoked@example.test',1,'active'),
@@ -113,53 +127,92 @@ test("reminder schedule uses a deterministic India-local processing window", () 
   });
 });
 
-test("scheduled reminders enforce latest consent, active accounts, due time, and once-per-day delivery", async (t) => {
+test("scheduled reminders enforce latest consent, active accounts, due time, and atomic outbox queueing", async (t) => {
   const { sqlite, db } = fixture(t);
   const due = await getDueReminderCounts({ db, now: scheduledAt });
   assert.deepEqual(due.status, { dueRefills: 1, duePills: 2 });
-  const emailCalls = [];
   const input = {
     db,
     now: scheduledAt,
     requestId: "scheduled-reminders-test",
-    sendEmail: async (to, subject, html) => {
-      emailCalls.push({ to, subject, html });
-      return { sent: true };
-    },
   };
   const first = await processDueReminders(input);
   assert.deepEqual(first.processed, { refills: 1, pills: 2, total: 3 });
-  assert.deepEqual(first.email, { sent: 3, unavailableOrFailed: 0, notEnabled: 0 });
-  assert.equal(emailCalls.length, 3);
+  assert.deepEqual(first.email, { queued: 3, notEnabled: 0 });
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 2,
     "email-only reminder delivery must not create an in-app event after opt-out");
   assert.equal(sqlite.prepare("SELECT last_notified_at AS value FROM refill_reminders WHERE id=10").get().value, "2026-08-13T10:05:00");
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE action='reminders.processed'").get().count, 1);
-  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE action='reminder.email_sent'").get().count, 1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE action='reminder.email_queued'").get().count, 1);
+  const queuedRows = sqlite.prepare("SELECT event_type AS eventType, dedupe_key AS dedupeKey, status FROM transactional_email_outbox ORDER BY id").all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(queuedRows, [
+    { eventType: "refill_due", dedupeKey: "refill_due:10:2026-08-13", status: "queued" },
+    { eventType: "pill_due", dedupeKey: "pill_due:24:2026-08-13", status: "queued" },
+    { eventType: "pill_due", dedupeKey: "pill_due:20:2026-08-13", status: "queued" },
+  ]);
 
   const repeated = await processDueReminders(input);
   assert.deepEqual(repeated.processed, { refills: 0, pills: 0, total: 0 });
-  assert.equal(emailCalls.length, 3);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM transactional_email_outbox").get().count, 3);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 2);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM audit_events").get().count, 2,
     "a no-op scheduler retry must not amplify audit storage");
+
+  let callCount = 0;
+  const emailCalls = [];
+  const transientFail = await processTransactionalEmailOutbox({
+    db,
+    now: scheduledAt,
+    leaseOwner: "test-worker-1",
+    random: () => 0,
+    sender: async (to, subject, html, options) => {
+      callCount += 1;
+      emailCalls.push({ to, subject, options });
+      if (callCount === 1) return { sent: false, retryable: true, code: "provider_503", reason: "Upstream busy" };
+      return { sent: true, providerMessageId: `msg_${callCount}` };
+    },
+  });
+  assert.equal(transientFail.claimed, 3);
+  assert.equal(transientFail.sent, 2);
+  assert.equal(transientFail.retryWaiting, 1);
+  assert.equal(emailCalls[0].options.idempotencyKey, "refill_due:10:2026-08-13");
+
+  const retryAt = new Date(Date.parse(scheduledAt) + 60_000).toISOString();
+  const recovered = await processTransactionalEmailOutbox({
+    db,
+    now: retryAt,
+    leaseOwner: "test-worker-2",
+    sender: async (_to, _subject, _html, options) => {
+      callCount += 1;
+      emailCalls.push({ options });
+      return { sent: true, providerMessageId: `msg_${callCount}` };
+    },
+  });
+  assert.equal(recovered.claimed, 1);
+  assert.equal(recovered.sent, 1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM transactional_email_outbox WHERE status='sent'").get().count, 3);
 });
 
-test("Worker dispatches recovery, reminder, and vendor-alert cron events independently", async () => {
+test("Worker dispatches recovery, reminder, vendor-alert, and email-outbox cron events independently", async () => {
   const [worker, vite, artifact, route] = await Promise.all([
     readFile(new URL("../worker/index.ts", import.meta.url), "utf8"),
     readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
     readFile(new URL("../scripts/validate-artifact.sh", import.meta.url), "utf8"),
     readFile(new URL("../app/api/admin/reminders/process/route.ts", import.meta.url), "utf8"),
   ]);
+  assert.equal(TRANSACTIONAL_EMAIL_OUTBOX_CRON, "7,17,27,37,47,57 * * * *");
   assert.match(worker, /controller\.cron === RESERVATION_RECOVERY_CRON/);
   assert.match(worker, /controller\.cron === REMINDER_PROCESSING_CRON/);
   assert.match(worker, /controller\.cron === VENDOR_INVENTORY_ALERT_CRON/);
+  assert.match(worker, /controller\.cron === TRANSACTIONAL_EMAIL_OUTBOX_CRON/);
   assert.match(worker, /processDueReminders\(\{[\s\S]*now: controller\.scheduledTime/);
   assert.match(worker, /generateVendorInventoryAlerts\(\{[\s\S]*processingDate/);
-  assert.match(vite, /crons: \[RESERVATION_RECOVERY_CRON, REMINDER_PROCESSING_CRON, VENDOR_INVENTORY_ALERT_CRON\]/);
+  assert.match(worker, /processTransactionalEmailOutbox\(\{[\s\S]*now: controller\.scheduledTime/);
+  assert.match(vite, /RESERVATION_RECOVERY_CRON,\s*REMINDER_PROCESSING_CRON,\s*VENDOR_INVENTORY_ALERT_CRON,\s*TRANSACTIONAL_EMAIL_OUTBOX_CRON/);
   assert.match(artifact, /wrangler\.triggers\?\.crons\?\.includes\("\*\/15 \* \* \* \*"\)/);
   assert.match(artifact, /wrangler\.triggers\?\.crons\?\.includes\("30 0 \* \* \*"\)/);
+  assert.match(artifact, /wrangler\.triggers\?\.crons\?\.includes\("7,17,27,37,47,57 \* \* \* \*"\)/);
   assert.match(route, /getDueReminderCounts/);
   assert.match(route, /processDueReminders/);
   assert.match(route, /getRuntimeEnv\(\)\.REMINDER_JOB_SECRET/);

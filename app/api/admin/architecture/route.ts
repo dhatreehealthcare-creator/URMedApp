@@ -1,4 +1,5 @@
-import { getD1 } from "../../../../db/d1";
+import type { DbClient } from "../../../../db/client";
+import { withDomainDb } from "../../../../db/runtime";
 import { requireAdminProfile } from "../../../../lib/admin-access";
 import { errorResponse } from "../../../../lib/auth-server";
 
@@ -19,15 +20,38 @@ type ArchitectureObject = { name: string; type: "table" | "view" | "trigger" };
 export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
-    const db = getD1();
-    const [result, preservedData] = await Promise.all([db.prepare(`
+    const payload = await withDomainDb(async (db) => {
+      if (dbHasPostgres(db)) {
+        const [result, preservedData] = await Promise.all([
+          db.query<{ name: string; type: "table" | "view" | "trigger" }>(`
+      SELECT table_name AS "name", 'table' AS "type" FROM information_schema.tables
+      WHERE table_schema='public' AND table_type='BASE TABLE'
+      UNION ALL
+      SELECT table_name AS "name", 'view' AS "type" FROM information_schema.views
+      WHERE table_schema='public'
+      UNION ALL
+      SELECT DISTINCT trigger_name AS "name", 'trigger' AS "type" FROM information_schema.triggers
+      WHERE trigger_schema='public'
+      ORDER BY "type", "name"`),
+          db.queryOne<{ products: number; verifiedCustomers: number }>(`SELECT
+      (SELECT COUNT(*)::int FROM products) AS "products",
+      (SELECT COUNT(*)::int FROM account_profiles WHERE role='customer' AND status='active'
+        AND email_verified=TRUE AND phone_verified=TRUE) AS "verifiedCustomers"`),
+        ]);
+        return { result: { results: result.rows }, preservedData };
+      }
+      const compat = db;
+      const [result, preservedData] = await Promise.all([compat.prepare(`
       SELECT name, type FROM sqlite_master
       WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'
       ORDER BY type, name
-    `).all<{ name: string; type: "table" | "view" | "trigger" }>(), db.prepare(`SELECT
+    `).all<{ name: string; type: "table" | "view" | "trigger" }>(), compat.prepare(`SELECT
       (SELECT COUNT(*) FROM products) AS products,
       (SELECT COUNT(*) FROM account_profiles WHERE role='customer' AND status='active'
         AND email_verified=1 AND phone_verified=1) AS verifiedCustomers`).first()]);
+      return { result, preservedData };
+    });
+    const { result, preservedData } = payload;
     const records = result.results as ArchitectureObject[];
     const names = new Set(records.map((row) => row.name));
     const modules = groups.map(([name, objects]) => ({
@@ -52,4 +76,8 @@ export async function GET(request: Request) {
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+function dbHasPostgres(db: D1Database | DbClient): db is DbClient {
+  return "engine" in db && db.engine === "postgres";
 }

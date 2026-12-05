@@ -107,6 +107,12 @@ test("every admin API route uses the shared authorization contract", () => {
     ["../app/api/admin/reminders/process/route.ts", 1],
     ["../app/api/admin/products/route.ts", 2],
     ["../app/api/admin/vendor-compliance/route.ts", 2],
+    ["../app/api/admin/gl/accounts/route.ts", 2],
+    ["../app/api/admin/gl/periods/route.ts", 2],
+    ["../app/api/admin/gl/journals/route.ts", 2],
+    ["../app/api/admin/gl/journals/[id]/route.ts", 1],
+    ["../app/api/admin/gl/journals/[id]/reverse/route.ts", 1],
+    ["../app/api/admin/gl/audit/route.ts", 1],
   ];
   for (const [route, expectedChecks] of routes) {
     const source = readFileSync(new URL(route, import.meta.url), "utf8");
@@ -148,6 +154,7 @@ test("every admin UI request uses the authenticated request helper", () => {
   }
   assert.deepEqual([...endpoints].sort(), [
     "/api/admin/architecture",
+    "/api/admin/email-outbox",
     "/api/admin/manufacturers",
     "/api/admin/operations",
     "/api/admin/product-alternates",
@@ -171,6 +178,6 @@ test("the admin workspace is login-gated and public profile creation cannot crea
   assert.match(gate, /authorized && \(role === "delivery"/);
   assert.match(authPanel, /allowProfileCreation && !provisionedRole/);
   assert.match(authPanel, /useState<"register" \| "login">\(provisionedRole \? "login" : "register"\)/);
-  assert.match(authPanel, /\{!provisionedRole && <div className="auth-switch"/);
+  assert.match(authPanel, /\{!provisionedRole && !config\?\.localTestAuth && <div className="auth-switch"/);
   assert.match(profileRoute, /new Set\(\["customer", "vendor"\]\)/);
 });

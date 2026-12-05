@@ -1,4 +1,4 @@
-import { getD1 } from "../../../../../db/d1";
+import { withDomainDb } from "../../../../../db/runtime";
 import { requireAdminProfile } from "../../../../../lib/admin-access";
 import { errorResponse } from "../../../../../lib/auth-server";
 import { AdminReportError, csvResponse, loadAdminDeliveryReport, wantsCsv } from "../../../../../lib/admin-reporting";
@@ -7,9 +7,9 @@ export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
     const url = new URL(request.url);
-    const result = await loadAdminDeliveryReport(getD1(), url);
+    const result = await withDomainDb((db) => loadAdminDeliveryReport(db, url));
     if (wantsCsv(url)) {
-      return csvResponse("urmed-home-delivery-report.csv", [
+      return csvResponse("medby-home-delivery-report.csv", [
         "Order", "Store", "Method", "Status", "Rider", "Assignment status", "Payment method",
         "Payment status", "Delivery fee paise", "Order total paise", "Created at", "Assigned at",
         "Picked up at", "Delivered at", "Estimated straight-line distance km", "Elapsed minutes", "SLA status",

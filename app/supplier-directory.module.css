@@ -12,7 +12,7 @@
 .search svg { position: absolute; left: 11px; color: #78908a; pointer-events: none; }
 .search input, .toolbar select { width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #dbe5e2; border-radius: 10px; outline: none; color: var(--ink); background: #fff; font: inherit; font-size: 9px; }
 .search input { padding-left: 34px; }
-.search input:focus, .toolbar select:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(8,124,108,.08); }
+.search input:focus, .toolbar select:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(8,127,91,.08); }
 .summary { padding: 0 20px 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .summary article { min-height: 72px; padding: 12px; display: grid; align-content: center; gap: 5px; border: 1px solid #e0e9e6; border-radius: 12px; background: #fbfdfc; }
 .summary small { color: var(--muted); font-size: 7px; font-weight: 850; text-transform: uppercase; letter-spacing: .05em; }

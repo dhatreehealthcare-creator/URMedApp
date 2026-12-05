@@ -2,6 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fiscalYearForPeriodCode } from "../lib/accounting-periods.ts";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Log, LogLevel, Miniflare } from "miniflare";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const wrangler = path.join(projectRoot, "node_modules", ".bin", "wrangler");
+const wrangler = path.join(projectRoot, "node_modules", "wrangler", "bin", "wrangler.js");
 const config = path.join(projectRoot, "dist", "server", "wrangler.json");
 const worker = path.join(projectRoot, "dist", "server", "index.js");
 const fixture = path.join(projectRoot, "tests", "integration", "fixtures", "phase0.sql");
@@ -27,6 +28,11 @@ const providerUsers = new Map([
 const razorpayOrders = new Map();
 const razorpayRefunds = new Map();
 const razorpayRefundAttempts = new Map();
+const razorpaySettlements = new Map();
+const razorpayReconItems = [];
+const resendRequests = [];
+let resendFailTransientCount = 0;
+let resendPermanentFailure = false;
 
 let runtime;
 let activeCommand;
@@ -56,6 +62,22 @@ async function localProviderResponse(request) {
         business_name: `P103 ${user.id.endsWith("-a") ? "First" : "Second"} Pharmacy`,
       },
     });
+  }
+  if (url.hostname === "api.resend.com" && request.method === "POST" && url.pathname === "/emails") {
+    if (request.headers.get("authorization") !== "Bearer re_test_urmed_integration") {
+      return Response.json({ message: "Invalid integration Resend API key" }, { status: 401 });
+    }
+    const body = await request.json();
+    const idempotencyKey = request.headers.get("idempotency-key") ?? "";
+    resendRequests.push({ from: body.from, to: body.to, subject: body.subject, idempotencyKey });
+    if (resendPermanentFailure) {
+      return Response.json({ message: "Rejected integration recipient" }, { status: 400 });
+    }
+    if (resendFailTransientCount > 0) {
+      resendFailTransientCount -= 1;
+      return Response.json({ message: "Simulated Resend outage" }, { status: 503 });
+    }
+    return Response.json({ id: `re_integration_${resendRequests.length}` });
   }
   if (url.hostname !== "api.razorpay.com") {
     return new Response("External network disabled during integration tests", { status: 503 });
@@ -107,10 +129,15 @@ async function localProviderResponse(request) {
     if (paymentId.includes("refundretry") && attempts === 1) {
       return Response.json({ error: { description: "Deterministic local refund outage" } }, { status: 503 });
     }
+    const orderIdNote = body.notes?.urmed_order_id ? String(body.notes.urmed_order_id) : "";
+    const isKeyedPartialReceipt = typeof body.receipt === "string" && /^URMED-RF-\d+-/.test(body.receipt);
+    const refundId = !isKeyedPartialReceipt && orderIdNote
+      ? `rfnd_p009_${orderIdNote}`
+      : `rfnd_p009_${orderIdNote || "order"}_${idempotencyKey.replace(/[^A-Za-z0-9_-]/g, "").slice(-16)}`;
     const refund = previous ?? {
       request: body,
       response: {
-        id: `rfnd_p009_${String(body.notes?.urmed_order_id ?? razorpayRefunds.size + 1)}`,
+        id: refundId,
         payment_id: paymentId,
         amount: body.amount,
         currency: "INR",
@@ -121,6 +148,21 @@ async function localProviderResponse(request) {
     razorpayRefunds.set(idempotencyKey, refund);
     return Response.json(refund.response);
   }
+
+  if (request.method === "GET" && url.pathname === "/v1/settlements") {
+    return Response.json({ items: Array.from(razorpaySettlements.values()) });
+  }
+  if (request.method === "GET" && url.pathname === "/v1/settlements/recon/combined") {
+    return Response.json({ items: [...razorpayReconItems] });
+  }
+  const settlementMatch = url.pathname.match(/^\/v1\/settlements\/([^/]+)$/);
+  if (request.method === "GET" && settlementMatch) {
+    const settlementId = decodeURIComponent(settlementMatch[1]);
+    const found = razorpaySettlements.get(settlementId);
+    if (!found) return Response.json({ error: { description: "Settlement not found" } }, { status: 404 });
+    return Response.json(found);
+  }
+
   return new Response("External network disabled during integration tests", { status: 503 });
 }
 
@@ -244,13 +286,13 @@ try {
   if (!packagedMigrations) throw new Error("The production artifact does not contain D1 migrations");
 
   console.log("[integration] applying all packaged migrations to clean local D1 state");
-  await run(wrangler, ["d1", "migrations", "apply", databaseBinding, "--local", "--persist-to", state, "--config", config]);
+  await run(process.execPath, [wrangler, "d1", "migrations", "apply", databaseBinding, "--local", "--persist-to", state, "--config", config]);
   console.log("[integration] proving migration application is repeatable");
-  const repeated = await run(wrangler, ["d1", "migrations", "apply", databaseBinding, "--local", "--persist-to", state, "--config", config]);
+  const repeated = await run(process.execPath, [wrangler, "d1", "migrations", "apply", databaseBinding, "--local", "--persist-to", state, "--config", config]);
   if (!/No migrations to apply/i.test(`${repeated.stdout}\n${repeated.stderr}`)) {
     throw new Error("A second local migration pass did not report an idempotent no-op");
   }
-  await run(wrangler, ["d1", "execute", databaseBinding, "--local", "--persist-to", state, "--config", config, "--file", fixture, "--yes"]);
+  await run(process.execPath, [wrangler, "d1", "execute", databaseBinding, "--local", "--persist-to", state, "--config", config, "--file", fixture, "--yes"]);
   const d1Path = await findD1Database(path.join(state, "v3", "d1"));
   if (!d1Path) throw new Error("The isolated local D1 SQLite file was not created");
 
@@ -275,6 +317,8 @@ try {
       INTEGRATION_TEST_AUTH_SECRET: integrationTestAuthSecret,
       SUPABASE_URL: "https://supabase.integration.invalid",
       SUPABASE_ANON_KEY: "p103-local-anon-key",
+      RESEND_API_KEY: "re_test_urmed_integration",
+      RESEND_FROM_EMAIL: "notifications@urmed.test",
       RAZORPAY_KEY_ID: "rzp_test_urmed_p009",
       RAZORPAY_KEY_SECRET: "urmed-p009-razorpay-secret",
       RAZORPAY_WEBHOOK_SECRET: "urmed-p009-webhook-secret",
@@ -356,11 +400,81 @@ try {
       locationPingAuditCount: Number(locationPingAudits?.count ?? 0),
     };
   };
-  globalThis.__URMED_INTEGRATION_SCHEDULED__ = async (cron = "*/5 * * * *") => {
+  globalThis.__URMED_INTEGRATION_SCHEDULED__ = async (cron = "*/5 * * * *", timeMs) => {
     const scheduledUrl = new URL("/cdn-cgi/handler/scheduled", readyUrl);
     scheduledUrl.searchParams.set("cron", cron);
+    if (typeof timeMs === "number" && Number.isFinite(timeMs)) {
+      scheduledUrl.searchParams.set("time", String(Math.trunc(timeMs)));
+    }
     const response = await fetch(scheduledUrl, { signal: AbortSignal.timeout(20_000) });
     return { status: response.status, text: await response.text() };
+  };
+  globalThis.__URMED_INTEGRATION_OUTBOX__ = {
+    resendCalls: () => resendRequests.slice(),
+    failNextTransient: (count) => { resendFailTransientCount = Number(count) || 0; },
+    setPermanentFailure: (flag) => { resendPermanentFailure = Boolean(flag); },
+    inspect: async () => {
+      const rows = await integrationDatabase.prepare(`SELECT id, event_type AS eventType, dedupe_key AS dedupeKey,
+        status, attempt_count AS attemptCount, provider_message_id AS providerMessageId,
+        last_error_code AS lastErrorCode FROM transactional_email_outbox ORDER BY id`).all();
+      return rows.results;
+    },
+  };
+  globalThis.__URMED_INTEGRATION_SETUP_STAGE2C2B__ = async (vendorId) => {
+    const istToday = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+    const periodCode = istToday.slice(0, 7);
+    const [year, month] = periodCode.split("-").map(Number);
+    const startDate = `${periodCode}-01`;
+    const endDate = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    const admin = await integrationDatabase.prepare("SELECT id FROM account_profiles WHERE role='admin' LIMIT 1").first();
+    const actorId = Number(admin?.id ?? 1);
+    const beforeLedger = await integrationDatabase.prepare("SELECT COUNT(*) AS count FROM ledger_entries WHERE vendor_id=?").bind(vendorId).first();
+    const existingPeriod = await integrationDatabase.prepare(
+      "SELECT id FROM accounting_periods WHERE entity_scope='vendor' AND vendor_id=? AND period_code=? LIMIT 1",
+    ).bind(vendorId, periodCode).first();
+    const existingPlatformPeriod = await integrationDatabase.prepare(
+      "SELECT id FROM accounting_periods WHERE entity_scope='platform' AND vendor_id IS NULL AND period_code=? LIMIT 1",
+    ).bind(periodCode).first();
+    const setupStatements = [
+      integrationDatabase.prepare("UPDATE vendors SET gst_number='36AAACT1234F1Z5' WHERE id=?").bind(vendorId),
+      integrationDatabase.prepare(`
+        INSERT OR IGNORE INTO suppliers
+          (id, vendor_id, business_name, contact_name, phone, email, address, gst_number, status)
+        VALUES
+          (900101, ?, 'TS Intrastate GL Pharma', 'Ravi Rao', '9000090101', 'intra-gl@example.test', 'Hyderabad', '36AABCS1111A1Z1', 'active'),
+          (900102, ?, 'MH Interstate GL Pharma', 'Meera Shah', '9000090102', 'inter-gl@example.test', 'Mumbai', '27AABCM2222B1Z2', 'active')
+      `).bind(vendorId, vendorId),
+      integrationDatabase.prepare(`
+        INSERT INTO accounting_cutover_configs
+          (entity_scope, vendor_id, cutover_date, gl_enabled, approved_by_profile_id, approval_note, activated_at)
+        VALUES ('vendor', ?, '2026-01-01', 1, ?, 'Stage 2C.2B integration cutover', CURRENT_TIMESTAMP)
+      `).bind(vendorId, actorId),
+      integrationDatabase.prepare(`
+        INSERT OR IGNORE INTO accounting_cutover_configs
+          (entity_scope, vendor_id, cutover_date, gl_enabled, approved_by_profile_id, approval_note, activated_at)
+        VALUES ('platform', NULL, '2026-01-01', 1, ?, 'Stage 2C.2B integration platform cutover', CURRENT_TIMESTAMP)
+      `).bind(actorId),
+    ];
+    if (!existingPeriod) {
+      setupStatements.push(
+        integrationDatabase.prepare(`
+          INSERT INTO accounting_periods
+          (entity_scope, vendor_id, fiscal_year, period_code, start_date, end_date, status, created_by_profile_id)
+          VALUES ('vendor', ?, ?, ?, ?, ?, 'open', ?)
+        `).bind(vendorId, fiscalYearForPeriodCode(periodCode), periodCode, startDate, endDate, actorId),
+      );
+    }
+    if (!existingPlatformPeriod) {
+      setupStatements.push(
+        integrationDatabase.prepare(`
+          INSERT INTO accounting_periods
+          (entity_scope, vendor_id, fiscal_year, period_code, start_date, end_date, status, created_by_profile_id)
+          VALUES ('platform', NULL, ?, ?, ?, ?, 'open', ?)
+        `).bind(fiscalYearForPeriodCode(periodCode), periodCode, startDate, endDate, actorId),
+      );
+    }
+    await integrationDatabase.batch(setupStatements);
+    return { istToday, periodCode, ledgerEntriesBefore: Number(beforeLedger?.count ?? 0) };
   };
   globalThis.__URMED_INTEGRATION_INSPECT__ = async (context) => {
     await runtime.dispose();
@@ -546,9 +660,231 @@ try {
         document: one("SELECT object_key AS objectKey,mime_type AS mimeType,size_bytes AS sizeBytes,sha256,status FROM stored_documents WHERE id=?", context.documentId),
         documentMetadataFailures: one("SELECT COUNT(*) AS count FROM stored_documents WHERE original_filename='metadata-failure.png'").count,
         r2PayloadCount: await countR2PayloadFiles(path.join(state, "v3", "r2")),
+        glFoundation: {
+          coaCount: one("SELECT COUNT(*) AS count FROM chart_of_accounts").count,
+          coaGroupCount: one("SELECT COUNT(*) AS count FROM chart_of_accounts WHERE is_group=1").count,
+          sequenceLastValue: one("SELECT last_value AS count FROM entity_sequences WHERE entity_name='journal_entries'").count,
+          vendorJournal: one(`SELECT id,status,reversed_by_journal_id AS reversedByJournalId,
+            total_debit_paise AS totalDebitPaise,total_credit_paise AS totalCreditPaise
+            FROM journal_entries WHERE id=?`, context.glVendorJournalId),
+          vendorReversal: one(`SELECT id,status,reverses_journal_id AS reversesJournalId,
+            total_debit_paise AS totalDebitPaise,total_credit_paise AS totalCreditPaise
+            FROM journal_entries WHERE id=?`, context.glVendorReversalId),
+          journalGuards: {
+            directPostedBlocked: rejects(`INSERT INTO journal_entries
+              (id,journal_number,entity_scope,vendor_id,period_id,entry_date,entry_type,idempotency_key,narration,status,total_debit_paise,total_credit_paise,created_by_profile_id)
+              VALUES (999999,'JE-FORGE-1','vendor',?,?,?,'manual_adjustment','forge-key-1','Forge direct posted','posted',100,100,1)`,
+              context.vendorId, context.glVendorPeriodId, "2026-11-15"),
+            headerUpdateBlocked: rejects("UPDATE journal_entries SET narration='Tampered' WHERE id=?", context.glVendorJournalId),
+            lineUpdateBlocked: rejects("UPDATE journal_entry_lines SET debit_paise=99999 WHERE journal_entry_id=?", context.glVendorJournalId),
+            auditDeleteBlocked: rejects("DELETE FROM accounting_audit_log WHERE vendor_id=?", context.vendorId),
+            openingBalanceDirectPostedBlocked: rejects(`INSERT INTO opening_balances
+              (entity_scope,vendor_id,effective_date,account_id,debit_paise,credit_paise,status,created_by_profile_id)
+              SELECT 'vendor',?,'2026-11-01',id,1000,0,'posted',1 FROM chart_of_accounts WHERE code='1011'`, context.vendorId),
+            gstLateInsertBlocked: rejects(`INSERT INTO gst_tax_ledger
+              (journal_entry_id,vendor_id,direction,tax_event,document_number,document_date,supply_type,taxable_paise,cgst_paise,sgst_paise,igst_paise)
+              VALUES (?,?,'output','sale_invoice','GST-FORGE-1','2026-11-15','intrastate',1000,25,25,0)`,
+              context.glVendorJournalId, context.vendorId),
+          },
+        },
+        procurementGl: {
+          journalCount: one(`SELECT COUNT(DISTINCT je.id) AS count
+            FROM journal_entries je
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+            WHERE je.entity_scope='vendor' AND je.vendor_id=?
+              AND jes.source_table IN ('purchase_receipts','supplier_returns','supplier_payments')`, context.vendorId).count,
+          accountSums: Object.fromEntries(all(`SELECT coa.code,
+            COALESCE(SUM(jel.debit_paise),0) AS debitPaise,
+            COALESCE(SUM(jel.credit_paise),0) AS creditPaise
+            FROM journal_entry_lines jel
+            JOIN journal_entries je ON je.id=jel.journal_entry_id
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+            JOIN chart_of_accounts coa ON coa.id=jel.account_id
+            WHERE je.entity_scope='vendor' AND je.vendor_id=?
+              AND jes.source_table IN ('purchase_receipts','supplier_returns','supplier_payments')
+            GROUP BY coa.code`, context.vendorId).map((r) => [r.code, { debitPaise: r.debitPaise, creditPaise: r.creditPaise }])),
+          gstRows: all(`SELECT gtl.direction,gtl.tax_event AS taxEvent,gtl.supply_type AS supplyType,
+            gtl.itc_eligibility AS itcEligibility,gtl.taxable_paise AS taxablePaise,
+            gtl.cgst_paise AS cgstPaise,gtl.sgst_paise AS sgstPaise,gtl.igst_paise AS igstPaise
+            FROM gst_tax_ledger gtl
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=gtl.journal_entry_id
+            WHERE gtl.vendor_id=? AND jes.source_table IN ('purchase_receipts','supplier_returns')
+            ORDER BY gtl.id`, context.vendorId),
+          ledgerEntriesTotal: one("SELECT COUNT(*) AS count FROM ledger_entries WHERE vendor_id=?", context.vendorId).count,
+          cutoverLocked: rejects("UPDATE accounting_cutover_configs SET gl_enabled=0 WHERE entity_scope='vendor' AND vendor_id=?", context.vendorId),
+          gstImmutable: rejects("UPDATE gst_tax_ledger SET taxable_paise=1 WHERE vendor_id=?", context.vendorId),
+        },
+        salesGl: {
+          journalCount: one(`SELECT COUNT(DISTINCT je.id) AS count
+            FROM journal_entries je
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+            WHERE je.entity_scope='vendor' AND je.vendor_id=?
+              AND jes.source_table IN ('offline_sales','customer_credit_collections','orders','sales_returns','payment_refunds','refund_payouts','inventory_adjustments')`, context.vendorId).count,
+          accountSums: Object.fromEntries(all(`SELECT coa.code,
+            COALESCE(SUM(jel.debit_paise),0) AS debitPaise,
+            COALESCE(SUM(jel.credit_paise),0) AS creditPaise
+            FROM journal_entry_lines jel
+            JOIN journal_entries je ON je.id=jel.journal_entry_id
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+            JOIN chart_of_accounts coa ON coa.id=jel.account_id
+            WHERE je.entity_scope='vendor' AND je.vendor_id=?
+              AND jes.source_table IN ('offline_sales','customer_credit_collections','orders','sales_returns','payment_refunds','refund_payouts','inventory_adjustments')
+            GROUP BY coa.code`, context.vendorId).map((r) => [r.code, { debitPaise: r.debitPaise, creditPaise: r.creditPaise }])),
+          gstEvents: all(`SELECT gtl.tax_event AS taxEvent,gtl.supply_type AS supplyType,
+            gtl.taxable_paise AS taxablePaise,gtl.cgst_paise AS cgstPaise,gtl.sgst_paise AS sgstPaise
+            FROM gst_tax_ledger gtl
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=gtl.journal_entry_id
+            WHERE gtl.vendor_id=? AND jes.source_table IN ('offline_sales','orders','sales_returns')
+            ORDER BY gtl.id`, context.vendorId),
+          refundPayoutImmutable: rejects("DELETE FROM refund_payouts WHERE vendor_id=?", context.vendorId),
+          codOrderStatus: context.glCodOrderId
+            ? one("SELECT delivery_status AS deliveryStatus, payment_status AS paymentStatus FROM orders WHERE id=?", context.glCodOrderId)
+            : null,
+        },
+        stage2c2cConcurrency: context.glConMixInvId
+          ? {
+              mixInventory: one(`SELECT quantity, free_quantity AS freeQuantity,
+                reserved_quantity AS reservedQuantity, reserved_free_quantity AS reservedFreeQuantity
+                FROM pharmacy_inventory WHERE id=?`, context.glConMixInvId),
+              mixOrderCount: one(`SELECT COUNT(DISTINCT o.id) AS count
+                FROM orders o JOIN order_items oi ON oi.order_id=o.id
+                WHERE oi.inventory_id=? AND o.order_status<>'cancelled'`, context.glConMixInvId).count,
+              mixTotalOrderCount: one(`SELECT COUNT(DISTINCT o.id) AS count
+                FROM orders o JOIN order_items oi ON oi.order_id=o.id
+                WHERE oi.inventory_id=?`, context.glConMixInvId).count,
+              mixWinningOrderItem: one(`SELECT quantity, paid_quantity AS paidQuantity, free_quantity AS freeQuantity, cost_paise AS costPaise
+                FROM order_items WHERE order_id=? AND inventory_id=?`, context.glConWinOrderId, context.glConMixInvId),
+              mixWinningReservation: one(`SELECT status, quantity, paid_quantity AS paidQuantity, free_quantity AS freeQuantity
+                FROM inventory_reservations WHERE order_id=? AND inventory_id=?`, context.glConWinOrderId, context.glConMixInvId),
+              mixSubReservation: one(`SELECT status, quantity, paid_quantity AS paidQuantity, free_quantity AS freeQuantity
+                FROM inventory_reservations WHERE order_id=? AND inventory_id=?`, context.glConSubOrderId, context.glConMixInvId),
+              mixWinningDeliveryCogs: one(`SELECT COALESCE(SUM(jel.debit_paise), 0) AS cogsDebitPaise,
+                COALESCE(SUM(jel.credit_paise), 0) AS invCreditPaise
+                FROM journal_entries je
+                JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+                JOIN journal_entry_lines jel ON jel.journal_entry_id=je.id
+                JOIN chart_of_accounts coa ON coa.id=jel.account_id
+                WHERE jes.source_table='orders' AND jes.source_id=? AND jes.posting_event='online_order_delivered'
+                  AND coa.code IN ('5011','1310')`, context.glConWinOrderId),
+              creditSale1: {
+                totalPaise: one("SELECT total_paise AS n FROM offline_sales WHERE id=?", context.glConCreditSale1Id).n,
+                collectionsPaise: one("SELECT COALESCE(SUM(amount_paise),0) AS n FROM customer_credit_collections WHERE offline_sale_id=? AND status='completed'", context.glConCreditSale1Id).n,
+                returnOffsetPaise: one("SELECT COALESCE(SUM(receivable_offset_paise),0) AS n FROM sales_returns WHERE source_type='offline' AND source_id=? AND status<>'cancelled'", context.glConCreditSale1Id).n,
+                collectionCount: one("SELECT COUNT(*) AS n FROM customer_credit_collections WHERE offline_sale_id=?", context.glConCreditSale1Id).n,
+                returnCount: one("SELECT COUNT(*) AS n FROM sales_returns WHERE source_type='offline' AND source_id=?", context.glConCreditSale1Id).n,
+              },
+              creditSale2: {
+                totalPaise: one("SELECT total_paise AS n FROM offline_sales WHERE id=?", context.glConCreditSale2Id).n,
+                collectionsPaise: one("SELECT COALESCE(SUM(amount_paise),0) AS n FROM customer_credit_collections WHERE offline_sale_id=? AND status='completed'", context.glConCreditSale2Id).n,
+                returnOffsetPaise: one("SELECT COALESCE(SUM(receivable_offset_paise),0) AS n FROM sales_returns WHERE source_type='offline' AND source_id=? AND status<>'cancelled'", context.glConCreditSale2Id).n,
+                collectionCount: one("SELECT COUNT(*) AS n FROM customer_credit_collections WHERE offline_sale_id=?", context.glConCreditSale2Id).n,
+                returnCount: one("SELECT COUNT(*) AS n FROM sales_returns WHERE source_type='offline' AND source_id=?", context.glConCreditSale2Id).n,
+              },
+              unbalancedVendorJournals: one(`SELECT COUNT(*) AS n FROM journal_entries
+                WHERE entity_scope='vendor' AND vendor_id=? AND (status<>'posted' OR total_debit_paise<>total_credit_paise)
+                  AND id<>?`, context.vendorId, context.glVendorJournalId).n,
+            }
+          : null,
+        stage2c2dCod: {
+          platformJournalCount: one("SELECT COUNT(*) AS n FROM journal_entries WHERE entity_scope='platform'").n,
+          prohibitedCoaCount: one("SELECT COUNT(*) AS n FROM chart_of_accounts WHERE code IN ('1225','2140','4340')").n,
+          defaultPolicy: one(`SELECT max_cod_custody_paise AS maxCodCustodyPaise,
+            max_remittance_age_hours AS maxRemittanceAgeHours, auto_block_dispatch AS autoBlockDispatch
+            FROM cod_custody_policies WHERE agent_id IS NULL`),
+          unbalancedPlatformJournals: one(`SELECT COUNT(*) AS n FROM journal_entries
+            WHERE entity_scope='platform' AND (status NOT IN ('posted','reversed') OR total_debit_paise<>total_credit_paise)`).n,
+          clearing2200: {
+            vendorDebitPaise: one(`SELECT COALESCE(SUM(jel.debit_paise - jel.credit_paise),0) AS n
+              FROM journal_entry_lines jel JOIN journal_entries je ON je.id=jel.journal_entry_id
+              JOIN chart_of_accounts coa ON coa.id=jel.account_id
+              WHERE je.entity_scope='vendor' AND je.status IN ('posted','reversed') AND coa.code='2200'`).n,
+            platformCreditPaise: one(`SELECT COALESCE(SUM(jel.credit_paise - jel.debit_paise),0) AS n
+              FROM journal_entry_lines jel JOIN journal_entries je ON je.id=jel.journal_entry_id
+              JOIN chart_of_accounts coa ON coa.id=jel.account_id
+              WHERE je.entity_scope='platform' AND je.status IN ('posted','reversed') AND coa.code='2200'`).n,
+          },
+          uses1013InCodRemittances: one(`SELECT COUNT(*) AS n
+            FROM journal_entry_lines jel JOIN journal_entries je ON je.id=jel.journal_entry_id
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=je.id
+            JOIN chart_of_accounts coa ON coa.id=jel.account_id
+            WHERE jes.source_table IN ('cod_remittances','cod_discrepancies') AND coa.code='1013'`).n,
+          negative1120Riders: one("SELECT COUNT(*) AS n FROM v_cod_rider_custody_summary WHERE gl_1120_custody_balance_paise < 0").n,
+          unreconciled1120Riders: one(`SELECT COUNT(*) AS n FROM v_cod_rider_custody_summary
+            WHERE gl_1120_custody_balance_paise <> (unremitted_cash_paise + pending_verification_paise + open_shortage_paise)`).n,
+          duplicateCollectionOrders: one("SELECT COUNT(*) AS n FROM (SELECT order_id FROM cod_collections GROUP BY order_id HAVING COUNT(*) > 1)").n,
+          excessAuditLogs: one("SELECT COUNT(*) AS n FROM accounting_audit_log WHERE action='cod.remittance.verify_excess_blocked'").n,
+          pickupCodCollection: context.glCodOrderId
+            ? one("SELECT accounting_mode AS accountingMode, delivery_method AS deliveryMethod, status, agent_id AS agentId, platform_journal_entry_id AS platformJournalEntryId FROM cod_collections WHERE order_id=?", context.glCodOrderId)
+            : null,
+          guards: {
+            collectionImmutable: rejects("UPDATE cod_collections SET collected_amount_paise=1 WHERE id=(SELECT id FROM cod_collections LIMIT 1)"),
+            selfVerifyBlocked: rejects(`INSERT INTO cod_deposit_verifications
+              (id,remittance_id,decision,verified_by_profile_id,submitted_by_profile_id,expected_paise,verified_paise,variance_paise,bank_statement_ref,verification_date,idempotency_key)
+              SELECT 99999, id, 'verified_matched', submitted_by_profile_id, submitted_by_profile_id, allocated_amount_paise, allocated_amount_paise, 0, 'SELF', submitted_date, 'self-trig-1'
+              FROM cod_remittances LIMIT 1`),
+            excessVerifyBlocked: rejects("UPDATE cod_remittances SET verified_amount_paise=allocated_amount_paise+1 WHERE id=(SELECT id FROM cod_remittances LIMIT 1)"),
+            refundRiderBlocked: rejects(`INSERT INTO refund_payouts
+              (id,payout_number,vendor_id,sales_return_id,idempotency_key,request_fingerprint,payment_mode,amount_paise,reference_number,payout_date,created_by_profile_id)
+              SELECT 99999,'RPY-TRIG-BAD',vendor_id,id,'trig-bad-1','fp','cash',1,'REF','2026-11-29',(SELECT profile_id FROM delivery_agents LIMIT 1)
+              FROM sales_returns WHERE status='completed' LIMIT 1`),
+          },
+        },
+        stage2c2eSettlement: {
+          config: one("SELECT platform_state_code AS platformStateCode, razorpay_supplier_gstin AS razorpaySupplierGstin, mdr_gst_account_mode AS mdrGstAccountMode, auto_sync_enabled AS autoSyncEnabled FROM razorpay_settlement_configs WHERE id=1"),
+          platformAccountSums: Object.fromEntries(all(`SELECT coa.code,
+            COALESCE(SUM(jel.debit_paise),0) AS debitPaise,
+            COALESCE(SUM(jel.credit_paise),0) AS creditPaise
+            FROM journal_entry_lines jel
+            JOIN journal_entries je ON je.id=jel.journal_entry_id
+            JOIN chart_of_accounts coa ON coa.id=jel.account_id
+            WHERE je.entity_scope='platform' AND je.status IN ('posted','reversed')
+              AND coa.code IN ('1110','1012','5310','1521','1522','1523','5990','4330','2200')
+            GROUP BY coa.code`).map((r) => [r.code, { debitPaise: r.debitPaise, creditPaise: r.creditPaise }])),
+          verifiedSettlementCount: one("SELECT COUNT(*) AS n FROM razorpay_settlements WHERE status='verified_posted'").n,
+          unbalancedPlatformJournals: one(`SELECT COUNT(*) AS n FROM journal_entries
+            WHERE entity_scope='platform' AND (status NOT IN ('posted','reversed') OR total_debit_paise<>total_credit_paise)`).n,
+          duplicateSettlements: one(`SELECT COUNT(*) AS n FROM (
+            SELECT provider_settlement_id FROM razorpay_settlements WHERE status<>'rejected' GROUP BY provider_settlement_id HAVING COUNT(*) > 1
+          )`).n,
+          duplicateSettledItems: one(`SELECT COUNT(*) AS n FROM (
+            SELECT entity_type, provider_entity_id FROM razorpay_settlement_items
+            WHERE recon_status IN ('matched','resolved') AND entity_type IN ('payment','refund')
+            GROUP BY entity_type, provider_entity_id HAVING COUNT(*) > 1
+          )`).n,
+          gstRows: all(`SELECT gtl.direction, gtl.tax_event AS taxEvent, gtl.supply_type AS supplyType,
+            gtl.itc_eligibility AS itcEligibility, gtl.cgst_paise AS cgstPaise, gtl.sgst_paise AS sgstPaise, gtl.igst_paise AS igstPaise
+            FROM gst_tax_ledger gtl
+            JOIN journal_entry_sources jes ON jes.journal_entry_id=gtl.journal_entry_id
+            WHERE jes.source_table='razorpay_settlements'
+            ORDER BY gtl.id`),
+          clearingReconView: one(`SELECT
+            gl_1110_platform_balance_paise AS gl1110PlatformBalancePaise,
+            gl_1110_legacy_vendor_balance_paise AS gl1110LegacyVendorBalancePaise,
+            settled_net_bank_paise AS settledNetBankPaise,
+            settled_mdr_fee_paise AS settledMdrFeePaise,
+            settled_fee_gst_paise AS settledFeeGstPaise,
+            open_exception_count AS openExceptionCount
+            FROM v_razorpay_clearing_reconciliation`),
+          guards: {
+            directFinalInsertBlocked: rejects(`INSERT INTO razorpay_settlements
+              (id,settlement_number,provider_settlement_id,utr,settlement_date,ingestion_source,accounting_mode,gross_capture_paise,refund_deduction_paise,adjustment_paise,fee_paise,fee_tax_paise,net_settlement_paise,status,bank_statement_ref,verification_date,verified_by_profile_id,idempotency_key,payload_hash)
+              VALUES (99999,'RZPS-FORGE-1','setl_forge_1','UTRFORGE1','2026-11-30','manual_json','gl',1000,0,0,0,0,1000,'verified_posted','FORGE','2026-11-30',1,'forge-k-1','hash')`),
+            verifiedImmutable: rejects("UPDATE razorpay_settlements SET net_settlement_paise=1 WHERE status='verified_posted'"),
+            noDelete: rejects("DELETE FROM razorpay_settlements WHERE id=(SELECT id FROM razorpay_settlements LIMIT 1)"),
+            excNoDelete: rejects("DELETE FROM razorpay_settlement_exceptions WHERE id=(SELECT id FROM razorpay_settlement_exceptions LIMIT 1)"),
+          },
+        },
       };
     } finally {
       database.close();
+    }
+  };
+  globalThis.__URMED_INTEGRATION_SET_RAZORPAY_SETTLEMENT__ = ({ settlement, items = [] }) => {
+    razorpaySettlements.set(settlement.id, settlement);
+    for (const item of items) {
+      if (!razorpayReconItems.some((existing) => existing.settlement_id === item.settlement_id && existing.entity_id === item.entity_id && existing.type === item.type)) {
+        razorpayReconItems.push(item);
+      }
     }
   };
   globalThis.__URMED_INTEGRATION_R2_COUNT__ = () => countR2PayloadFiles(path.join(state, "v3", "r2"));
@@ -573,5 +909,8 @@ try {
   delete globalThis.__URMED_INTEGRATION_ORDER_EVIDENCE__;
   delete globalThis.__URMED_INTEGRATION_DELIVERY_EVIDENCE__;
   delete globalThis.__URMED_INTEGRATION_R2_COUNT__;
+  delete globalThis.__URMED_INTEGRATION_OUTBOX__;
+  delete globalThis.__URMED_INTEGRATION_SETUP_STAGE2C2B__;
+  delete globalThis.__URMED_INTEGRATION_SET_RAZORPAY_SETTLEMENT__;
   if (!interruptedSignal) await cleanup();
 }

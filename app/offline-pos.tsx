@@ -81,9 +81,32 @@ type PosPrescription = {
   prescribedOn: string;
   status: string;
   rejectionReason: string;
+  usedInSaleId?: number | null;
   items: Array<{ productId: number; medicineText: string; quantityRequested: number }>;
 };
 type PosSaleSummary = Pick<PosReceipt, "id" | "saleNumber" | "invoiceNumber" | "customerName" | "paymentMode" | "totalPaise" | "createdAt">;
+type VendorReceivableSummary = {
+  offlineSaleId: number;
+  saleNumber: string;
+  customerProfileId: number;
+  customerName: string;
+  customerPhone: string;
+  totalPaise: number;
+  returnedPaise: number;
+  collectedPaise: number;
+  outstandingPaise: number;
+  saleDate: string;
+};
+type CreditCollectionSummary = {
+  id: number;
+  collectionNumber: string;
+  saleNumber: string;
+  customerName: string;
+  amountPaise: number;
+  paymentMode: string;
+  referenceNumber: string;
+  collectionDate: string;
+};
 
 const emptyCatalog: CatalogResponse = {
   products: [],
@@ -129,6 +152,14 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
   const [receipt, setReceipt] = useState<PosReceipt | null>(null);
   const [prescriptions, setPrescriptions] = useState<PosPrescription[]>([]);
   const [sales, setSales] = useState<PosSaleSummary[]>([]);
+  const [receivables, setReceivables] = useState<VendorReceivableSummary[]>([]);
+  const [collections, setCollections] = useState<CreditCollectionSummary[]>([]);
+  const [collectionSaleId, setCollectionSaleId] = useState("");
+  const [collectionAmountRupees, setCollectionAmountRupees] = useState("");
+  const [collectionMode, setCollectionMode] = useState("cash");
+  const [collectionRef, setCollectionRef] = useState("");
+  const [collectionDate, setCollectionDate] = useState(() => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
+  const [collectionNotes, setCollectionNotes] = useState("");
   const [rxFile, setRxFile] = useState<File | null>(null);
   const [patientAddress, setPatientAddress] = useState("");
   const [prescriberName, setPrescriberName] = useState("");
@@ -164,14 +195,28 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
     const controller = new AbortController();
     const load = async () => {
       try {
-        const [prescriptionResponse, salesResponse] = await Promise.all([
+        const [prescriptionResponse, salesResponse, receivablesResponse] = await Promise.all([
           authenticatedFetch("/api/vendor/pos/prescriptions", { cache: "no-store", signal: controller.signal }),
           authenticatedFetch("/api/vendor/pos/sales?page=1&pageSize=20", { cache: "no-store", signal: controller.signal }),
+          authenticatedFetch("/api/vendor/pos/receivables", { cache: "no-store", signal: controller.signal }),
         ]);
         const prescriptionPayload = await responsePayload<{ prescriptions: PosPrescription[] }>(prescriptionResponse);
         const salesPayload = await responsePayload<{ sales: PosSaleSummary[] }>(salesResponse);
+        const receivablesPayload = await responsePayload<{
+          receivables: VendorReceivableSummary[];
+          collections: CreditCollectionSummary[];
+        }>(receivablesResponse);
         setPrescriptions(prescriptionPayload.prescriptions);
         setSales(salesPayload.sales);
+        setReceivables(receivablesPayload.receivables);
+        setCollections(receivablesPayload.collections);
+        const firstDue = receivablesPayload.receivables.find((row) => row.outstandingPaise > 0);
+        setCollectionSaleId((current) => current && receivablesPayload.receivables.some((row) => String(row.offlineSaleId) === current && row.outstandingPaise > 0)
+          ? current
+          : firstDue ? String(firstDue.offlineSaleId) : "");
+        if (firstDue) {
+          setCollectionAmountRupees((current) => current || (firstDue.outstandingPaise / 100).toFixed(2));
+        }
       } catch (reason) {
         if (reason instanceof DOMException && reason.name === "AbortError") return;
         setError(reason instanceof Error ? reason.message : "Counter history could not be loaded");
@@ -340,6 +385,39 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
     }
   };
 
+  const collectReceivable = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!collectionSaleId) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await authenticatedFetch("/api/vendor/pos/receivables", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offlineSaleId: Number(collectionSaleId),
+          amountRupees: Number(collectionAmountRupees),
+          paymentMode: collectionMode,
+          referenceNumber: collectionRef.trim(),
+          collectionDate,
+          notes: collectionNotes.trim(),
+          idempotencyKey: `cc-${collectionSaleId}-${crypto.randomUUID()}`,
+        }),
+      });
+      const result = await responsePayload<{ collection: CreditCollectionSummary }>(response);
+      setMessage(`Recorded collection ${result.collection.collectionNumber} (${money(result.collection.amountPaise)}).`);
+      setCollectionRef("");
+      setCollectionNotes("");
+      setCollectionAmountRupees("");
+      setRefreshVersion((current) => current + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Customer credit collection failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitSale = async () => {
     if (!postingEnabled) {
       setError("Counter posting will activate after the transactional POS migration is installed.");
@@ -442,7 +520,7 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
 
       <section className={styles.formSection}><h3><BadgeIndianRupee size={15} /> Billing</h3><div className={styles.twoFields}><label><span>Payment mode</span><select onChange={(event) => setPaymentMode(event.target.value)} value={paymentMode}><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="credit">Credit</option></select></label><label><span>Place-of-supply code</span><input inputMode="numeric" maxLength={2} onChange={(event) => setPlaceOfSupplyStateCode(event.target.value.replace(/\D/g, "").slice(0, 2))} value={placeOfSupplyStateCode} /></label><label><span>Discount</span><select onChange={(event) => setDiscountType(event.target.value)} value={discountType}><option value="none">No discount</option><option value="fixed">Fixed ₹</option><option value="percent">Percentage</option></select></label><label><span>Discount value</span><input disabled={discountType === "none"} min="0" onChange={(event) => setDiscountValue(event.target.value)} step="0.01" type="number" value={discountValue} /></label></div><label className={styles.fullField}><span>Buyer GSTIN (optional)</span><input maxLength={15} onChange={(event) => setBuyerGstin(event.target.value.toUpperCase())} value={buyerGstin} /></label></section>
 
-      {requiresPrescription && <section className={`${styles.formSection} ${styles.rxPanel}`}><h3><ShieldCheck size={15} /> Pharmacist approval required</h3><p>The cart includes regulated medicine. Stock cannot post until a same-pharmacy verified pharmacist approves a captured prescription covering the requested quantities.</p><label className={styles.fullField}><span>Approved capture ID</span><input min="1" onChange={(event) => setPrescriptionCaptureId(event.target.value)} placeholder="Created by offline prescription workflow" type="number" value={prescriptionCaptureId} /></label></section>}
+      {requiresPrescription && <section className={`${styles.formSection} ${styles.rxPanel}`}><h3><ShieldCheck size={15} /> Pharmacist approval required</h3><p>The cart includes regulated medicine. Stock cannot post until a same-pharmacy verified pharmacist approves a captured prescription covering the requested quantities.</p><label className={styles.fullField}><span>Select eligible approved prescription</span><select onChange={(event) => setPrescriptionCaptureId(event.target.value)} value={prescriptionCaptureId}><option value="">Choose an approved capture or enter ID below</option>{prescriptions.filter((rx) => rx.status === "approved" && !rx.usedInSaleId).map((rx) => <option key={rx.id} value={String(rx.id)}>{rx.captureNumber} · {rx.patientName} ({rx.items.map((item) => `${item.medicineText} × ${item.quantityRequested}`).join(", ")})</option>)}</select></label><label className={styles.fullField}><span>Approved capture ID</span><input min="1" onChange={(event) => setPrescriptionCaptureId(event.target.value)} placeholder="Created by offline prescription workflow" type="number" value={prescriptionCaptureId} /></label></section>}
 
       <div className={styles.totals}><div><span>Estimated gross</span><strong>{money(estimate.grossPaise)}</strong></div><div><span>Discount</span><strong>− {money(estimate.discountPaise)}</strong></div><div><span>Taxable</span><strong>{money(estimate.taxablePaise)}</strong></div><div><span>Estimated GST</span><strong>{money(estimate.taxPaise)}</strong></div><div className={styles.grandTotal}><span>Estimated total</span><strong>{money(estimate.totalPaise)}</strong></div><small>Final totals use server-selected FEFO batches and stored prices.</small></div>
       <button className={styles.checkoutButton} disabled={busy || !cart.length || !postingEnabled} onClick={() => void submitSale()} type="button">{busy ? "Posting…" : postingEnabled ? "Complete sale" : "Posting activates with migration 0044"}</button>
@@ -469,7 +547,8 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
           {!prescriptions.length && <p>No counter prescriptions captured.</p>}
           {prescriptions.slice(0, 8).map((prescription) => <article key={prescription.id}>
             <div><strong>{prescription.captureNumber}</strong><small>{prescription.patientName} · {prescription.prescriberName} · {prescription.prescribedOn}</small><em>{prescription.items.map((item) => `${item.medicineText} × ${item.quantityRequested}`).join(", ")}</em></div>
-            <span className={styles.status}>{prescription.status.replaceAll("_", " ")}</span>
+            <span className={styles.status}>{prescription.usedInSaleId ? "used" : prescription.status.replaceAll("_", " ")}</span>
+            {prescription.status === "approved" && !prescription.usedInSaleId && <button className={styles.secondaryButton} onClick={() => setPrescriptionCaptureId(String(prescription.id))} type="button">{prescriptionCaptureId === String(prescription.id) ? "Selected" : "Use capture"}</button>}
             {prescription.status === "uploaded" && <div className={styles.reviewActions}><button disabled={busy} onClick={() => void reviewPrescription(prescription, "approved")} type="button">Approve quantities</button><button disabled={busy || reviewNotes.trim().length < 5} onClick={() => void reviewPrescription(prescription, "rejected")} type="button">Reject</button><button disabled={busy || reviewNotes.trim().length < 5} onClick={() => void reviewPrescription(prescription, "clarification_required")} type="button">Clarify</button></div>}
           </article>)}
         </div>
@@ -479,6 +558,41 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
     <section className={`${styles.receipt} ${styles.saleHistory}`}>
       <header><div><span>LIVE COUNTER HISTORY</span><h2>Completed receipts</h2><p>Tenant-scoped immutable sales with server-issued GST invoice references.</p></div><ReceiptIndianRupee size={24} /></header>
       <div>{sales.length ? sales.map((sale) => <p key={sale.id}><span>{sale.saleNumber} · {sale.customerName} · {sale.paymentMode.toUpperCase()}</span><strong>{money(sale.totalPaise)} <button disabled={busy} onClick={() => void openReceipt(sale.id)} type="button">View</button></strong></p>) : <p><span>No completed counter sales yet.</span></p>}</div>
+    </section>
+
+    <section className={`${styles.receipt} ${styles.saleHistory}`}>
+      <header><div><span>CREDIT RECEIVABLES</span><h2>Customer credit collections</h2><p>Settle verified-customer credit invoices partially or in full without mutating original receipts.</p></div><BadgeIndianRupee size={24} /></header>
+      {receivables.some((row) => row.outstandingPaise > 0) ? (
+        <form className={styles.rxForm} onSubmit={(event) => void collectReceivable(event)}>
+          <div className={styles.twoFields}>
+            <label><span>Open credit invoice</span><select onChange={(event) => {
+              setCollectionSaleId(event.target.value);
+              const selected = receivables.find((row) => String(row.offlineSaleId) === event.target.value);
+              if (selected) setCollectionAmountRupees((selected.outstandingPaise / 100).toFixed(2));
+            }} value={collectionSaleId}>
+              {receivables.filter((row) => row.outstandingPaise > 0).map((row) => (
+                <option key={row.offlineSaleId} value={String(row.offlineSaleId)}>
+                  {row.saleNumber} · {row.customerName} (Due {money(row.outstandingPaise)})
+                </option>
+              ))}
+            </select></label>
+            <label><span>Amount collected (₹)</span><input min="0.01" onChange={(event) => setCollectionAmountRupees(event.target.value)} required step="0.01" type="number" value={collectionAmountRupees} /></label>
+            <label><span>Payment mode</span><select onChange={(event) => setCollectionMode(event.target.value)} value={collectionMode}>
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="card">Card</option>
+              <option value="bank_transfer">Bank transfer</option>
+            </select></label>
+            <label><span>Collection date</span><input onChange={(event) => setCollectionDate(event.target.value)} required type="date" value={collectionDate} /></label>
+            <label><span>Reference / UTR</span><input onChange={(event) => setCollectionRef(event.target.value)} placeholder="UTR or receipt ref" required={collectionMode !== "cash"} value={collectionRef} /></label>
+            <label><span>Notes</span><input onChange={(event) => setCollectionNotes(event.target.value)} placeholder="Optional notes" value={collectionNotes} /></label>
+          </div>
+          <button className={styles.checkoutButton} disabled={busy || !collectionSaleId} type="submit">Record credit collection</button>
+        </form>
+      ) : <p><span>No outstanding customer credit balances.</span></p>}
+      {collections.length > 0 && (
+        <div>{collections.slice(0, 8).map((row) => <p key={row.id}><span>{row.collectionNumber} · {row.saleNumber} · {row.customerName} · {row.collectionDate}</span><strong>{money(row.amountPaise)}</strong></p>)}</div>
+      )}
     </section>
 
     {receipt && <section className={styles.receipt}><header><div><span>COUNTER RECEIPT</span><h2>{receipt.saleNumber}</h2><p>{receipt.customerName} · {receipt.paymentMode.toUpperCase()} · {new Date(receipt.createdAt).toLocaleString("en-IN")}</p></div><CheckCircle2 size={25} /></header><div>{receipt.lines.map((line) => <p key={`${line.productName}-${line.batchNumber}`}><span>{line.productName} · {line.batchNumber} × {line.quantity}</span><strong>{money(line.lineTotalPaise)}</strong></p>)}</div><footer><span>Invoice {receipt.invoiceNumber} <button disabled={busy} onClick={() => void openInvoice("pdf")} type="button"><Download size={13} /> PDF</button> <button disabled={busy} onClick={() => void openInvoice("html")} type="button"><Printer size={13} /> Print</button></span><strong>{money(receipt.totalPaise)}</strong></footer></section>}

@@ -1,14 +1,22 @@
-import { getD1 } from "../../../../db/d1";
+import type { DbClient, DbQueryable } from "../../../../db/client";
+import { withDomainDb } from "../../../../db/runtime";
 import { requireAdminProfile } from "../../../../lib/admin-access";
-import { appendAuditEvent } from "../../../../lib/audit";
+import { appendAuditEvent, appendAuditEventInTransaction } from "../../../../lib/audit";
 import { errorResponse } from "../../../../lib/auth-server";
 import { cleanText } from "../../../../lib/product-master";
 import { listAdminAlternateQueue, loadCompatibleAlternatePair, parseAlternateQuery } from "../../../../lib/product-alternates";
 
+function isPgQueryable(db: D1Database | DbQueryable): db is DbQueryable {
+  return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
+}
+
 export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
-    return Response.json(await listAdminAlternateQueue(getD1(), parseAlternateQuery(new URL(request.url))), { headers: { "Cache-Control": "private, no-store" } });
+    const data = await withDomainDb((conn) =>
+      listAdminAlternateQueue(conn, parseAlternateQuery(new URL(request.url))),
+    );
+    return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
@@ -27,27 +35,89 @@ export async function PATCH(request: Request) {
     if (["reject", "deactivate"].includes(action) && reason.length < 5) {
       return Response.json({ error: "Add a clear clinical-governance reason" }, { status: 400 });
     }
-    const db = getD1();
-    const before = await db.prepare(`
-      SELECT id, product_id AS productId, alternate_product_id AS alternateProductId,
-        submitted_vendor_id AS submittedVendorId, governance_status AS governanceStatus
-      FROM product_alternates WHERE id = ? LIMIT 1
-    `).bind(id).first<{ id: number; productId: number; alternateProductId: number; submittedVendorId: number | null; governanceStatus: string }>();
-    if (!before) return Response.json({ error: "Alternate proposal was not found" }, { status: 404 });
-    if (action === "approve") await loadCompatibleAlternatePair(db, before.productId, before.alternateProductId);
     const expected = action === "deactivate" ? "approved" : "pending";
     const nextStatus = action === "deactivate" ? "inactive" : action === "approve" ? "approved" : "rejected";
     const reviewReason = action === "approve" ? "Approved after D-09 clinical compatibility review" : reason;
-    const result = await db.prepare(`
-      UPDATE product_alternates SET governance_status = ?, reviewed_by_profile_id = ?,
-        review_reason = ?, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND governance_status = ?
-    `).bind(nextStatus, profile.id, reviewReason, id, expected).run();
-    if (!result.meta.changes) {
-      const actionLabel = action === "approve" ? "approved" : action === "reject" ? "rejected" : "deactivated";
-      return Response.json({ error: `Only a ${expected} alternate can be ${actionLabel}` }, { status: 409 });
+    const actionLabel = action === "approve" ? "approved" : action === "reject" ? "rejected" : "deactivated";
+    const requestId = request.headers.get("cf-ray") ?? "";
+
+    const outcome = await withDomainDb(async (conn) => {
+      if (isPgQueryable(conn)) {
+        return (conn as DbClient).transaction(async (tx) => {
+          const before = await tx.queryOne<{
+            id: number; productId: number; alternateProductId: number;
+            submittedVendorId: number | null; governanceStatus: string;
+          }>(
+            `
+              SELECT id, product_id AS "productId", alternate_product_id AS "alternateProductId",
+                submitted_vendor_id AS "submittedVendorId", governance_status AS "governanceStatus"
+              FROM product_alternates
+              WHERE id = $1
+              FOR UPDATE
+            `,
+            [id],
+          );
+          if (!before) return { status: 404 as const, error: "Alternate proposal was not found" };
+          if (action === "approve") await loadCompatibleAlternatePair(tx, before.productId, before.alternateProductId);
+          const updated = await tx.queryOne<{ id: number }>(
+            `
+              UPDATE product_alternates
+              SET governance_status = $1, reviewed_by_profile_id = $2,
+                review_reason = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+              WHERE id = $4 AND governance_status = $5
+              RETURNING id
+            `,
+            [nextStatus, profile.id, reviewReason, id, expected],
+          );
+          if (!updated) return { status: 409 as const, error: `Only a ${expected} alternate can be ${actionLabel}` };
+          await appendAuditEventInTransaction(tx, {
+            vendorId: before.submittedVendorId,
+            actorProfileId: profile.id,
+            action: `admin.product_alternate.${action}`,
+            entityType: "product_alternate",
+            entityId: id,
+            before,
+            after: { governanceStatus: nextStatus },
+            reason: reviewReason,
+            requestId,
+          });
+          return { status: 200 as const };
+        });
+      }
+
+      const db = conn as D1Database;
+      const before = await db.prepare(`
+        SELECT id, product_id AS productId, alternate_product_id AS alternateProductId,
+          submitted_vendor_id AS submittedVendorId, governance_status AS governanceStatus
+        FROM product_alternates WHERE id = ? LIMIT 1
+      `).bind(id).first<{ id: number; productId: number; alternateProductId: number; submittedVendorId: number | null; governanceStatus: string }>();
+      if (!before) return { status: 404 as const, error: "Alternate proposal was not found" };
+      if (action === "approve") await loadCompatibleAlternatePair(db, before.productId, before.alternateProductId);
+      const result = await db.prepare(`
+        UPDATE product_alternates SET governance_status = ?, reviewed_by_profile_id = ?,
+          review_reason = ?, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND governance_status = ?
+      `).bind(nextStatus, profile.id, reviewReason, id, expected).run();
+      if (!result.meta.changes) {
+        return { status: 409 as const, error: `Only a ${expected} alternate can be ${actionLabel}` };
+      }
+      await appendAuditEvent({
+        vendorId: before.submittedVendorId,
+        actorProfileId: profile.id,
+        action: `admin.product_alternate.${action}`,
+        entityType: "product_alternate",
+        entityId: id,
+        before,
+        after: { governanceStatus: nextStatus },
+        reason: reviewReason,
+        requestId,
+      }, db);
+      return { status: 200 as const };
+    });
+
+    if (outcome.status !== 200) {
+      return Response.json({ error: outcome.error }, { status: outcome.status });
     }
-    await appendAuditEvent({ vendorId: before.submittedVendorId, actorProfileId: profile.id, action: `admin.product_alternate.${action}`, entityType: "product_alternate", entityId: id, before, after: { governanceStatus: nextStatus }, reason: reviewReason, requestId: request.headers.get("cf-ray") ?? "" }, db);
     return Response.json({ saved: true, alternate: { id, governanceStatus: nextStatus }, automaticSubstitution: false }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);

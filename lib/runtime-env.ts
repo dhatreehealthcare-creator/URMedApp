@@ -1,4 +1,7 @@
 export type UrmedRuntimeEnv = {
+  URMED_USE_POSTGRES?: string;
+  DATABASE_URL?: string;
+  URMED_PG_DATABASE_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   RESEND_API_KEY?: string;
@@ -9,6 +12,7 @@ export type UrmedRuntimeEnv = {
   DATA_ENCRYPTION_KEY?: string;
   APP_STAGE?: string;
   INTEGRATION_TEST_AUTH_SECRET?: string;
+  URMED_LOCAL_TEST_AUTH?: string;
   REMINDER_JOB_SECRET?: string;
   EINVOICE_API_URL?: string;
   EINVOICE_API_KEY?: string;

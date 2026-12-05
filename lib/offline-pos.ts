@@ -1,8 +1,46 @@
+import type { DbClient, DbTransaction } from "../db/client.ts";
+import { appendAuditEventInTransaction } from "./audit.ts";
+import { istDateString } from "./date-controls.ts";
+import { assertNoLegacyDualPosting, resolveVendorAccountingMode } from "./gl-cutover.ts";
+import { mapPostingDbError } from "./gl-posting.ts";
+import { GlDomainError, hasTableColumn, isUniqueConstraintError } from "./gl-shared.ts";
 import { normalizeIndianMobile, normalizeProviderEmail } from "./identity-verification.ts";
 import { currentOperationalVendorPredicate } from "./operational-vendor.ts";
 import { allocateFefo, calculateGst } from "./order-controls.ts";
+import { prepareOfflineSaleGlStatements } from "./sales-gl.ts";
+import { allocateEntityId } from "./sequence.ts";
 import { sha256Hex } from "./signatures.ts";
-import { prepareOfflineTaxInvoiceStatement } from "./tax-invoice.ts";
+import { issueOfflineTaxInvoice, prepareOfflineTaxInvoiceStatement, TaxInvoiceError } from "./tax-invoice.ts";
+
+export type OfflinePosDb = D1Database | DbClient | DbTransaction;
+
+function isPgPosDb(db: OfflinePosDb): db is DbClient | DbTransaction {
+  return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
+}
+
+function isPgTransaction(db: DbClient | DbTransaction): db is DbTransaction {
+  return "isTransaction" in db && db.isTransaction === true;
+}
+
+async function runInOptionalPgTransaction<T>(
+  db: DbClient | DbTransaction,
+  fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+  if (isPgTransaction(db)) {
+    return fn(db);
+  }
+  return db.transaction(fn);
+}
+
+async function runInOptionalPgReadOnly<T>(
+  db: DbClient | DbTransaction,
+  fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+  if (isPgTransaction(db)) {
+    return fn(db);
+  }
+  return db.transaction(fn, { isolationLevel: "repeatable_read", readOnly: true });
+}
 
 export const POS_PAYMENT_MODES = ["cash", "upi", "card", "credit"] as const;
 export const POS_DRUG_SCHEDULES = ["OTC", "G", "H", "H1", "X", "NDPS", "UNCLASSIFIED"] as const;
@@ -53,6 +91,9 @@ export type PosAllocation = {
   expiryDate: string;
   quantity: number;
   unitPricePaise: number;
+  purchasePricePaise?: number;
+  freeQuantity?: number;
+  reservedFreeQuantity?: number;
   gstPercent: number;
   hsnCode: string;
   mrpPaise: number | null;
@@ -441,11 +482,66 @@ export type PosReceipt = {
 };
 
 function saleNumber() {
-  return `POS-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase()}`;
+  return `POS-${istDateString().replaceAll("-", "")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase()}`;
 }
 
-export async function getPosReceipt(database: D1Database, vendorId: number, saleId: number): Promise<PosReceipt | null> {
-  const sale = await database.prepare(`SELECT sale.id, sale.sale_number AS saleNumber,
+export async function getPosReceipt(database: OfflinePosDb, vendorId: number, saleId: number): Promise<PosReceipt | null> {
+  if (isPgPosDb(database)) {
+    return runInOptionalPgReadOnly(database, async (tx) => {
+      const sale = await tx.queryOne<Omit<PosReceipt, "lines">>(
+        `
+          SELECT
+            sale.id,
+            sale.sale_number AS "saleNumber",
+            invoice.id AS "invoiceId",
+            invoice.invoice_number AS "invoiceNumber",
+            sale.customer_name AS "customerName",
+            sale.customer_phone AS "customerPhone",
+            sale.payment_mode AS "paymentMode",
+            sale.gross_paise AS "grossPaise",
+            sale.discount_paise AS "discountPaise",
+            sale.subtotal_paise AS "subtotalPaise",
+            sale.tax_paise AS "taxPaise",
+            sale.cgst_paise AS "cgstPaise",
+            sale.sgst_paise AS "sgstPaise",
+            sale.igst_paise AS "igstPaise",
+            sale.total_paise AS "totalPaise",
+            sale.created_at AS "createdAt"
+          FROM offline_sales sale
+          JOIN offline_sale_events event ON event.offline_sale_id = sale.id AND event.event_type = 'completed'
+          JOIN tax_invoices invoice ON invoice.source_type = 'offline_sale' AND invoice.source_id = sale.id
+          WHERE sale.id = $1 AND sale.vendor_id = $2
+          LIMIT 1
+        `,
+        [saleId, vendorId],
+      );
+      if (!sale) return null;
+      const lines = await tx.query<PosReceipt["lines"][number]>(
+        `
+          SELECT
+            id,
+            product_name AS "productName",
+            batch_number AS "batchNumber",
+            COALESCE(expiry_date::text, '') AS "expiryDate",
+            quantity::int,
+            unit_price_paise AS "unitPricePaise",
+            discount_paise AS "discountPaise",
+            gst_percent::int AS "gstPercent",
+            taxable_paise AS "taxablePaise",
+            tax_paise AS "taxPaise",
+            line_total_paise AS "lineTotalPaise"
+          FROM offline_sale_items
+          WHERE offline_sale_id = $1
+          ORDER BY id
+        `,
+        [saleId],
+      );
+      return { ...sale, lines: lines.rows };
+    });
+  }
+
+  const d1 = database;
+  const sale = await d1.prepare(`SELECT sale.id, sale.sale_number AS saleNumber,
     invoice.id AS invoiceId, invoice.invoice_number AS invoiceNumber, sale.customer_name AS customerName,
     sale.customer_phone AS customerPhone, sale.payment_mode AS paymentMode,
     sale.gross_paise AS grossPaise, sale.discount_paise AS discountPaise,
@@ -456,12 +552,448 @@ export async function getPosReceipt(database: D1Database, vendorId: number, sale
     JOIN tax_invoices invoice ON invoice.source_type = 'offline_sale' AND invoice.source_id = sale.id
     WHERE sale.id = ? AND sale.vendor_id = ? LIMIT 1`).bind(saleId, vendorId).first<Omit<PosReceipt, "lines">>();
   if (!sale) return null;
-  const lines = await database.prepare(`SELECT id, product_name AS productName, batch_number AS batchNumber,
+  const lines = await d1.prepare(`SELECT id, product_name AS productName, batch_number AS batchNumber,
     expiry_date AS expiryDate, quantity, unit_price_paise AS unitPricePaise,
     discount_paise AS discountPaise, gst_percent AS gstPercent, taxable_paise AS taxablePaise,
     tax_paise AS taxPaise, line_total_paise AS lineTotalPaise
     FROM offline_sale_items WHERE offline_sale_id = ? ORDER BY id`).bind(saleId).all<PosReceipt["lines"][number]>();
   return { ...sale, lines: lines.results };
+}
+
+async function canonicalCustomerPg(db: DbClient | DbTransaction, draft: PosSaleDraft) {
+  if (!draft.customerProfileId) return draft;
+  const customer = await db.queryOne<PosCustomerRow>(
+    `
+      SELECT id, name, phone FROM account_profiles
+      WHERE id = $1 AND role = 'customer' AND status = 'active'
+        AND email_verified = TRUE AND phone_verified = TRUE
+      LIMIT 1
+    `,
+    [draft.customerProfileId],
+  );
+  if (!customer) throw new OfflinePosError("The selected verified live customer is unavailable", 409);
+  return { ...draft, customerName: customer.name, customerPhone: customer.phone };
+}
+
+async function existingReceiptPg(
+  db: DbClient | DbTransaction,
+  vendorId: number,
+  draft: PosSaleDraft,
+  fingerprint: string,
+) {
+  const existing = await db.queryOne<{ id: number; requestFingerprint: string }>(
+    `
+      SELECT id, request_fingerprint AS "requestFingerprint"
+      FROM offline_sales
+      WHERE vendor_id = $1 AND idempotency_key = $2
+      LIMIT 1
+    `,
+    [vendorId, draft.idempotencyKey],
+  );
+  if (!existing) return null;
+  if (existing.requestFingerprint !== fingerprint) {
+    throw new OfflinePosError("This idempotency key was already used for a different counter sale", 409);
+  }
+  const receipt = await getPosReceipt(db, vendorId, existing.id);
+  if (!receipt) throw new OfflinePosError("The original counter sale is still being finalized", 409);
+  return receipt;
+}
+
+async function completeOfflineSalePg(input: {
+  database: DbClient | DbTransaction;
+  vendorId: number;
+  actorProfileId: number;
+  draft: PosSaleDraft;
+  requestId?: string;
+}) {
+  const { database, vendorId, actorProfileId, requestId = "" } = input;
+  const draftWithCustomer = await canonicalCustomerPg(database, input.draft);
+  const fingerprint = await posRequestFingerprint(draftWithCustomer);
+  const prior = await existingReceiptPg(database, vendorId, draftWithCustomer, fingerprint);
+  if (prior) return { receipt: prior, replayed: true };
+
+  try {
+    return await runInOptionalPgTransaction(database, async (tx) => {
+      const priorInTx = await existingReceiptPg(tx, vendorId, draftWithCustomer, fingerprint);
+      if (priorInTx) return { receipt: priorInTx, replayed: true };
+
+      const operationalVendor = currentOperationalVendorPredicate("vendor", { dialect: "postgres" });
+      const vendor = await tx.queryOne<PosVendorRow>(
+        `SELECT vendor.gst_number AS "gstNumber" FROM vendors vendor WHERE vendor.id = $1 AND ${operationalVendor} LIMIT 1`,
+        [vendorId],
+      );
+      if (!vendor) throw new OfflinePosError("This pharmacy cannot complete counter sales", 409);
+      const sellerStateCode = /^\d{2}/.test(vendor.gstNumber) ? vendor.gstNumber.slice(0, 2) : "";
+
+      const entryDate = istDateString();
+      const productIds = draftWithCustomer.items.map((item) => item.productId);
+
+      // Tier B canonical ascending id lock across candidate inventory batches before FEFO allocation
+      const lockedBatches = await tx.query<PosStockBatch>(
+        `
+          SELECT
+            inventory.id AS "inventoryId",
+            inventory.product_id AS "productId",
+            product.name AS "productName",
+            inventory.batch_number AS "batchNumber",
+            inventory.expiry_date::text AS "expiryDate",
+            inventory.sale_price_paise AS "unitPricePaise",
+            COALESCE(inventory.purchase_price_paise, 0) AS "purchasePricePaise",
+            COALESCE(inventory.free_quantity, 0)::int AS "freeQuantity",
+            COALESCE(inventory.reserved_free_quantity, 0)::int AS "reservedFreeQuantity",
+            inventory.gst_percent::int AS "gstPercent",
+            product.hsn_code AS "hsnCode",
+            inventory.mrp_paise AS "mrpPaise",
+            product.prescription_required AS "prescriptionRequired",
+            product.drug_schedule AS "drugSchedule",
+            inventory.quantity::int AS "expectedQuantity",
+            inventory.reserved_quantity::int AS "reservedQuantity",
+            (inventory.quantity - inventory.reserved_quantity)::int AS "availableQuantity"
+          FROM pharmacy_inventory inventory
+          JOIN products product ON product.id = inventory.product_id
+          WHERE inventory.vendor_id = $1
+            AND inventory.product_id = ANY($2::bigint[])
+            AND inventory.active = TRUE
+            AND inventory.quarantine_status = 'available'
+            AND inventory.cold_chain_status IN ('not_applicable', 'within_range')
+            AND inventory.expiry_date IS NOT NULL
+            AND inventory.expiry_date >= $3::date
+            AND (inventory.quantity - inventory.reserved_quantity) > 0
+            AND product.active = TRUE
+            AND product.governance_status = 'approved'
+          ORDER BY inventory.id
+          FOR UPDATE OF inventory
+        `,
+        [vendorId, productIds, entryDate],
+      );
+
+      // Re-check idempotency after acquiring inventory locks so concurrent identical requests replay cleanly
+      const priorAfterLock = await existingReceiptPg(tx, vendorId, draftWithCustomer, fingerprint);
+      if (priorAfterLock) return { receipt: priorAfterLock, replayed: true };
+
+      // Re-sort locked batches into FEFO order: (product_id, expiry_date, id)
+      const fefoBatches = [...lockedBatches.rows].sort((a, b) => {
+        if (a.productId !== b.productId) return a.productId - b.productId;
+        if (a.expiryDate !== b.expiryDate) return a.expiryDate < b.expiryDate ? -1 : 1;
+        return a.inventoryId - b.inventoryId;
+      });
+      const allocations = allocatePosProducts(draftWithCustomer.items, fefoBatches);
+      const requiresPrescription = allocations.some(posProductRequiresPrescription);
+
+      let draft = draftWithCustomer;
+      let capture: PosCaptureRow | null = null;
+      if (requiresPrescription) {
+        if (!draft.prescriptionCaptureId) throw new OfflinePosError("An approved counter prescription is required", 409);
+        capture = await tx.queryOne<PosCaptureRow>(
+          `
+            SELECT capture.id, capture.customer_profile_id AS "customerProfileId",
+              review.pharmacist_id AS "pharmacistId"
+            FROM offline_prescriptions capture
+            JOIN offline_prescription_reviews review
+              ON review.offline_prescription_id = capture.id AND review.decision = 'approved'
+            WHERE capture.id = $1
+              AND capture.vendor_id = $2
+              AND capture.status = 'approved'
+              AND NOT EXISTS (SELECT 1 FROM offline_sales used WHERE used.offline_prescription_id = capture.id)
+            LIMIT 1
+            FOR UPDATE OF capture
+          `,
+          [draft.prescriptionCaptureId, vendorId],
+        );
+        if (!capture) {
+          throw new OfflinePosError("The counter prescription is not approved, belongs elsewhere, or was already used", 409);
+        }
+        if (capture.customerProfileId !== null && capture.customerProfileId !== draft.customerProfileId) {
+          throw new OfflinePosError("The approved prescription belongs to a different live customer", 409);
+        }
+        const approved = await tx.query<{ productId: number; quantityApproved: number }>(
+          `
+            SELECT item.product_id AS "productId", item.quantity_approved::int AS "quantityApproved"
+            FROM offline_prescription_review_items item
+            JOIN offline_prescription_reviews review ON review.id = item.review_id
+            WHERE review.offline_prescription_id = $1 AND review.decision = 'approved'
+          `,
+          [capture.id],
+        );
+        assertPrescriptionCoverage(allocations, approved.rows);
+      } else {
+        draft = { ...draft, prescriptionCaptureId: null };
+      }
+
+      const totals = calculatePosTotals(allocations, draft.discount, sellerStateCode, draft.placeOfSupplyStateCode);
+      if (!sellerStateCode && totals.lines.some((line) => line.gstPercent > 0)) {
+        throw new OfflinePosError("The pharmacy must add a valid GSTIN before selling GST-rated stock", 409);
+      }
+
+      let accountingMode;
+      try {
+        accountingMode = await resolveVendorAccountingMode(tx, vendorId, entryDate);
+      } catch (error) {
+        if (error instanceof GlDomainError) {
+          throw new OfflinePosError(error.message, error.status);
+        }
+        throw error;
+      }
+      if (accountingMode.mode === "gl") {
+        throw new OfflinePosError(
+          "PostgreSQL GL counter sale posting is deferred while gl_enabled=0",
+          409,
+        );
+      }
+
+      const number = saleNumber();
+      const debitAccount = draft.paymentMode === "cash"
+        ? "CASH_ON_HAND"
+        : draft.paymentMode === "credit"
+          ? "ACCOUNTS_RECEIVABLE"
+          : "BANK_CLEARING";
+      const evidence = {
+        saleNumber: number,
+        idempotencyKey: draft.idempotencyKey,
+        allocations: totals.lines.map((line) => ({
+          inventoryId: line.inventoryId,
+          productId: line.productId,
+          quantity: line.quantity,
+        })),
+        grossPaise: totals.grossPaise,
+        discountPaise: totals.discountPaise,
+        taxPaise: totals.taxPaise,
+        totalPaise: totals.totalPaise,
+      };
+
+      const insertedSale = await tx.queryOne<{ id: number }>(
+        `
+          INSERT INTO offline_sales (
+            sale_number, vendor_id, customer_profile_id, customer_name, customer_phone,
+            offline_prescription_id, idempotency_key, request_fingerprint,
+            gross_paise, subtotal_paise, tax_paise, discount_paise,
+            cgst_paise, sgst_paise, igst_paise, total_paise,
+            payment_mode, buyer_gstin, place_of_supply_state_code, created_by_profile_id
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+          RETURNING id
+        `,
+        [
+          number, vendorId, draft.customerProfileId, draft.customerName, draft.customerPhone,
+          draft.prescriptionCaptureId, draft.idempotencyKey, fingerprint,
+          totals.grossPaise, totals.subtotalPaise, totals.taxPaise, totals.discountPaise,
+          totals.cgstPaise, totals.sgstPaise, totals.igstPaise, totals.totalPaise,
+          draft.paymentMode, draft.buyerGstin, draft.placeOfSupplyStateCode, actorProfileId,
+        ],
+      );
+      if (!insertedSale) {
+        throw new OfflinePosError("The counter sale could not be finalized", 409);
+      }
+      const saleId = insertedSale.id;
+
+      for (const line of totals.lines) {
+        const unreservedFree = Math.max(0, Number(line.freeQuantity ?? 0) - Number(line.reservedFreeQuantity ?? 0));
+        const unreservedTotal = Math.max(0, Number(line.expectedQuantity) - Number(line.reservedQuantity ?? 0));
+        const unreservedPaid = Math.max(0, unreservedTotal - unreservedFree);
+        const paidConsumed = Math.min(line.quantity, unreservedPaid);
+        const freeConsumed = line.quantity - paidConsumed;
+        const costPaise = paidConsumed * Number(line.purchasePricePaise ?? 0);
+        const unitCostPaise = line.quantity > 0
+          ? Math.round(costPaise / line.quantity)
+          : Number(line.purchasePricePaise ?? 0);
+
+        // BEFORE INSERT ON offline_sale_items trigger validates pre-deduction inventory & FEFO order
+        await tx.execute(
+          `
+            INSERT INTO offline_sale_items (
+              offline_sale_id, inventory_id, product_id, batch_number, expiry_date,
+              quantity, paid_quantity, free_quantity, product_name, unit_price_paise, gst_percent,
+              hsn_code, mrp_paise, discount_paise, cgst_paise, sgst_paise, igst_paise,
+              prescription_required, drug_schedule, taxable_paise, tax_paise, line_total_paise,
+              unit_cost_paise, cost_paise
+            )
+            VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+          `,
+          [
+            saleId, line.inventoryId, line.productId, line.batchNumber, line.expiryDate,
+            line.quantity, paidConsumed, freeConsumed, line.productName, line.unitPricePaise, line.gstPercent,
+            line.hsnCode, line.mrpPaise ?? 0, line.discountPaise, line.cgstPaise, line.sgstPaise, line.igstPaise,
+            Boolean(line.prescriptionRequired), line.drugSchedule, line.taxablePaise, line.taxPaise, line.lineTotalPaise,
+            unitCostPaise, costPaise,
+          ],
+        );
+
+        const updatedInv = await tx.queryOne<{ quantity: number }>(
+          `
+            UPDATE pharmacy_inventory
+            SET free_quantity = GREATEST(0, free_quantity - $1),
+                quantity = quantity - $2,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = $3
+              AND vendor_id = $4
+              AND active = TRUE
+              AND quarantine_status = 'available'
+              AND cold_chain_status IN ('not_applicable', 'within_range')
+              AND expiry_date >= $5::date
+              AND quantity = $6
+              AND reserved_quantity = $7
+              AND (quantity - reserved_quantity) >= $2
+              AND (free_quantity - reserved_free_quantity) >= $1
+              AND ((quantity - free_quantity) - (reserved_quantity - reserved_free_quantity)) >= $8
+            RETURNING quantity
+          `,
+          [
+            freeConsumed, line.quantity, line.inventoryId, vendorId, entryDate,
+            line.expectedQuantity, line.reservedQuantity, paidConsumed,
+          ],
+        );
+        if (!updatedInv) {
+          throw new OfflinePosError("Stock, prescription approval, or sale state changed. Refresh and retry.", 409);
+        }
+
+        await tx.execute(
+          `
+            INSERT INTO stock_ledger (
+              vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
+              reference_type, reference_id, reason, actor_profile_id
+            )
+            VALUES ($1, $2, 'offline_sale', $3, $4, 'offline_sale', $5, 'Atomic counter FEFO allocation', $6)
+          `,
+          [vendorId, line.inventoryId, -line.quantity, updatedInv.quantity, saleId, actorProfileId],
+        );
+      }
+
+      try {
+        await issueOfflineTaxInvoice({
+          db: tx,
+          saleNumber: number,
+          issuedByProfileId: actorProfileId,
+          requestId,
+        });
+      } catch (error) {
+        if (error instanceof TaxInvoiceError) {
+          throw new OfflinePosError(error.message, error.status);
+        }
+        throw error;
+      }
+
+      await tx.execute(
+        `
+          INSERT INTO ledger_entries (
+            vendor_id, account_code, entry_date, description, debit_paise, credit_paise,
+            reference_type, reference_id, created_by_profile_id
+          )
+          VALUES ($1, $2, $3::date, $4, $5, 0, 'offline_sale', $6, $7)
+        `,
+        [vendorId, debitAccount, entryDate, `Counter receipt ${number}`, totals.totalPaise, saleId, actorProfileId],
+      );
+      await tx.execute(
+        `
+          INSERT INTO ledger_entries (
+            vendor_id, account_code, entry_date, description, debit_paise, credit_paise,
+            reference_type, reference_id, created_by_profile_id
+          )
+          VALUES ($1, 'SALES', $2::date, $3, 0, $4, 'offline_sale', $5, $6)
+        `,
+        [vendorId, entryDate, `Counter sale ${number}`, totals.subtotalPaise, saleId, actorProfileId],
+      );
+      for (const [account, amount] of [
+        ["CGST_PAYABLE", totals.cgstPaise],
+        ["SGST_PAYABLE", totals.sgstPaise],
+        ["IGST_PAYABLE", totals.igstPaise],
+      ] as const) {
+        if (amount > 0) {
+          await tx.execute(
+            `
+              INSERT INTO ledger_entries (
+                vendor_id, account_code, entry_date, description, debit_paise, credit_paise,
+                reference_type, reference_id, created_by_profile_id
+              )
+              VALUES ($1, $2, $3::date, $4, 0, $5, 'offline_sale', $6, $7)
+            `,
+            [vendorId, account, entryDate, `GST for ${number}`, amount, saleId, actorProfileId],
+          );
+        }
+      }
+
+      if (capture) {
+        for (const line of totals.lines.filter(posProductRequiresPrescription)) {
+          const registerType = ["H1", "X", "NDPS"].includes(line.drugSchedule) ? line.drugSchedule : "PRESCRIPTION";
+          const retentionMonths = line.drugSchedule === "H1" ? 36 : 24;
+          await tx.execute(
+            `
+              INSERT INTO statutory_register_entries (
+                vendor_id, register_type, serial_number, transaction_date,
+                patient_name, patient_address, prescriber_name, prescriber_address,
+                product_id, batch_number, quantity_supplied, source_type, source_id,
+                pharmacist_id, retention_until
+              )
+              SELECT
+                sale.vendor_id,
+                $1,
+                sale.sale_number || '-' || $2::text,
+                (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
+                capture.patient_name,
+                capture.patient_address,
+                capture.prescriber_name,
+                capture.prescriber_address,
+                $3,
+                $4,
+                $5,
+                'offline_sale',
+                sale.id,
+                $6,
+                ((NOW() AT TIME ZONE 'Asia/Kolkata')::date + make_interval(months => $7))::date
+              FROM offline_sales sale
+              JOIN offline_prescriptions capture ON capture.id = sale.offline_prescription_id
+              WHERE sale.id = $8
+            `,
+            [
+              registerType, line.inventoryId, line.productId, line.batchNumber,
+              line.quantity, capture.pharmacistId, retentionMonths, saleId,
+            ],
+          );
+        }
+      }
+
+      await tx.execute(
+        `
+          INSERT INTO offline_sale_events (
+            offline_sale_id, vendor_id, event_type, actor_profile_id, request_fingerprint, evidence_json
+          )
+          VALUES ($1, $2, 'completed', $3, $4, $5::jsonb)
+        `,
+        [saleId, vendorId, actorProfileId, fingerprint, JSON.stringify(evidence)],
+      );
+
+      await appendAuditEventInTransaction(tx, {
+        vendorId,
+        actorProfileId,
+        action: "offline_sale.completed",
+        entityType: "offline_sale",
+        entityId: saleId,
+        after: { saleNumber: number, totalPaise: totals.totalPaise },
+        requestId,
+      });
+
+      const receipt = await getPosReceipt(tx, vendorId, saleId);
+      if (!receipt) throw new OfflinePosError("The counter receipt could not be loaded", 409);
+      return { receipt, replayed: false };
+    });
+  } catch (error) {
+    if (error instanceof OfflinePosError) throw error;
+    if (isUniqueConstraintError(error) && !isPgTransaction(database)) {
+      const raced = await existingReceiptPg(database, vendorId, draftWithCustomer, fingerprint).catch(() => null);
+      if (raced) return { receipt: raced, replayed: true };
+    }
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (/offline_sale_stock_invalid|offline_sale_evidence_invalid|inventory_allocation_bounds_invalid|chk_pharmacy_inventory_allocation_bounds/i.test(message)) {
+      throw new OfflinePosError("Stock, prescription approval, or sale state changed. Refresh and retry.", 409);
+    }
+    try {
+      mapPostingDbError(error);
+    } catch (mapped) {
+      if (mapped instanceof GlDomainError) {
+        throw new OfflinePosError(mapped.message, mapped.status);
+      }
+      throw mapped;
+    }
+  }
 }
 
 async function canonicalCustomer(database: D1Database, draft: PosSaleDraft) {
@@ -488,12 +1020,23 @@ async function existingReceipt(database: D1Database, vendorId: number, draft: Po
 }
 
 export async function completeOfflineSale(input: {
-  database: D1Database;
+  database: OfflinePosDb;
   vendorId: number;
   actorProfileId: number;
   body: unknown;
+  requestId?: string;
 }) {
-  const { database, vendorId, actorProfileId } = input;
+  const { database, vendorId, actorProfileId, requestId = "" } = input;
+  if (isPgPosDb(database)) {
+    return completeOfflineSalePg({
+      database,
+      vendorId,
+      actorProfileId,
+      draft: parsePosSaleDraft(input.body),
+      requestId,
+    });
+  }
+
   let draft = await canonicalCustomer(database, parsePosSaleDraft(input.body));
   const fingerprint = await posRequestFingerprint(draft);
   const prior = await existingReceipt(database, vendorId, draft, fingerprint);
@@ -505,12 +1048,20 @@ export async function completeOfflineSale(input: {
   if (!vendor) throw new OfflinePosError("This pharmacy cannot complete counter sales", 409);
   const sellerStateCode = /^\d{2}/.test(vendor.gstNumber) ? vendor.gstNumber.slice(0, 2) : "";
 
+  const [hasReservedFree, hasOfflineItemAlloc] = await Promise.all([
+    hasTableColumn(database, "pharmacy_inventory", "reserved_free_quantity"),
+    hasTableColumn(database, "offline_sale_items", "paid_quantity"),
+  ]);
   const productIds = draft.items.map((item) => item.productId);
   const placeholders = productIds.map(() => "?").join(",");
   const batchesResult = await database.prepare(`SELECT inventory.id AS inventoryId,
     inventory.product_id AS productId, product.name AS productName,
     inventory.batch_number AS batchNumber, inventory.expiry_date AS expiryDate,
-    inventory.sale_price_paise AS unitPricePaise, inventory.gst_percent AS gstPercent,
+    inventory.sale_price_paise AS unitPricePaise,
+    COALESCE(inventory.purchase_price_paise, 0) AS purchasePricePaise,
+    COALESCE(inventory.free_quantity, 0) AS freeQuantity,
+    ${hasReservedFree ? "COALESCE(inventory.reserved_free_quantity, 0)" : "0"} AS reservedFreeQuantity,
+    inventory.gst_percent AS gstPercent,
     product.hsn_code AS hsnCode, inventory.mrp_paise AS mrpPaise,
     product.prescription_required AS prescriptionRequired, product.drug_schedule AS drugSchedule,
     inventory.quantity AS expectedQuantity, inventory.reserved_quantity AS reservedQuantity,
@@ -519,11 +1070,11 @@ export async function completeOfflineSale(input: {
     WHERE inventory.vendor_id = ? AND inventory.product_id IN (${placeholders})
       AND inventory.active = 1 AND inventory.quarantine_status = 'available'
       AND inventory.cold_chain_status IN ('not_applicable','within_range')
-      AND inventory.expiry_date IS NOT NULL AND date(inventory.expiry_date) >= date('now')
+      AND inventory.expiry_date IS NOT NULL AND date(inventory.expiry_date) >= date(?)
       AND inventory.quantity - inventory.reserved_quantity > 0
       AND product.active = 1 AND product.governance_status = 'approved'
     ORDER BY inventory.product_id, date(inventory.expiry_date), inventory.id`)
-    .bind(vendorId, ...productIds).all<PosStockBatch>();
+    .bind(vendorId, ...productIds, istDateString()).all<PosStockBatch>();
   const allocations = allocatePosProducts(draft.items, batchesResult.results);
   const requiresPrescription = allocations.some(posProductRequiresPrescription);
 
@@ -555,6 +1106,18 @@ export async function completeOfflineSale(input: {
     throw new OfflinePosError("The pharmacy must add a valid GSTIN before selling GST-rated stock", 409);
   }
   const number = saleNumber();
+  const entryDate = istDateString();
+  let accountingMode;
+  try {
+    accountingMode = await resolveVendorAccountingMode(database, vendorId, entryDate);
+  } catch (error) {
+    if (error instanceof GlDomainError) {
+      throw new OfflinePosError(error.message, error.status);
+    }
+    throw error;
+  }
+  const saleId = await allocateEntityId(database, "offline_sales");
+  let totalCostPaise = 0;
   const debitAccount = draft.paymentMode === "cash" ? "CASH_ON_HAND"
     : draft.paymentMode === "credit" ? "ACCOUNTS_RECEIVABLE" : "BANK_CLEARING";
   const evidence = JSON.stringify({
@@ -567,31 +1130,67 @@ export async function completeOfflineSale(input: {
     totalPaise: totals.totalPaise,
   });
   const statements: D1PreparedStatement[] = [
-    database.prepare(`INSERT INTO offline_sales (sale_number,vendor_id,customer_profile_id,customer_name,customer_phone,
+    database.prepare(`INSERT INTO offline_sales (id,sale_number,vendor_id,customer_profile_id,customer_name,customer_phone,
       offline_prescription_id,idempotency_key,request_fingerprint,gross_paise,subtotal_paise,tax_paise,discount_paise,
       cgst_paise,sgst_paise,igst_paise,total_paise,payment_mode,buyer_gstin,place_of_supply_state_code,created_by_profile_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(number, vendorId, draft.customerProfileId,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(saleId, number, vendorId, draft.customerProfileId,
       draft.customerName, draft.customerPhone, draft.prescriptionCaptureId, draft.idempotencyKey, fingerprint,
       totals.grossPaise, totals.subtotalPaise, totals.taxPaise, totals.discountPaise, totals.cgstPaise,
       totals.sgstPaise, totals.igstPaise, totals.totalPaise, draft.paymentMode, draft.buyerGstin,
       draft.placeOfSupplyStateCode, actorProfileId),
   ];
   for (const line of totals.lines) {
+    const unreservedFree = Math.max(0, Number(line.freeQuantity ?? 0) - Number(line.reservedFreeQuantity ?? 0));
+    const unreservedTotal = Math.max(0, Number(line.expectedQuantity) - Number(line.reservedQuantity ?? 0));
+    const unreservedPaid = Math.max(0, unreservedTotal - unreservedFree);
+    const paidConsumed = Math.min(line.quantity, unreservedPaid);
+    const freeConsumed = line.quantity - paidConsumed;
+    const costPaise = paidConsumed * Number(line.purchasePricePaise ?? 0);
+    totalCostPaise += costPaise;
+    const unitCostPaise = line.quantity > 0
+      ? Math.round(costPaise / line.quantity)
+      : Number(line.purchasePricePaise ?? 0);
     statements.push(
-      database.prepare(`INSERT INTO offline_sale_items (offline_sale_id,inventory_id,product_id,batch_number,expiry_date,
-        quantity,product_name,unit_price_paise,gst_percent,hsn_code,mrp_paise,discount_paise,cgst_paise,sgst_paise,
-        igst_paise,prescription_required,drug_schedule,taxable_paise,tax_paise,line_total_paise)
-        SELECT id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM offline_sales WHERE sale_number = ?`)
-        .bind(line.inventoryId, line.productId, line.batchNumber, line.expiryDate, line.quantity, line.productName,
-          line.unitPricePaise, line.gstPercent, line.hsnCode, line.mrpPaise ?? 0, line.discountPaise,
-          line.cgstPaise, line.sgstPaise, line.igstPaise, line.prescriptionRequired ? 1 : 0,
-          line.drugSchedule, line.taxablePaise, line.taxPaise, line.lineTotalPaise, number),
-      database.prepare(`UPDATE pharmacy_inventory SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND vendor_id = ? AND active = 1 AND quarantine_status = 'available'
-          AND cold_chain_status IN ('not_applicable','within_range') AND date(expiry_date) >= date('now')
-          AND quantity = ? AND reserved_quantity = ?
-          AND quantity - reserved_quantity >= ?`).bind(line.quantity, line.inventoryId, vendorId,
-          line.expectedQuantity, line.reservedQuantity, line.quantity),
+      hasOfflineItemAlloc
+        ? database.prepare(`INSERT INTO offline_sale_items (offline_sale_id,inventory_id,product_id,batch_number,expiry_date,
+          quantity,paid_quantity,free_quantity,product_name,unit_price_paise,gst_percent,hsn_code,mrp_paise,discount_paise,cgst_paise,sgst_paise,
+          igst_paise,prescription_required,drug_schedule,taxable_paise,tax_paise,line_total_paise,unit_cost_paise,cost_paise)
+          SELECT id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM offline_sales WHERE sale_number = ?`)
+          .bind(line.inventoryId, line.productId, line.batchNumber, line.expiryDate, line.quantity,
+            paidConsumed, freeConsumed, line.productName,
+            line.unitPricePaise, line.gstPercent, line.hsnCode, line.mrpPaise ?? 0, line.discountPaise,
+            line.cgstPaise, line.sgstPaise, line.igstPaise, line.prescriptionRequired ? 1 : 0,
+            line.drugSchedule, line.taxablePaise, line.taxPaise, line.lineTotalPaise, unitCostPaise, costPaise, number)
+        : database.prepare(`INSERT INTO offline_sale_items (offline_sale_id,inventory_id,product_id,batch_number,expiry_date,
+          quantity,product_name,unit_price_paise,gst_percent,hsn_code,mrp_paise,discount_paise,cgst_paise,sgst_paise,
+          igst_paise,prescription_required,drug_schedule,taxable_paise,tax_paise,line_total_paise,unit_cost_paise,cost_paise)
+          SELECT id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM offline_sales WHERE sale_number = ?`)
+          .bind(line.inventoryId, line.productId, line.batchNumber, line.expiryDate, line.quantity, line.productName,
+            line.unitPricePaise, line.gstPercent, line.hsnCode, line.mrpPaise ?? 0, line.discountPaise,
+            line.cgstPaise, line.sgstPaise, line.igstPaise, line.prescriptionRequired ? 1 : 0,
+            line.drugSchedule, line.taxablePaise, line.taxPaise, line.lineTotalPaise, unitCostPaise, costPaise, number),
+      hasReservedFree
+        ? database.prepare(`UPDATE pharmacy_inventory
+          SET free_quantity = MAX(0, free_quantity - ?),
+              quantity = quantity - ?,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND vendor_id = ? AND active = 1 AND quarantine_status = 'available'
+            AND cold_chain_status IN ('not_applicable','within_range') AND date(expiry_date) >= date(?)
+            AND quantity = ? AND reserved_quantity = ?
+            AND quantity - reserved_quantity >= ?
+            AND (free_quantity - reserved_free_quantity) >= ?
+            AND ((quantity - free_quantity) - (reserved_quantity - reserved_free_quantity)) >= ?`)
+          .bind(freeConsumed, line.quantity, line.inventoryId, vendorId,
+            entryDate, line.expectedQuantity, line.reservedQuantity, line.quantity, freeConsumed, paidConsumed)
+        : database.prepare(`UPDATE pharmacy_inventory
+          SET free_quantity = MAX(0, free_quantity - MAX(0, ? - MAX(quantity - free_quantity, 0))),
+              quantity = quantity - ?,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND vendor_id = ? AND active = 1 AND quarantine_status = 'available'
+            AND cold_chain_status IN ('not_applicable','within_range') AND date(expiry_date) >= date(?)
+            AND quantity = ? AND reserved_quantity = ?
+            AND quantity - reserved_quantity >= ?`).bind(line.quantity, line.quantity, line.inventoryId, vendorId,
+            entryDate, line.expectedQuantity, line.reservedQuantity, line.quantity),
       database.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
         reference_type,reference_id,reason,actor_profile_id)
         SELECT ?,?,'offline_sale',-?,inventory.quantity,'offline_sale',sale.id,'Atomic counter FEFO allocation',?
@@ -601,22 +1200,57 @@ export async function completeOfflineSale(input: {
           actorProfileId, number, line.inventoryId, vendorId, line.expectedQuantity - line.quantity, line.reservedQuantity),
     );
   }
-  statements.push(
-    prepareOfflineTaxInvoiceStatement(database, number, actorProfileId),
-    database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,description,debit_paise,credit_paise,
-      reference_type,reference_id,created_by_profile_id)
-      SELECT vendor_id,?,date('now'),'Counter receipt '||sale_number,total_paise,0,'offline_sale',id,?
-      FROM offline_sales WHERE sale_number = ?`).bind(debitAccount, actorProfileId, number),
-    database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,description,debit_paise,credit_paise,
-      reference_type,reference_id,created_by_profile_id)
-      SELECT vendor_id,'SALES',date('now'),'Counter sale '||sale_number,0,subtotal_paise,'offline_sale',id,?
-      FROM offline_sales WHERE sale_number = ?`).bind(actorProfileId, number),
-  );
-  for (const [account, amount] of [["CGST_PAYABLE", totals.cgstPaise], ["SGST_PAYABLE", totals.sgstPaise], ["IGST_PAYABLE", totals.igstPaise]] as const) {
-    if (amount > 0) statements.push(database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,
-      description,debit_paise,credit_paise,reference_type,reference_id,created_by_profile_id)
-      SELECT vendor_id,?,date('now'),'GST for '||sale_number,0,?,'offline_sale',id,?
-      FROM offline_sales WHERE sale_number = ?`).bind(account, amount, actorProfileId, number));
+  statements.push(prepareOfflineTaxInvoiceStatement(database, number, actorProfileId));
+  if (accountingMode.mode === "gl") {
+    assertNoLegacyDualPosting(accountingMode.mode, "gl", "offline POS sale");
+    try {
+      const glPrepared = await prepareOfflineSaleGlStatements({
+        db: database,
+        vendorId,
+        actorProfileId,
+        saleId,
+        saleNumber: number,
+        entryDate,
+        paymentMode: draft.paymentMode,
+        customerProfileId: draft.customerProfileId,
+        customerName: draft.customerName,
+        sellerGstin: vendor.gstNumber,
+        buyerGstin: draft.buyerGstin,
+        placeOfSupplyStateCode: draft.placeOfSupplyStateCode,
+        subtotalPaise: totals.subtotalPaise,
+        cgstPaise: totals.cgstPaise,
+        sgstPaise: totals.sgstPaise,
+        igstPaise: totals.igstPaise,
+        taxPaise: totals.taxPaise,
+        totalPaise: totals.totalPaise,
+        costPaise: totalCostPaise,
+        idempotencyKey: draft.idempotencyKey,
+      });
+      statements.push(...glPrepared.statements);
+    } catch (error) {
+      if (error instanceof GlDomainError) {
+        throw new OfflinePosError(error.message, error.status);
+      }
+      throw error;
+    }
+  } else {
+    assertNoLegacyDualPosting(accountingMode.mode, "legacy", "offline POS sale");
+    statements.push(
+      database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,description,debit_paise,credit_paise,
+        reference_type,reference_id,created_by_profile_id)
+        SELECT vendor_id,?,?,'Counter receipt '||sale_number,total_paise,0,'offline_sale',id,?
+        FROM offline_sales WHERE sale_number = ?`).bind(debitAccount, entryDate, actorProfileId, number),
+      database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,description,debit_paise,credit_paise,
+        reference_type,reference_id,created_by_profile_id)
+        SELECT vendor_id,'SALES',?,'Counter sale '||sale_number,0,subtotal_paise,'offline_sale',id,?
+        FROM offline_sales WHERE sale_number = ?`).bind(entryDate, actorProfileId, number),
+    );
+    for (const [account, amount] of [["CGST_PAYABLE", totals.cgstPaise], ["SGST_PAYABLE", totals.sgstPaise], ["IGST_PAYABLE", totals.igstPaise]] as const) {
+      if (amount > 0) statements.push(database.prepare(`INSERT INTO ledger_entries (vendor_id,account_code,entry_date,
+        description,debit_paise,credit_paise,reference_type,reference_id,created_by_profile_id)
+        SELECT vendor_id,?,?,'GST for '||sale_number,0,?,'offline_sale',id,?
+        FROM offline_sales WHERE sale_number = ?`).bind(account, entryDate, amount, actorProfileId, number));
+    }
   }
   if (capture) {
     for (const line of totals.lines.filter(posProductRequiresPrescription)) {
@@ -643,10 +1277,17 @@ export async function completeOfflineSale(input: {
     const raced = await existingReceipt(database, vendorId, draft, fingerprint).catch(() => null);
     if (raced) return { receipt: raced, replayed: true };
     const message = error instanceof Error ? error.message : "";
-    if (/offline_sale_stock_invalid|offline_sale_evidence_invalid|UNIQUE constraint failed/i.test(message)) {
+    if (/offline_sale_stock_invalid|offline_sale_evidence_invalid|inventory_allocation_bounds_invalid|UNIQUE constraint failed/i.test(message)) {
       throw new OfflinePosError("Stock, prescription approval, or sale state changed. Refresh and retry.", 409);
     }
-    throw error;
+    try {
+      mapPostingDbError(error);
+    } catch (mapped) {
+      if (mapped instanceof GlDomainError) {
+        throw new OfflinePosError(mapped.message, mapped.status);
+      }
+      throw mapped;
+    }
   }
   const saved = await database.prepare("SELECT id FROM offline_sales WHERE sale_number = ? LIMIT 1")
     .bind(number).first<{ id: number }>();

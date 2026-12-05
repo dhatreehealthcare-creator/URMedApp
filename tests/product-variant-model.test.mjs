@@ -183,8 +183,8 @@ test("packaged integration products declare approved governance before activatio
 test("schema and review notes preserve compatibility and defer alternate APIs", () => {
   const schema = readFileSync(schemaPath, "utf8");
   const review = readFileSync(reviewPath, "utf8");
-  assert.match(schema, /manufacturerId: integer\("manufacturer_id"\)\.references\(\(\) => manufacturers\.id\)/);
-  assert.match(schema, /dosageFormId: integer\("dosage_form_id"\)\.references\(\(\) => dosageForms\.id\)/);
+  assert.match(schema, /manufacturerId: bigint\("manufacturer_id", \{ mode: "number" \}\)\.references\(\(\) => manufacturers\.id\)/);
+  assert.match(schema, /dosageFormId: bigint\("dosage_form_id", \{ mode: "number" \}\)\.references\(\(\) => dosageForms\.id\)/);
   assert.match(schema, /products_equivalence_idx/);
   assert.match(schema, /governanceStatus: text\("governance_status"/);
   assert.match(review, /Legacy `name`, `composition`, `manufacturer`, `packaging`, `category_id`/);

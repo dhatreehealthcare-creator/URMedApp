@@ -19,6 +19,15 @@ export function hasConflictingPurchaseBatch(
 }
 
 export function isDuplicateSupplierInvoiceError(error: unknown) {
+  const code = error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code ?? "")
+    : "";
+  const constraint = error && typeof error === "object" && "constraint" in error
+    ? String((error as { constraint?: unknown }).constraint ?? "")
+    : "";
+  if (code === "23505" && /purchase_orders_vendor_invoice_uidx/i.test(constraint)) {
+    return true;
+  }
   const detail = error instanceof Error ? error.message : String(error ?? "");
   return /purchase_orders_vendor_invoice_uidx/i.test(detail)
     || /UNIQUE constraint failed:\s*purchase_orders\.vendor_id\s*,\s*purchase_orders\.supplier_id\s*,\s*purchase_orders\.invoice_number/i.test(detail);

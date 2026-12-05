@@ -18,6 +18,6 @@ node "${script_dir}/run-with-timeout.mjs" \
   --timeout "${SITES_BUILD_TIMEOUT:-3m}" \
   --kill-after "${SITES_BUILD_KILL_AFTER:-10s}" \
   -- \
-  "${vinext}" build
+  node "${SITES_PROJECT_ROOT}/node_modules/vinext/dist/cli.js" build
 
 "${script_dir}/validate-artifact.sh"
