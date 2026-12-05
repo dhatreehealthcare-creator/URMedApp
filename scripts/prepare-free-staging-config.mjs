@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const builtPath = path.join(root, "dist/server/wrangler.json");
-const outputPath = path.join(root, "dist/server/wrangler.free-staging.json");
+const outputPath = path.join(root, "dist/server/wrangler.free-staging.dhatree.json");
 const PLACEHOLDER_ID = "00000000-0000-4000-8000-000000000000";
 const DHATREE_STAGING_ACCOUNT_ID = "7125383accf0a72f7447e8da728bf176";
 
