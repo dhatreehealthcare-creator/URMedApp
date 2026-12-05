@@ -6,7 +6,8 @@ const source = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8"
 
 test("interactive controls have a global visible keyboard focus treatment and mobile navigation remains usable", async () => {
   const css = await source("app/globals.css");
-  assert.match(css, /:where\(a, button, input, select, textarea, \[tabindex\]\):focus-visible\s*\{[^}]*outline: 3px solid #087c6c;[^}]*outline-offset: 3px;/s);
+  assert.match(css, /--teal:\s*#087f5b;/);
+  assert.match(css, /:where\(a, button, input, select, textarea, \[tabindex\]\):focus-visible\s*\{[^}]*outline: 3px solid var\(--teal\);[^}]*outline-offset: 3px;/s);
   assert.match(css, /@media \(max-width: 980px\)[\s\S]*?\.main-nav\s*\{[^}]*display: flex;[^}]*overflow-x: auto;/);
   assert.doesNotMatch(css, /\.main-nav\s*\{\s*display:\s*none/);
 });

@@ -18,12 +18,15 @@ import { withSecurityHeaders } from "../lib/security-headers.ts";
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
-  BUCKET: R2Bucket;
+  BUCKET?: R2Bucket;
   URMED_USE_POSTGRES?: string;
   DATABASE_URL?: string;
   URMED_PG_DATABASE_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_STORAGE_SECRET_KEY?: string;
+  SUPABASE_STORAGE_BUCKET?: string;
+  URMED_DOCUMENT_STORAGE?: string;
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   RAZORPAY_KEY_ID?: string;
@@ -36,7 +39,7 @@ interface Env {
   REMINDER_JOB_SECRET?: string;
   EINVOICE_API_URL?: string;
   EINVOICE_API_KEY?: string;
-  IMAGES: {
+  IMAGES?: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
         output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
@@ -68,11 +71,18 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname === "/_vinext/image") {
+      const images = env.IMAGES;
+      if (!images) {
+        return withSecurityHeaders(request, Response.json(
+          { error: "Image optimization is unavailable in this staging environment" },
+          { status: 503 },
+        ));
+      }
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
       const response = await handleImageOptimization(request, {
         fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
         transformImage: async (body, { width, format, quality }) => {
-          const result = await env.IMAGES.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
+          const result = await images.input(body).transform(width > 0 ? { width } : {}).output({ format, quality });
           return result.response();
         },
       }, allowedWidths);
@@ -184,6 +194,14 @@ function runWithWorkerDb<T>(env: Env, fn: (db: D1Database | DbClient) => Promise
 function installRuntimeBindings(env: Env) {
   (globalThis as typeof globalThis & { __URMED_D1__?: D1Database }).__URMED_D1__ = env.DB;
   (globalThis as typeof globalThis & { __URMED_R2__?: R2Bucket }).__URMED_R2__ = env.BUCKET;
+  (globalThis as typeof globalThis & { __URMED_DOCUMENT_STORAGE__?: {
+    provider: string; url?: string; secretKey?: string; bucket?: string;
+  } }).__URMED_DOCUMENT_STORAGE__ = {
+    provider: env.URMED_DOCUMENT_STORAGE ?? "r2",
+    url: env.SUPABASE_URL,
+    secretKey: env.SUPABASE_STORAGE_SECRET_KEY,
+    bucket: env.SUPABASE_STORAGE_BUCKET,
+  };
   (globalThis as typeof globalThis & { __URMED_RUNTIME__?: Record<string, string | undefined> }).__URMED_RUNTIME__ = {
     URMED_USE_POSTGRES: env.URMED_USE_POSTGRES,
     DATABASE_URL: env.DATABASE_URL,

@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const result = await withDomainDb((db) => loadAdminSalesReport(db, url));
     if (wantsCsv(url)) {
-      return csvResponse("urmed-sales-report.csv", [
+      return csvResponse("medby-sales-report.csv", [
         "Date", "Channel", "Medicine", "Manufacturer", "Sale transactions", "Return transactions",
         "Sold quantity", "Returned quantity", "Gross sales paise", "Returns paise", "Net sales paise",
       ], result.rows.map((row) => [

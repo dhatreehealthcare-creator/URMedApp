@@ -11,7 +11,7 @@ async function invoiceBlob(endpoint: string, format: "pdf" | "html") {
     const body = await response.json().catch(() => ({})) as { error?: string };
     throw new Error(body.error || "The GST invoice is unavailable");
   }
-  return { blob: await response.blob(), filename: filenameFrom(response, `URMED-GST-invoice.${format}`) };
+  return { blob: await response.blob(), filename: filenameFrom(response, `Medby-GST-invoice.${format}`) };
 }
 
 export async function downloadInvoice(endpoint: string) {

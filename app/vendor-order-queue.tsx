@@ -176,7 +176,7 @@ const deliveryOptions: Array<[VendorOrderDeliveryMethod, string]> = [
   ["all", "All fulfilment"],
   ["pickup", "Customer pickup"],
   ["pharmacy", "Pharmacy delivery"],
-  ["urmed", "URMED delivery"],
+  ["urmed", "Medby delivery"],
 ];
 
 const sortOptions: Array<[VendorOrderSort, string]> = [
@@ -210,7 +210,7 @@ function statusTone(value: string) {
 }
 
 function deliveryLabel(value: string) {
-  return value === "pickup" ? "Customer pickup" : value === "pharmacy" ? "Pharmacy delivery" : "URMED delivery";
+  return value === "pickup" ? "Customer pickup" : value === "pharmacy" ? "Pharmacy delivery" : "Medby delivery";
 }
 
 async function payload<T>(response: Response): Promise<T> {

@@ -98,7 +98,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           const res = await tx.query(
             `
               SELECT e.status, e.note, e.latitude, e.longitude, e.created_at AS "createdAt",
-                COALESCE(actor.name, 'URMED system') AS "actorName",
+                COALESCE(actor.name, 'Medby system') AS "actorName",
                 COALESCE(actor.role, 'system') AS "actorRole"
               FROM delivery_events e
               LEFT JOIN account_profiles actor ON actor.id = e.actor_profile_id
@@ -123,7 +123,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         || (profile.role === "delivery" && order.deliveryMethod === "urmed" && Boolean(assigned));
       if (!allowed) throw new TrackingRouteError("Order not found", 404);
       return db.prepare(`SELECT e.status, e.note, e.latitude, e.longitude, e.created_at AS createdAt,
-        COALESCE(actor.name, 'URMED system') AS actorName, COALESCE(actor.role, 'system') AS actorRole
+        COALESCE(actor.name, 'Medby system') AS actorName, COALESCE(actor.role, 'system') AS actorRole
         FROM delivery_events e LEFT JOIN account_profiles actor ON actor.id = e.actor_profile_id
         WHERE e.order_id = ? ORDER BY e.created_at, e.id`).bind(orderId).all();
     });
@@ -353,7 +353,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                 );
               }
               if (order.deliveryMethod === "urmed" && (activeAssignmentId === null || activeAssignmentAgentId === null)) {
-                throw new TrackingRouteError("An active delivery assignment is required to complete URMed COD delivery", 409);
+                throw new TrackingRouteError("An active delivery assignment is required to complete Medby COD delivery", 409);
               }
               codCollectedAmountPaise = collectedPaise;
             }
@@ -986,7 +986,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           }
           if (order.deliveryMethod === "urmed" && (activeAssignmentId === null || activeAssignmentAgentId === null)) {
             return privateJson(
-              { error: "An active delivery assignment is required to complete URMed COD delivery" },
+              { error: "An active delivery assignment is required to complete Medby COD delivery" },
               { status: 409 },
             );
           }

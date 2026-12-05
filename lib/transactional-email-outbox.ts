@@ -318,23 +318,23 @@ function renderEmail(row: OutboxRow) {
   const payload = canonicalPayload(row.eventType, parsed as TransactionalEmailPayload[typeof row.eventType]);
   if (row.eventType === "order_placed") {
     const value = payload as TransactionalEmailPayload["order_placed"];
-    return { subject: `URMED order ${value.orderNumber} received`, html: `<h2>Order ${html(value.orderNumber)}</h2><p>Your order for ₹${(value.totalPaise / 100).toFixed(2)} including GST of ₹${(value.taxPaise / 100).toFixed(2)} has been received.</p>` };
+    return { subject: `Medby order ${value.orderNumber} received`, html: `<h2>Order ${html(value.orderNumber)}</h2><p>Your order for ₹${(value.totalPaise / 100).toFixed(2)} including GST of ₹${(value.taxPaise / 100).toFixed(2)} has been received.</p>` };
   }
   if (row.eventType === "order_status_changed") {
     const value = payload as TransactionalEmailPayload["order_status_changed"];
-    return { subject: `URMED order ${value.orderNumber}: ${value.status}`, html: `<h2>${html(value.status)}</h2><p>Your order ${html(value.orderNumber)} is now ${html(value.status.toLowerCase())}.</p>${value.refillCreated ? "<p>Estimated 30-day refill reminders were created. Review each date in your URMED account before reordering.</p>" : ""}` };
+    return { subject: `Medby order ${value.orderNumber}: ${value.status}`, html: `<h2>${html(value.status)}</h2><p>Your order ${html(value.orderNumber)} is now ${html(value.status.toLowerCase())}.</p>${value.refillCreated ? "<p>Estimated 30-day refill reminders were created. Review each date in your Medby account before reordering.</p>" : ""}` };
   }
   if (row.eventType === "prescription_reviewed") {
     const value = payload as TransactionalEmailPayload["prescription_reviewed"];
     const subject = value.decision === "approved" ? "approved" : value.decision === "rejected" ? "rejected" : "needs clarification";
-    return { subject: `URMED prescription ${value.prescriptionNumber} ${subject}`, html: `<h2>Prescription ${html(subject)}</h2><p>Open your protected URMED account to review the pharmacist's decision and any next steps.</p>` };
+    return { subject: `Medby prescription ${value.prescriptionNumber} ${subject}`, html: `<h2>Prescription ${html(subject)}</h2><p>Open your protected Medby account to review the pharmacist's decision and any next steps.</p>` };
   }
   if (row.eventType === "refill_due") {
     const value = payload as TransactionalEmailPayload["refill_due"];
-    return { subject: `URMED refill reminder: ${value.medicineName}`, html: `<h2>Refill reminder</h2><p>${html(value.medicineName)} is due for refill on ${html(value.dueDate)}.</p><p>Open URMED to review stock, current price and prescription requirements before ordering.</p>` };
+    return { subject: `Medby refill reminder: ${value.medicineName}`, html: `<h2>Refill reminder</h2><p>${html(value.medicineName)} is due for refill on ${html(value.dueDate)}.</p><p>Open Medby to review stock, current price and prescription requirements before ordering.</p>` };
   }
   const value = payload as TransactionalEmailPayload["pill_due"];
-  return { subject: `URMED medicine reminder: ${value.medicineName}`, html: `<h2>Medicine reminder</h2><p>${html(value.medicineName)} at ${html(value.reminderTime)}.</p><p>${html(value.dosageInstructions)}</p>` };
+  return { subject: `Medby medicine reminder: ${value.medicineName}`, html: `<h2>Medicine reminder</h2><p>${html(value.medicineName)} at ${html(value.reminderTime)}.</p><p>${html(value.dosageInstructions)}</p>` };
 }
 
 export function emailRetryDelayMilliseconds(attemptCount: number, random = Math.random) {

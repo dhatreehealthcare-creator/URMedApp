@@ -115,7 +115,7 @@ export async function GET(request: Request) {
             tx.query<TrackingEventRow>(
               `
                 SELECT e.order_id AS "orderId", e.status, e.note, e.created_at AS "createdAt",
-                  COALESCE(actor.name, 'URMED system') AS "actorName",
+                  COALESCE(actor.name, 'Medby system') AS "actorName",
                   COALESCE(actor.role, 'system') AS "actorRole"
                 FROM delivery_events e
                 JOIN orders o ON o.id = e.order_id
@@ -181,7 +181,7 @@ export async function GET(request: Request) {
       `).bind(ownerId).all<OrderListRow>();
       const eventResult = await db.prepare(`
         SELECT e.order_id AS orderId, e.status, e.note, e.created_at AS createdAt,
-          COALESCE(actor.name, 'URMED system') AS actorName, COALESCE(actor.role, 'system') AS actorRole
+          COALESCE(actor.name, 'Medby system') AS actorName, COALESCE(actor.role, 'system') AS actorRole
         FROM delivery_events e JOIN orders o ON o.id = e.order_id
         LEFT JOIN account_profiles actor ON actor.id = e.actor_profile_id
         WHERE ${clause} ORDER BY e.order_id, e.created_at, e.id
@@ -674,7 +674,7 @@ export async function POST(request: Request) {
                 profile.id,
                 prescriptionStatus === "pending_review"
                   ? "Prescription received and awaiting pharmacist review"
-                  : "Order received by URMED",
+                  : "Order received by Medby",
               ],
             );
 
@@ -1003,7 +1003,7 @@ export async function POST(request: Request) {
         db.prepare(`INSERT INTO delivery_events (order_id, status, actor_profile_id, note)
           SELECT id, ?, ?, ? FROM orders WHERE order_number = ?`)
           .bind(prescriptionStatus === "pending_review" ? "pharmacist_review" : "placed", profile.id,
-            prescriptionStatus === "pending_review" ? "Prescription received and awaiting pharmacist review" : "Order received by URMED", number),
+            prescriptionStatus === "pending_review" ? "Prescription received and awaiting pharmacist review" : "Order received by Medby", number),
       ];
       statements.push(prepareTransactionalEmailEnqueueStatement(db, {
         profileId: profile.id,

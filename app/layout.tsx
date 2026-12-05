@@ -13,8 +13,13 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "URMED Pharmacy & Medicine Delivery",
+  title: "Medby Pharmacy & Medicine Delivery",
   description: "A trusted multitenant marketplace for pharmacy management, medicine ordering and local delivery.",
+  icons: {
+    icon: "/favicon.svg",
+    shortcut: "/medby-favicon.ico",
+    apple: "/medby-app-icon.png",
+  },
   other: {
     "codex-preview": "development",
   },

@@ -97,7 +97,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
             tx.query(
               `
                 SELECT event.id, event.status, event.note, event.created_at AS "createdAt",
-                  COALESCE(actor.name, 'URMED system') AS "actorName",
+                  COALESCE(actor.name, 'Medby system') AS "actorName",
                   COALESCE(actor.role, 'system') AS "actorRole"
                 FROM delivery_events event
                 JOIN orders scoped_order ON scoped_order.id = event.order_id
@@ -175,7 +175,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           WHERE item.order_id=? AND scoped_order.customer_profile_id=? ORDER BY item.id`)
           .bind(orderId, profile.id).all<CustomerOrderItemRow>(),
         db.prepare(`SELECT event.id,event.status,event.note,event.created_at AS createdAt,
-          COALESCE(actor.name,'URMED system') AS actorName,COALESCE(actor.role,'system') AS actorRole
+          COALESCE(actor.name,'Medby system') AS actorName,COALESCE(actor.role,'system') AS actorRole
           FROM delivery_events event JOIN orders scoped_order ON scoped_order.id=event.order_id
           LEFT JOIN account_profiles actor ON actor.id=event.actor_profile_id
           WHERE event.order_id=? AND scoped_order.customer_profile_id=?

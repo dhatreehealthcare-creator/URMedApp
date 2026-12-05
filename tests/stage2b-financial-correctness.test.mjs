@@ -215,6 +215,9 @@ function setupFinancialDb(t) {
     CREATE TABLE sales_returns (
       id INTEGER PRIMARY KEY AUTOINCREMENT, return_number TEXT UNIQUE NOT NULL,
       vendor_id INTEGER NOT NULL, source_type TEXT NOT NULL, source_id INTEGER NOT NULL,
+      return_category TEXT NOT NULL DEFAULT 'post_delivery_return',
+      receivable_offset_paise INTEGER NOT NULL DEFAULT 0,
+      idempotency_key TEXT NOT NULL DEFAULT '', request_fingerprint TEXT NOT NULL DEFAULT '',
       reason TEXT NOT NULL, credit_note_number TEXT UNIQUE NOT NULL,
       gross_paise INTEGER NOT NULL DEFAULT 0, discount_paise INTEGER NOT NULL DEFAULT 0,
       taxable_paise INTEGER NOT NULL DEFAULT 0, cgst_paise INTEGER NOT NULL DEFAULT 0,
@@ -564,6 +567,15 @@ test("TF-025 & TF-026: credit receivables respect returns, IST boundaries, expen
     VALUES (700, 1, 'completed', '2026-08-01 18:45:00');
     INSERT INTO offline_sale_items (offline_sale_id, inventory_id, product_id, quantity, unit_price_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, unit_cost_paise, cost_paise, line_total_paise)
     VALUES (700, 100, 1, 2, 1000, 2000, 50, 50, 0, 500, 1000, 2100);
+    INSERT INTO tax_invoices (invoice_number, vendor_id, source_type, source_id, source_number,
+      seller_name, seller_address, seller_email, seller_gstin, buyer_name, buyer_address,
+      buyer_gstin, place_of_supply_state_code, payment_mode, currency, gross_paise,
+      discount_paise, subtotal_paise, cgst_paise, sgst_paise, igst_paise,
+      delivery_fee_paise, total_paise, snapshot_version, issued_by_profile_id, issued_at)
+    VALUES ('GST-POS-AR-1', 1, 'offline_sale', 700, 'POS-AR-1',
+      'Central Meds', 'Store Addr', 'rx@store.test', '36ABCDE1234F1Z5',
+      'Asha Rao', '', '', '36', 'credit', 'INR', 2000,
+      0, 2000, 50, 50, 0, 0, 2100, 1, 11, '2026-08-01 18:45:00');
   `);
 
   // IST check: 18:45 UTC on Aug 1 is Aug 2 in Asia/Kolkata

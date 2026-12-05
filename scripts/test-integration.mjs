@@ -2,6 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { fiscalYearForPeriodCode } from "../lib/accounting-periods.ts";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -458,18 +459,18 @@ try {
       setupStatements.push(
         integrationDatabase.prepare(`
           INSERT INTO accounting_periods
-            (entity_scope, vendor_id, period_code, start_date, end_date, status, created_by_profile_id)
-          VALUES ('vendor', ?, ?, ?, ?, 'open', ?)
-        `).bind(vendorId, periodCode, startDate, endDate, actorId),
+          (entity_scope, vendor_id, fiscal_year, period_code, start_date, end_date, status, created_by_profile_id)
+          VALUES ('vendor', ?, ?, ?, ?, ?, 'open', ?)
+        `).bind(vendorId, fiscalYearForPeriodCode(periodCode), periodCode, startDate, endDate, actorId),
       );
     }
     if (!existingPlatformPeriod) {
       setupStatements.push(
         integrationDatabase.prepare(`
           INSERT INTO accounting_periods
-            (entity_scope, vendor_id, period_code, start_date, end_date, status, created_by_profile_id)
-          VALUES ('platform', NULL, ?, ?, ?, 'open', ?)
-        `).bind(periodCode, startDate, endDate, actorId),
+          (entity_scope, vendor_id, fiscal_year, period_code, start_date, end_date, status, created_by_profile_id)
+          VALUES ('platform', NULL, ?, ?, ?, ?, 'open', ?)
+        `).bind(fiscalYearForPeriodCode(periodCode), periodCode, startDate, endDate, actorId),
       );
     }
     await integrationDatabase.batch(setupStatements);

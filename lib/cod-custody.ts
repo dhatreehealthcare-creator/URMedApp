@@ -913,7 +913,7 @@ export async function submitCodRemittanceBatch(input: {
         }
         for (const col of collections) {
           if (col.deliveryMethod !== "urmed" || Number(col.agentId) !== agentId) {
-            throw new GlDomainError("You may only remit URMed COD orders collected by yourself", 403, "cod_cross_rider_forbidden");
+            throw new GlDomainError("You may only remit Medby COD orders collected by yourself", 403, "cod_cross_rider_forbidden");
           }
           if (col.status !== "collected_by_rider") {
             throw new GlDomainError(
@@ -1156,7 +1156,7 @@ export async function submitCodRemittanceBatch(input: {
   }
   for (const col of collections) {
     if (col.deliveryMethod !== "urmed" || col.agentId !== agent.id) {
-      throw new GlDomainError("You may only remit URMed COD orders collected by yourself", 403, "cod_cross_rider_forbidden");
+      throw new GlDomainError("You may only remit Medby COD orders collected by yourself", 403, "cod_cross_rider_forbidden");
     }
     if (col.status !== "collected_by_rider") {
       throw new GlDomainError(

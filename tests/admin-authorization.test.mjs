@@ -178,6 +178,6 @@ test("the admin workspace is login-gated and public profile creation cannot crea
   assert.match(gate, /authorized && \(role === "delivery"/);
   assert.match(authPanel, /allowProfileCreation && !provisionedRole/);
   assert.match(authPanel, /useState<"register" \| "login">\(provisionedRole \? "login" : "register"\)/);
-  assert.match(authPanel, /\{!provisionedRole && <div className="auth-switch"/);
+  assert.match(authPanel, /\{!provisionedRole && !config\?\.localTestAuth && <div className="auth-switch"/);
   assert.match(profileRoute, /new Set\(\["customer", "vendor"\]\)/);
 });

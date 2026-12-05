@@ -1,4 +1,4 @@
-# vinext-starter
+# Medby
 
 A clean full-stack starter running on
 [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
@@ -129,7 +129,7 @@ Runtime values are stored in Sites environment variables, never in source contro
 
 The Razorpay webhook target is `/api/webhooks/razorpay`. Enable at least `payment.captured` and `payment.failed`. The app creates Razorpay orders on the server and verifies checkout signatures before recording payment.
 
-Supabase owns credentials and verification. D1 owns URMED profiles, vendors, batch inventory, customer prices, orders, order items, payment audit events, and delivery tracking. Legacy passwords are never reused.
+Supabase owns credentials and verification. D1 owns Medby profiles, vendors, batch inventory, customer prices, orders, order items, payment audit events, and delivery tracking. Legacy passwords are never reused.
 
 Live identity and record ownership use `account_profiles`; imported `customers` rows are unlinked admin-only recovery references and cannot authenticate. The decision and future proof-based claim rules are documented in `docs/ACCOUNT_IDENTITY_SOURCE_OF_TRUTH.md`.
 

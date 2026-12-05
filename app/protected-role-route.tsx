@@ -12,7 +12,7 @@ import { VendorSetup } from "./vendor-setup";
 const workspaceLabels: Record<WorkspaceRole, string> = {
   vendor: "Vendor workspace",
   customer: "Customer account",
-  admin: "URMED administration",
+  admin: "Medby administration",
   delivery: "Delivery workspace",
 };
 

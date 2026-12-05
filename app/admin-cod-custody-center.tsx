@@ -507,7 +507,7 @@ export function AdminCodCustodyCenter() {
             <span>Dispatch auto-block on breach</span>
             <select onChange={(event) => setPolicyAutoBlock(event.target.value === "1")} value={policyAutoBlock ? "1" : "0"}>
               <option value="0">Disabled — Alert only (Default COD-OD-09)</option>
-              <option value="1">Enabled — Block new URMED assignments on breach</option>
+              <option value="1">Enabled — Block new Medby assignments on breach</option>
             </select>
           </label>
           <label className="portal-field wide">

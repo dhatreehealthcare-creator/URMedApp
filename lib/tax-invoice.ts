@@ -701,7 +701,7 @@ export function renderTaxInvoiceHtml(invoice: TaxInvoiceSnapshot) {
   const lineRows = invoice.lines.map((line) => `<tr><td>${line.lineNumber}</td><td>${escapeHtml(line.productName)}<small>Batch ${escapeHtml(line.batchNumber)}${line.expiryDate ? ` · Exp ${escapeHtml(line.expiryDate)}` : ""}</small></td><td>${escapeHtml(line.hsnCode || "-")}</td><td class="num">${line.quantity}</td><td class="num">${money(line.unitPricePaise)}</td><td class="num">${money(line.discountPaise)}</td><td class="num">${line.gstPercent}%</td><td class="num">${money(line.lineTotalPaise)}</td></tr>`).join("");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GST invoice ${escapeHtml(invoice.invoiceNumber)}</title><style>
     @page{size:A4;margin:16mm}*{box-sizing:border-box}body{font:13px system-ui,-apple-system,sans-serif;color:#17352d;margin:0 auto;max-width:960px;padding:28px}h1{font-size:24px;margin:0}.head,.parties,.totals{display:grid;gap:20px}.head{grid-template-columns:1fr auto;border-bottom:3px solid #16846b;padding-bottom:18px}.parties{grid-template-columns:1fr 1fr;margin:22px 0}.box{border:1px solid #ccdcd7;padding:14px;border-radius:8px}.muted,small{color:#62766f}small{display:block;margin-top:3px}table{border-collapse:collapse;width:100%;font-size:11px}th,td{border-bottom:1px solid #dce8e4;padding:9px 6px;text-align:left;vertical-align:top}.num{text-align:right;white-space:nowrap}.totals{grid-template-columns:1fr minmax(280px,38%);margin-top:18px}.total-row{display:flex;justify-content:space-between;padding:6px 0}.grand{border-top:2px solid #17352d;font-size:16px;font-weight:700;margin-top:5px;padding-top:10px}footer{border-top:1px solid #ccdcd7;margin-top:28px;padding-top:14px;font-size:11px;color:#62766f}@media print{body{padding:0}.no-print{display:none}}
-  </style></head><body><header class="head"><div><h1>GST tax invoice</h1><p class="muted">Original for recipient · immutable URMED snapshot v${invoice.snapshotVersion}</p></div><div><strong>${escapeHtml(invoice.invoiceNumber)}</strong><br><span class="muted">Issued ${escapeHtml(displayDate(invoice.issuedAt))}</span></div></header>
+  </style></head><body><header class="head"><div><h1>GST tax invoice</h1><p class="muted">Original for recipient · immutable invoice snapshot v${invoice.snapshotVersion}</p></div><div><strong>${escapeHtml(invoice.invoiceNumber)}</strong><br><span class="muted">Issued ${escapeHtml(displayDate(invoice.issuedAt))}</span></div></header>
   <section class="parties"><div class="box"><strong>Seller</strong><h2>${escapeHtml(invoice.sellerName)}</h2><p>${escapeHtml(invoice.sellerAddress)}</p>${invoice.sellerEmail ? `<p>${escapeHtml(invoice.sellerEmail)}</p>` : ""}<p>GSTIN: <strong>${escapeHtml(invoice.sellerGstin || "Not registered")}</strong></p></div><div class="box"><strong>Bill to</strong><h2>${escapeHtml(invoice.buyerName)}</h2>${invoice.buyerAddress ? `<p>${escapeHtml(invoice.buyerAddress)}</p>` : ""}<p>Buyer GSTIN: <strong>${escapeHtml(invoice.buyerGstin || "Unregistered")}</strong></p><p>Place of supply: ${escapeHtml(invoice.placeOfSupplyStateCode)}</p></div></section>
   <p><strong>${invoice.sourceType === "online_order" ? "Order" : "Counter sale"}:</strong> ${escapeHtml(invoice.sourceNumber)} · <strong>Payment:</strong> ${escapeHtml(invoice.paymentMode.toUpperCase())}</p>
   <table><thead><tr><th>#</th><th>Medicine</th><th>HSN</th><th class="num">Qty</th><th class="num">Unit</th><th class="num">Discount</th><th class="num">GST</th><th class="num">Amount</th></tr></thead><tbody>${lineRows}</tbody></table>
@@ -743,8 +743,8 @@ export async function renderTaxInvoicePdf(invoice: TaxInvoiceSnapshot) {
   document.setTitle(`GST invoice ${pdfSafe(invoice.invoiceNumber)}`);
   document.setAuthor(pdfSafe(invoice.sellerName));
   document.setSubject(`Immutable GST tax invoice for ${pdfSafe(invoice.sourceNumber)}`);
-  document.setCreator("URMED tax invoice renderer v1");
-  document.setProducer("URMED tax invoice renderer v1");
+  document.setCreator("Medby tax invoice renderer v1");
+  document.setProducer("Medby tax invoice renderer v1");
   document.setCreationDate(stableDate);
   document.setModificationDate(stableDate);
 
@@ -820,7 +820,7 @@ export async function renderTaxInvoicePdf(invoice: TaxInvoiceSnapshot) {
 
   const pages = document.getPages();
   pages.forEach((current, index) => {
-    current.drawText(`Immutable URMED invoice snapshot v1 | Page ${index + 1} of ${pages.length} | Payment receipt is separate`, {
+    current.drawText(`Immutable invoice snapshot v1 | Page ${index + 1} of ${pages.length} | Payment receipt is separate`, {
       x: margin, y: 28, size: 7.5, font: regular, color: rgb(0.35, 0.43, 0.4),
     });
   });
@@ -829,7 +829,7 @@ export async function renderTaxInvoicePdf(invoice: TaxInvoiceSnapshot) {
 
 export function taxInvoiceFilename(invoiceNumber: string, extension: "pdf" | "html") {
   const safe = invoiceNumber.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100) || "invoice";
-  return `URMED-GST-${safe}.${extension}`;
+  return `Medby-GST-${safe}.${extension}`;
 }
 
 export async function taxInvoiceResponse(invoice: TaxInvoiceSnapshot, format: string | null) {

@@ -152,10 +152,10 @@ export async function prepareCodUrmedDeliveryGlStatements(input: {
   requestId?: string;
 }): Promise<PreparedDualCodDeliveryGlResult> {
   if (!Number.isInteger(input.agentId) || input.agentId < 1) {
-    throw new GlDomainError("A valid delivery agent is required for URMed COD GL posting", 409, "cod_agent_required");
+    throw new GlDomainError("A valid delivery agent is required for Medby COD GL posting", 409, "cod_agent_required");
   }
   if (!Number.isInteger(input.totalPaise) || input.totalPaise <= 0) {
-    throw new GlDomainError("URMed COD order total must be positive", 409, "order_total_invalid");
+    throw new GlDomainError("Medby COD order total must be positive", 409, "order_total_invalid");
   }
 
   // Explicitly preflight platform GL activation and accounting period before preparing statements.
@@ -186,7 +186,7 @@ export async function prepareCodUrmedDeliveryGlStatements(input: {
     entryDate: input.entryDate,
     entryType: "system_posting",
     idempotencyKey: `gl:cod-del-vendor:${input.orderId}`.slice(0, 128),
-    narration: `URMed COD order delivered ${input.orderNumber} (vendor)`.slice(0, 400),
+    narration: `Medby COD order delivered ${input.orderNumber} (vendor)`.slice(0, 400),
     actorProfileId: input.actorProfileId,
     lines: vendorLines,
     source: {
@@ -205,7 +205,7 @@ export async function prepareCodUrmedDeliveryGlStatements(input: {
     entryDate: input.entryDate,
     entryType: "system_posting",
     idempotencyKey: `gl:cod-del-platform:${input.orderId}`.slice(0, 128),
-    narration: `URMed COD cash custody ${input.orderNumber} (rider #${input.agentId})`.slice(0, 400),
+    narration: `Medby COD cash custody ${input.orderNumber} (rider #${input.agentId})`.slice(0, 400),
     actorProfileId: input.actorProfileId,
     lines: [
       {

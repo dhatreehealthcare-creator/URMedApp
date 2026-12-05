@@ -2,7 +2,7 @@ import { extractPgErrorInfo } from "../db/pg-errors.ts";
 
 export type IdentityConflictField = "email" | "phone";
 
-const defaultMessage = "This verified contact is already linked to another URMED account";
+const defaultMessage = "This verified contact is already linked to another Medby account";
 
 export class IdentityConflictError extends Error {
   readonly code = "identity_conflict";
@@ -34,7 +34,7 @@ export function identityConflictFromDatabaseError(error: unknown): IdentityConfl
 export function identityConflictMessage(fields: IdentityConflictField[]) {
   if (fields.length !== 1) return defaultMessage;
   return fields[0] === "email"
-    ? "This verified email is already linked to another URMED account"
-    : "This verified phone number is already linked to another URMED account";
+    ? "This verified email is already linked to another Medby account"
+    : "This verified phone number is already linked to another Medby account";
 }
 

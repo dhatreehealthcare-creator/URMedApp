@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const result = await withDomainDb((db) => loadAdminStockReport(db, url));
     if (wantsCsv(url)) {
-      return csvResponse("urmed-stock-report.csv", [
+      return csvResponse("medby-stock-report.csv", [
         "Medicine", "Manufacturer", "Medicines", "Stores", "Batches", "Physical quantity",
         "Reserved quantity", "Available quantity", "Quarantined quantity", "Expired quantity",
         "Low batches", "Stock cost paise", "Retail value paise", "Nearest expiry",

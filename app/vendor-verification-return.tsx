@@ -105,7 +105,7 @@ export function VendorVerificationReturn({ initialProblem = false }: { initialPr
 
   return <main className="vendor-milestone-page">
     <section className="vendor-milestone-shell verification-return-shell">
-      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> URMED marketplace</Link>
+      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> Medby marketplace</Link>
       <div className={`milestone-hero ${state.kind}`}>
         <span className="milestone-icon">{state.kind === "error" ? <AlertTriangle size={30} /> : state.kind === "returned" ? <MailCheck size={30} /> : state.kind === "signed_in" ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}</span>
         <small>VENDOR EMAIL VERIFICATION</small>
@@ -116,7 +116,7 @@ export function VendorVerificationReturn({ initialProblem = false }: { initialPr
           <Link className="portal-outline" href={statusPath}>View registration status</Link>
         </div>
       </div>
-      <div className="milestone-privacy"><CheckCircle2 size={18} /><span><strong>Provider verification remains authoritative.</strong><small>Callback tokens are removed from the address before validation, and URMED confirms the resulting provider session server-side. The vendor sign-in fallback remains available if the link is expired or the session cannot be completed.</small></span></div>
+      <div className="milestone-privacy"><CheckCircle2 size={18} /><span><strong>Provider verification remains authoritative.</strong><small>Callback tokens are removed from the address before validation, and Medby confirms the resulting provider session server-side. The vendor sign-in fallback remains available if the link is expired or the session cannot be completed.</small></span></div>
     </section>
   </main>;
 }

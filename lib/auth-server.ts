@@ -288,7 +288,7 @@ export async function requireLocalProfile(
     return { user: resolvedUser, profile: resolvedProfile };
   })();
 
-  if (!profile) throw new Response("Complete your URMED account profile first", { status: 403 });
+  if (!profile) throw new Response("Complete your Medby account profile first", { status: 403 });
   if (allowedRoles && !allowedRoles.includes(profile.role)) throw new Response("This account cannot perform that action", { status: 403 });
   if (profile.status !== "active") throw new Response("This account is not active", { status: 403 });
   if (profile.role === "customer" && (!profile.emailVerified || !profile.phoneVerified)) {

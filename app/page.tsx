@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { BrandLogo } from "./brand-logo";
 import {
   STOREFRONT_CATEGORY_QUERIES,
   STOREFRONT_POPULAR_SEARCHES,
@@ -116,10 +117,7 @@ export default function Home() {
     <main className="site-shell">
       <header className="topbar">
         <div className="nav-wrap">
-          <a className="brand" href="#top" aria-label="URMED home">
-            <span className="brand-mark"><Pill size={22} /></span>
-            <span>ur<span>med</span></span>
-          </a>
+          <a className="brand" href="#top" aria-label="Medby home"><BrandLogo /></a>
 
           <button
             aria-expanded={locationOpen}
@@ -195,7 +193,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="hero-visual" aria-label="URMED medicine delivery service">
+          <div className="hero-visual" aria-label="Medby medicine delivery service">
             <div className="orb orb-one" />
             <div className="orb orb-two" />
             <div className="delivery-card">
@@ -290,8 +288,8 @@ export default function Home() {
         <div className="pharmacy-copy">
           <span className="section-kicker">LOCAL & RELIABLE</span>
           <h2 id="pharmacy-title">Your neighbourhood pharmacy, now online.</h2>
-          <p>URMED connects customers with licensed local pharmacies while giving every partner the tools to manage stock, orders, payments and delivery.</p>
-          <a className="primary-link" href="#how-it-works">See how URMED works <ArrowRight size={18} /></a>
+          <p>Medby connects customers with licensed local pharmacies while giving every partner the tools to manage stock, orders, payments and delivery.</p>
+          <a className="primary-link" href="#how-it-works">See how Medby works <ArrowRight size={18} /></a>
         </div>
         <div className="pharmacy-list"><article className="pharmacy-row"><span className="pharmacy-avatar"><ShieldCheck size={20} /></span><div><strong>Only approved live pharmacies are shown</strong><small><MapPin size={14} /> Search live stock to see the serving pharmacy and published customer location.</small></div><Link className="primary-link" href="/customer">Open live marketplace</Link></article></div>
       </section>
@@ -303,14 +301,14 @@ export default function Home() {
           <div className="steps-grid">
             <div><span>01</span><Search size={23} /><strong>Find your medicine</strong><p>Search the shared catalogue and compare availability nearby.</p></div>
             <div><span>02</span><ShieldCheck size={23} /><strong>Pharmacist confirms</strong><p>Prescription medicines are reviewed before fulfilment.</p></div>
-            <div><span>03</span><Truck size={23} /><strong>Choose delivery</strong><p>Pharmacy delivery or an URMED partner—tracked end to end.</p></div>
+            <div><span>03</span><Truck size={23} /><strong>Choose delivery</strong><p>Pharmacy delivery or an Medby partner—tracked end to end.</p></div>
           </div>
         </div>
       </section>
 
       <footer>
         <div className="footer-inner">
-          <a className="brand footer-brand" href="#top"><span className="brand-mark"><Pill size={20} /></span><span>ur<span>med</span></span></a>
+          <a className="brand footer-brand" href="#top" aria-label="Medby home"><BrandLogo reversed /></a>
           <p>One trusted marketplace for pharmacies, medicines and local delivery.</p>
           <div><a href="#medicines">Medicines</a><a href="#pharmacies">Partner pharmacies</a><a href="#how-it-works">Support</a></div>
         </div>

@@ -365,7 +365,7 @@ export async function POST(request: Request){
                 [agentId],
               );
               if (!order || order.deliveryMethod !== "urmed" || order.deliveryStatus !== "ready_for_pickup" || ["completed", "cancelled"].includes(order.orderStatus)) {
-                return Response.json({ error: "Only ready-for-pickup URMED orders can be assigned" }, { status: 409 });
+                return Response.json({ error: "Only ready-for-pickup Medby orders can be assigned" }, { status: 409 });
               }
               if (!agent || agent.status !== "active" || !["available", "online"].includes(agent.availabilityStatus)) {
                 return Response.json({ error: "Delivery agent is unavailable" }, { status: 409 });
@@ -400,7 +400,7 @@ export async function POST(request: Request){
                 [orderId],
               );
               await tx.execute(
-                `INSERT INTO delivery_events (order_id, status, actor_profile_id, note) VALUES ($1, 'assigned', $2, 'URMED delivery agent assigned')`,
+                `INSERT INTO delivery_events (order_id, status, actor_profile_id, note) VALUES ($1, 'assigned', $2, 'Medby delivery agent assigned')`,
                 [orderId, actorId],
               );
               await appendAuditEventInTransaction(tx, {
@@ -454,7 +454,7 @@ export async function POST(request: Request){
         if(!Number.isInteger(orderId)||!Number.isInteger(agentId))return Response.json({error:"Order and delivery agent are required"},{status:400});
         const order=await db.prepare(`SELECT id,vendor_id AS vendorId,delivery_method AS deliveryMethod,delivery_status AS deliveryStatus,order_status AS orderStatus FROM orders WHERE id=?`).bind(orderId).first<{id:number;vendorId:number;deliveryMethod:string;deliveryStatus:string;orderStatus:string}>();
         const agent=await db.prepare(`SELECT da.id,da.availability_status AS availabilityStatus,profile.status FROM delivery_agents da JOIN account_profiles profile ON profile.id=da.profile_id WHERE da.id=?`).bind(agentId).first<{id:number;availabilityStatus:string;status:string}>();
-        if(!order||order.deliveryMethod!=="urmed"||order.deliveryStatus!=="ready_for_pickup"||["completed","cancelled"].includes(order.orderStatus))return Response.json({error:"Only ready-for-pickup URMED orders can be assigned"},{status:409});
+        if(!order||order.deliveryMethod!=="urmed"||order.deliveryStatus!=="ready_for_pickup"||["completed","cancelled"].includes(order.orderStatus))return Response.json({error:"Only ready-for-pickup Medby orders can be assigned"},{status:409});
         if(!agent||agent.status!=="active"||!["available","online"].includes(agent.availabilityStatus))return Response.json({error:"Delivery agent is unavailable"},{status:409});
         try {
           const policy = await getCodCustodyPolicy(db, agentId);
@@ -473,7 +473,7 @@ export async function POST(request: Request){
             db.prepare(`UPDATE delivery_assignments SET status='cancelled' WHERE order_id=? AND status NOT IN ('delivered','cancelled')`).bind(orderId),
             db.prepare(`INSERT INTO delivery_assignments (order_id,agent_id,assigned_by_profile_id,status) VALUES (?,?,?,'assigned')`).bind(orderId,agentId,actorId),
             db.prepare(`UPDATE orders SET delivery_status='assigned',order_status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND delivery_method='urmed' AND delivery_status='ready_for_pickup' AND order_status NOT IN ('completed','cancelled')`).bind(orderId),
-            db.prepare(`INSERT INTO delivery_events (order_id,status,actor_profile_id,note) VALUES (?,'assigned',?,'URMED delivery agent assigned')`).bind(orderId,actorId),
+            db.prepare(`INSERT INTO delivery_events (order_id,status,actor_profile_id,note) VALUES (?,'assigned',?,'Medby delivery agent assigned')`).bind(orderId,actorId),
           ]);
         } catch (error) {
           if (/delivery_assignment_invalid/i.test(error instanceof Error ? error.message : "")) return Response.json({error:"Order or rider availability changed. Refresh dispatch and retry."},{status:409});

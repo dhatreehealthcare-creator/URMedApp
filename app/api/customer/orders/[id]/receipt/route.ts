@@ -75,7 +75,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!order) return Response.json({ error: "Payment receipt not found" }, { status: 404 });
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Payment receipt ${escapeHtml(order.orderNumber)}</title>
       <style>body{font:15px system-ui;color:#17352d;margin:40px;max-width:720px}header{border-bottom:2px solid #16846b;padding-bottom:14px}h1{margin:0}.row{display:flex;justify-content:space-between;border-bottom:1px solid #dce8e4;padding:12px 0}.muted{color:#64766f}footer{margin-top:28px;font-size:12px;color:#64766f}</style></head><body>
-      <header><h1>URMED payment receipt</h1><p class="muted">Payment evidence only · not a GST tax invoice</p></header>
+      <header><h1>Medby payment receipt</h1><p class="muted">Payment evidence only · not a GST tax invoice</p></header>
       <div class="row"><span>Order</span><strong>${escapeHtml(order.orderNumber)}</strong></div>
       <div class="row"><span>Pharmacy</span><strong>${escapeHtml(order.businessName)}</strong></div>
       <div class="row"><span>Customer</span><strong>${escapeHtml(order.customerName)}</strong></div>
@@ -83,12 +83,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       <div class="row"><span>Payment status</span><strong>${escapeHtml(order.paymentStatus.replaceAll("_", " "))}</strong></div>
       <div class="row"><span>Razorpay payment ID</span><strong>${escapeHtml(order.paymentId)}</strong></div>
       ${order.providerRefundId ? `<div class="row"><span>Razorpay refund ID</span><strong>${escapeHtml(order.providerRefundId)}</strong></div><div class="row"><span>Refund status</span><strong>${escapeHtml(order.refundStatus)}</strong></div>${order.refundedAmountPaise > 0 ? `<div class="row"><span>Refunded amount</span><strong>${escapeHtml(money(order.refundedAmountPaise))}</strong></div>` : ""}` : ""}
-      <footer>Order created ${escapeHtml(new Date(order.createdAt).toISOString())}${order.refundedAt ? ` · Refund processed ${escapeHtml(new Date(order.refundedAt).toISOString())}` : ""}. This receipt is generated from URMED's reconciled payment record.</footer>
+      <footer>Order created ${escapeHtml(new Date(order.createdAt).toISOString())}${order.refundedAt ? ` · Refund processed ${escapeHtml(new Date(order.refundedAt).toISOString())}` : ""}. This receipt is generated from Medby's reconciled payment record.</footer>
       </body></html>`;
     return new Response(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Disposition": `attachment; filename="URMED-payment-${order.orderNumber.replace(/[^A-Za-z0-9_-]/g, "")}.html"`,
+        "Content-Disposition": `attachment; filename="Medby-payment-${order.orderNumber.replace(/[^A-Za-z0-9_-]/g, "")}.html"`,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },

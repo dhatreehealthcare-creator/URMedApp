@@ -32,7 +32,7 @@ test("database identity constraint failures become structured, non-enumerating c
   const response = await errorResponse(email);
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), {
-    error: "This verified email is already linked to another URMED account",
+    error: "This verified email is already linked to another Medby account",
     code: "identity_conflict",
     fields: ["email"],
   });

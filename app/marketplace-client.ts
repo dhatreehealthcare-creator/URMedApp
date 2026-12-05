@@ -26,7 +26,7 @@ export function clearTestAccessToken() {
 
 export function getRuntimeConfig() {
   configPromise ??= fetch("/api/runtime", { cache: "no-store" }).then(async (response) => {
-    if (!response.ok) throw new Error("URMED service configuration is unavailable");
+    if (!response.ok) throw new Error("Medby service configuration is unavailable");
     return response.json() as Promise<RuntimeConfig>;
   });
   return configPromise;
