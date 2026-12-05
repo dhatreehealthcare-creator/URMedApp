@@ -14,7 +14,7 @@ const built = {
   d1_databases: [{ binding: "DB", database_id: "00000000-0000-4000-8000-000000000000" }],
 };
 const values = {
-  accountId: "a".repeat(28) + "2ac3",
+  accountId: "7125383accf0a72f7447e8da728bf176",
   d1Id: "67b824eb-70f0-425d-b7af-212d1210f5e3",
   d1Name: "urmed-staging-db",
   supabaseUrl: "https://synthetic-test.supabase.co",
@@ -33,6 +33,16 @@ test("free staging manifest has only isolated D1 and private Supabase storage se
   assert.ok(!("images" in config));
   assert.ok(!("routes" in config));
   assert.ok(!("SUPABASE_STORAGE_SECRET_KEY" in config.vars));
+  assert.throws(() => makeFreeStagingConfig(built, { ...values, accountId: "270ba639e964abf1550d77d053b42ac3" }));
+});
+
+test("free staging custom domain targets only staging.medby.in and retains workers.dev", () => {
+  const config = makeFreeStagingConfig(built, { ...values, customDomain: "staging.medby.in" });
+  assert.deepEqual(config.routes, [{ pattern: "staging.medby.in", custom_domain: true }]);
+  assert.equal(config.workers_dev, true);
+  assert.equal(config.preview_urls, false);
+  assert.deepEqual(config.triggers.crons, []);
+  assert.throws(() => makeFreeStagingConfig(built, { ...values, customDomain: "medby.in" }));
 });
 
 test("free staging migration set omits legacy imports and fixed-password test identities", async () => {

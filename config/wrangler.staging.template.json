@@ -1,0 +1,26 @@
+{
+  "name": "urmed-staging",
+  "account_id": "<STAGING_ACCOUNT_ID>",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "staging.<approved-domain>", "custom_domain": true }
+  ],
+  "vars": {
+    "APP_STAGE": "staging",
+    "URMED_USE_POSTGRES": "0"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "<STAGING_D1_NAME>",
+      "database_id": "<STAGING_D1_UUID>",
+      "migrations_dir": "../.openai/drizzle"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "<STAGING_R2_BUCKET>" }
+  ],
+  "images": { "binding": "IMAGES" },
+  "observability": { "enabled": true },
+  "triggers": { "crons": [] }
+}
