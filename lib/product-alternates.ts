@@ -1,6 +1,11 @@
 import type { DbClient, DbTransaction } from "../db/client.ts";
 import { withDomainDb } from "../db/runtime.ts";
 import { appendAuditEvent, appendAuditEventInTransaction } from "./audit.ts";
+import {
+  evaluateMedicineEquivalence,
+  parseStructuredIngredients,
+  type MedicineIngredientEntry,
+} from "./medicine-matching.ts";
 import { cleanText, escapeProductSqlLike, normalizeName } from "./product-master.ts";
 import { requireVendorPermission } from "./vendor-access.ts";
 
@@ -32,6 +37,7 @@ export type CompatibleAlternatePair = {
   dosageFormName: string;
   strengthValue: string;
   strengthUnit: string;
+  matchingEvidence?: Record<string, unknown>;
 };
 
 function boundedInteger(value: string | null, fallback: number, minimum: number, maximum: number) {
@@ -99,52 +105,198 @@ export async function requireAlternateSubmissionAccess(request: Request) {
   return access;
 }
 
+async function hasFullMatchingColumns(database: D1Database): Promise<boolean> {
+  try {
+    const [prodCols, ingTable] = await Promise.all([
+      database.prepare("PRAGMA table_info(products)").all<{ name: string }>(),
+      database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='product_ingredients' LIMIT 1").first<{ name: string }>(),
+    ]);
+    const names = new Set(prodCols.results.map((c) => c.name));
+    return Boolean(ingTable && names.has("route_of_administration") && names.has("release_type") && names.has("composition"));
+  } catch {
+    return false;
+  }
+}
+
 export async function loadCompatibleAlternatePair(database: ProductAlternateDb, firstProductId: unknown, secondProductId: unknown) {
   const pair = canonicalProductPair(firstProductId, secondProductId);
-  const result = isPgAlternateDb(database)
-    ? await database.queryOne<CompatibleAlternatePair>(
+  if (isPgAlternateDb(database)) {
+    const [prodRes, ingRes] = await Promise.all([
+      database.query<{
+        id: number; name: string; tradeName: string; genericName: string; normalizedGenericName: string;
+        composition: string; dosageFormId: number; dosageFormName: string;
+        strengthValue: string; strengthUnit: string; routeOfAdministration: string;
+        releaseType: string; isExtendedRelease: boolean; governanceStatus: string; active: boolean;
+      }>(
         `
-          SELECT product.id AS "productId", alternate.id AS "alternateProductId",
-            product.trade_name AS "productName", alternate.trade_name AS "alternateProductName",
-            product.normalized_generic_name AS "normalizedGenericName",
-            product.generic_name AS "genericName", product.dosage_form_id AS "dosageFormId",
-            form.name AS "dosageFormName", product.strength_value AS "strengthValue",
-            product.strength_unit AS "strengthUnit"
+          SELECT product.id, product.name, product.trade_name AS "tradeName", product.generic_name AS "genericName",
+            product.normalized_generic_name AS "normalizedGenericName", product.composition,
+            product.dosage_form_id AS "dosageFormId", form.name AS "dosageFormName",
+            COALESCE(product.strength_value, '') AS "strengthValue",
+            COALESCE(product.strength_unit, '') AS "strengthUnit",
+            COALESCE(product.route_of_administration, '') AS "routeOfAdministration",
+            COALESCE(product.release_type, '') AS "releaseType",
+            COALESCE(product.is_extended_release, FALSE) AS "isExtendedRelease",
+            product.governance_status AS "governanceStatus", product.active
           FROM products product
-          JOIN products alternate ON alternate.id = $1
           JOIN dosage_forms form ON form.id = product.dosage_form_id AND form.status = 'active'
-          WHERE product.id = $2
-            AND product.active = TRUE AND product.governance_status = 'approved'
-            AND alternate.active = TRUE AND alternate.governance_status = 'approved'
-            AND BTRIM(product.normalized_generic_name) <> ''
-            AND product.normalized_generic_name = alternate.normalized_generic_name
-            AND product.dosage_form_id = alternate.dosage_form_id
-            AND product.strength_value = alternate.strength_value
-            AND product.strength_unit = alternate.strength_unit
-          LIMIT 1
+          WHERE product.id IN ($1, $2) AND product.active = TRUE AND product.governance_status = 'approved'
         `,
-        [pair.alternateProductId, pair.productId],
-      )
-    : await (database as D1Database).prepare(`
-        SELECT product.id AS productId, alternate.id AS alternateProductId,
-          product.trade_name AS productName, alternate.trade_name AS alternateProductName,
-          product.normalized_generic_name AS normalizedGenericName,
-          product.generic_name AS genericName, product.dosage_form_id AS dosageFormId,
-          form.name AS dosageFormName, product.strength_value AS strengthValue,
-          product.strength_unit AS strengthUnit
+        [pair.productId, pair.alternateProductId],
+      ),
+      database.query<{
+        productId: number; id: number; ingredientName: string; normalizedIngredientName: string;
+        strengthValue: string; strengthUnit: string; sortOrder: number;
+      }>(
+        `
+          SELECT id, product_id AS "productId", ingredient_name AS "ingredientName",
+            normalized_ingredient_name AS "normalizedIngredientName",
+            strength_value AS "strengthValue", strength_unit AS "strengthUnit", sort_order AS "sortOrder"
+          FROM product_ingredients WHERE product_id IN ($1, $2)
+          ORDER BY sort_order ASC, id ASC
+        `,
+        [pair.productId, pair.alternateProductId],
+      ),
+    ]);
+    const p1 = prodRes.rows.find((r) => Number(r.id) === pair.productId);
+    const p2 = prodRes.rows.find((r) => Number(r.id) === pair.alternateProductId);
+    if (!p1 || !p2) {
+      throw new Response("Alternates require two active approved products with the exact same normalized generic, dosage form, strength value and strength unit", { status: 409 });
+    }
+    const buildIngs = (row: typeof p1): MedicineIngredientEntry[] => {
+      const stored = ingRes.rows
+        .filter((i) => Number(i.productId) === Number(row.id))
+        .map((i) => ({
+          id: Number(i.id),
+          name: i.ingredientName,
+          normalizedName: i.normalizedIngredientName,
+          strengthValue: i.strengthValue,
+          strengthUnit: i.strengthUnit,
+          sortOrder: Number(i.sortOrder ?? 0),
+        }));
+      return stored.length ? stored : parseStructuredIngredients(row.composition, row.genericName, row.strengthValue, row.strengthUnit);
+    };
+    const evalResult = evaluateMedicineEquivalence(
+      { ...p1, dosageForm: p1.dosageFormName, ingredients: buildIngs(p1) },
+      { ...p2, dosageForm: p2.dosageFormName, ingredients: buildIngs(p2) },
+    );
+    if (!evalResult.equivalent) {
+      throw new Response(
+        `Alternates require identical active ingredients, strengths, dosage form, route, and release type (${evalResult.mismatchReasons.join(", ")})`,
+        { status: 409 },
+      );
+    }
+    return {
+      productId: pair.productId,
+      alternateProductId: pair.alternateProductId,
+      productName: p1.tradeName,
+      alternateProductName: p2.tradeName,
+      normalizedGenericName: p1.normalizedGenericName,
+      genericName: p1.genericName,
+      dosageFormId: Number(p1.dosageFormId),
+      dosageFormName: p1.dosageFormName,
+      strengthValue: p1.strengthValue,
+      strengthUnit: p1.strengthUnit,
+      matchingEvidence: evalResult.matchingEvidence,
+    };
+  }
+
+  const d1 = database as D1Database;
+  if (await hasFullMatchingColumns(d1)) {
+    const [prodRes, ingRes] = await Promise.all([
+      d1.prepare(`
+        SELECT product.id, product.name, product.trade_name AS tradeName, product.generic_name AS genericName,
+          product.normalized_generic_name AS normalizedGenericName, product.composition,
+          product.dosage_form_id AS dosageFormId, form.name AS dosageFormName,
+          COALESCE(product.strength_value, '') AS strengthValue,
+          COALESCE(product.strength_unit, '') AS strengthUnit,
+          COALESCE(product.route_of_administration, '') AS routeOfAdministration,
+          COALESCE(product.release_type, '') AS releaseType,
+          COALESCE(product.is_extended_release, 0) AS isExtendedRelease,
+          product.governance_status AS governanceStatus, product.active
         FROM products product
-        JOIN products alternate ON alternate.id = ?
         JOIN dosage_forms form ON form.id = product.dosage_form_id AND form.status = 'active'
-        WHERE product.id = ?
-          AND product.active = 1 AND product.governance_status = 'approved'
-          AND alternate.active = 1 AND alternate.governance_status = 'approved'
-          AND trim(product.normalized_generic_name) <> ''
-          AND product.normalized_generic_name = alternate.normalized_generic_name
-          AND product.dosage_form_id = alternate.dosage_form_id
-          AND product.strength_value = alternate.strength_value
-          AND product.strength_unit = alternate.strength_unit
-        LIMIT 1
-      `).bind(pair.alternateProductId, pair.productId).first<CompatibleAlternatePair>();
+        WHERE product.id IN (?, ?) AND product.active = 1 AND product.governance_status = 'approved'
+      `).bind(pair.productId, pair.alternateProductId).all<{
+        id: number; name: string; tradeName: string; genericName: string; normalizedGenericName: string;
+        composition: string; dosageFormId: number; dosageFormName: string;
+        strengthValue: string; strengthUnit: string; routeOfAdministration: string;
+        releaseType: string; isExtendedRelease: number; governanceStatus: string; active: number;
+      }>(),
+      d1.prepare(`
+        SELECT id, product_id AS productId, ingredient_name AS ingredientName,
+          normalized_ingredient_name AS normalizedIngredientName,
+          strength_value AS strengthValue, strength_unit AS strengthUnit, sort_order AS sortOrder
+        FROM product_ingredients WHERE product_id IN (?, ?)
+        ORDER BY sort_order ASC, id ASC
+      `).bind(pair.productId, pair.alternateProductId).all<{
+        id: number; productId: number; ingredientName: string; normalizedIngredientName: string;
+        strengthValue: string; strengthUnit: string; sortOrder: number;
+      }>(),
+    ]);
+    const p1 = prodRes.results.find((r) => Number(r.id) === pair.productId);
+    const p2 = prodRes.results.find((r) => Number(r.id) === pair.alternateProductId);
+    if (!p1 || !p2) {
+      throw new Response("Alternates require two active approved products with the exact same normalized generic, dosage form, strength value and strength unit", { status: 409 });
+    }
+    const buildIngs = (row: typeof p1): MedicineIngredientEntry[] => {
+      const stored = ingRes.results
+        .filter((i) => Number(i.productId) === Number(row.id))
+        .map((i) => ({
+          id: Number(i.id),
+          name: i.ingredientName,
+          normalizedName: i.normalizedIngredientName,
+          strengthValue: i.strengthValue,
+          strengthUnit: i.strengthUnit,
+          sortOrder: Number(i.sortOrder ?? 0),
+        }));
+      return stored.length ? stored : parseStructuredIngredients(row.composition, row.genericName, row.strengthValue, row.strengthUnit);
+    };
+    const evalResult = evaluateMedicineEquivalence(
+      { ...p1, dosageForm: p1.dosageFormName, active: Boolean(p1.active), isExtendedRelease: Boolean(p1.isExtendedRelease), ingredients: buildIngs(p1) },
+      { ...p2, dosageForm: p2.dosageFormName, active: Boolean(p2.active), isExtendedRelease: Boolean(p2.isExtendedRelease), ingredients: buildIngs(p2) },
+    );
+    if (!evalResult.equivalent) {
+      throw new Response(
+        `Alternates require identical active ingredients, strengths, dosage form, route, and release type (${evalResult.mismatchReasons.join(", ")})`,
+        { status: 409 },
+      );
+    }
+    return {
+      productId: pair.productId,
+      alternateProductId: pair.alternateProductId,
+      productName: p1.tradeName,
+      alternateProductName: p2.tradeName,
+      normalizedGenericName: p1.normalizedGenericName,
+      genericName: p1.genericName,
+      dosageFormId: Number(p1.dosageFormId),
+      dosageFormName: p1.dosageFormName,
+      strengthValue: p1.strengthValue,
+      strengthUnit: p1.strengthUnit,
+      matchingEvidence: evalResult.matchingEvidence,
+    };
+  }
+
+  const result = await d1.prepare(`
+    SELECT product.id AS productId, alternate.id AS alternateProductId,
+      product.trade_name AS productName, alternate.trade_name AS alternateProductName,
+      product.normalized_generic_name AS normalizedGenericName,
+      product.generic_name AS genericName, product.dosage_form_id AS dosageFormId,
+      form.name AS dosageFormName, product.strength_value AS strengthValue,
+      product.strength_unit AS strengthUnit
+    FROM products product
+    JOIN products alternate ON alternate.id = ?
+    JOIN dosage_forms form ON form.id = product.dosage_form_id AND form.status = 'active'
+    WHERE product.id = ?
+      AND product.active = 1 AND product.governance_status = 'approved'
+      AND alternate.active = 1 AND alternate.governance_status = 'approved'
+      AND trim(product.normalized_generic_name) <> ''
+      AND product.normalized_generic_name = alternate.normalized_generic_name
+      AND product.dosage_form_id = alternate.dosage_form_id
+      AND product.strength_value = alternate.strength_value
+      AND product.strength_unit = alternate.strength_unit
+    LIMIT 1
+  `).bind(pair.alternateProductId, pair.productId).first<CompatibleAlternatePair>();
   if (!result) {
     throw new Response("Alternates require two active approved products with the exact same normalized generic, dosage form, strength value and strength unit", { status: 409 });
   }

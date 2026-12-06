@@ -13,6 +13,11 @@ import {
   addCustomerCartLine,
   customerCartCheckoutItems,
   groupCustomerCart,
+  loadStoredCustomerCart,
+  loadStoredCustomerPincode,
+  reconcileCustomerCartWithOffers,
+  saveStoredCustomerCart,
+  saveStoredCustomerPincode,
   updateCustomerCartQuantity,
   type CustomerCartLine,
 } from "../lib/customer-cart";
@@ -20,11 +25,22 @@ import cartStyles from "./customer-cart.module.css";
 
 type Role = "customer" | "vendor";
 type Inventory = {
-  id: number; vendorId: number; productId: number; legacyId: number; productName: string; manufacturer: string; businessName: string;
+  id: number; vendorId: number; branchId?: number | null; branchName?: string | null; branchPincode?: string;
+  productId: number; legacyId: number; productName: string; dosageForm?: string; packLabel?: string; unitsPerPack?: number;
+  mrpPaise?: number | null; manufacturer: string; businessName: string;
   batchNumber: string; expiryDate: string | null; purchasePricePaise?: number; salePricePaise: number;
   quantity: number; reservedQuantity: number; gstPercent: number; reorderLevel: number; prescriptionRequired: number;
   quarantineStatus: string; expiryStatus: "valid" | "near_expiry" | "expired" | "missing_expiry";
   homeDelivery: number;
+  pincodeAvailability?: null | {
+    branchId: number;
+    branchName: string;
+    branchPincode: string;
+    serviceable: boolean;
+    deliveryAvailable: boolean;
+    pickupAvailable: boolean;
+    estimatedEtaMinutes: number | null;
+  };
   publicLocation: null | {
     label: string; address: string; latitude: string; longitude: string;
     pickupEnabled: boolean; serviceEnabled: boolean; serviceRadiusKm: number;
@@ -100,6 +116,11 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   const [prescriptionByVendor, setPrescriptionByVendor] = useState<Record<number, number>>({});
   const [refillReminderId, setRefillReminderId] = useState(0);
   const [cart, setCart] = useState<CustomerCartLine[]>([]);
+  const [cartHydrated, setCartHydrated] = useState(false);
+  const [customerPincode, setCustomerPincode] = useState("");
+  const [customerPinInput, setCustomerPinInput] = useState("");
+  const [serviceableOnly, setServiceableOnly] = useState(false);
+  const [checkoutNonce, setCheckoutNonce] = useState(() => crypto.randomUUID().slice(0, 12));
   const [checkoutVendorId, setCheckoutVendorId] = useState(0);
   const [message, setMessage] = useState(reorderRequest
     ? `${reorderRequest.productName} was prepared from order history. Review current price, stock, delivery, address${reorderRequest.prescriptionRequired ? ", and choose a fresh eligible prescription" : ""} before submitting.`
@@ -109,16 +130,53 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   const [trackingNotes, setTrackingNotes] = useState<Record<number, string>>({});
   const [stockForm, setStockForm] = useState({ legacyId: "", batchNumber: "", expiryDate: "", purchasePrice: "", salePrice: "", quantity: "", gstPercent: "5", reorderLevel: "5" });
 
-  const refresh = async (search = query): Promise<Inventory[]> => {
+  useEffect(() => {
+    if (role !== "customer") return;
+    const saved = loadStoredCustomerCart();
+    const savedPin = loadStoredCustomerPincode();
+    if (saved.length) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCart(saved);
+      setCheckoutVendorId(saved[0].vendorId);
+    }
+    if (savedPin) {
+      setCustomerPincode(savedPin);
+      setCustomerPinInput(savedPin);
+    }
+    setCartHydrated(true);
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== "customer" || !cartHydrated) return;
+    saveStoredCustomerCart(cart);
+  }, [cart, cartHydrated, role]);
+
+  const refresh = async (search = query, pinOverride = customerPincode, filterPinOnly = serviceableOnly): Promise<Inventory[]> => {
     setError("");
     const token = await accessToken();
     setSignedIn(Boolean(token));
-    const inventoryUrl = role === "vendor" ? "/api/inventory?scope=mine" : `/api/inventory?q=${encodeURIComponent(search)}`;
+    const publicParams = new URLSearchParams({ q: search });
+    if (pinOverride) {
+      publicParams.set("pincode", pinOverride);
+      if (filterPinOnly) publicParams.set("serviceableOnly", "1");
+    }
+    const inventoryUrl = role === "vendor" ? "/api/inventory?scope=mine" : `/api/inventory?${publicParams.toString()}`;
     const inventoryResponse = role === "vendor" ? await authenticatedFetch(inventoryUrl, { cache: "no-store" }) : await fetch(inventoryUrl, { cache: "no-store" });
     if (inventoryResponse.ok) {
       const payload = await inventoryResponse.json() as { inventory: Inventory[] };
       setInventory(payload.inventory);
       setSelectedInventoryId((current) => payload.inventory.some((item) => item.id === current) ? current : (payload.inventory[0]?.id ?? 0));
+      if (role === "customer") {
+        setCart((current) => {
+          const reconciled = reconcileCustomerCartWithOffers(current, payload.inventory);
+          if (reconciled.unavailableLines.length) {
+            setError(`Removed out-of-stock item(s): ${reconciled.unavailableLines.map((line) => line.productName).join(", ")}`);
+          } else if (reconciled.adjustedLines.length) {
+            setMessage(`Stock & pricing revalidated for ${reconciled.adjustedLines.map((line) => line.productName).join(", ")}.`);
+          }
+          return reconciled.changed ? reconciled.lines : current;
+        });
+      }
       if (token) {
         const orderResponse = await authenticatedFetch("/api/orders", { cache: "no-store" });
         if (orderResponse.ok) setOrders(((await orderResponse.json()) as { orders: Order[] }).orders);
@@ -153,12 +211,21 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
     if (!target) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedInventoryId(target.id);
+    const unitsPerPack = Math.max(1, Number(target.unitsPerPack ?? 1));
     setCart((current) => addCustomerCartLine(current, {
       inventoryId: target.id,
       vendorId: target.vendorId,
       productId: target.productId,
       businessName: target.businessName,
       productName: target.productName,
+      branchId: target.branchId ?? null,
+      branchName: target.branchName ?? null,
+      branchPincode: target.branchPincode ?? "",
+      dosageForm: target.dosageForm ?? "",
+      packLabel: target.packLabel ?? "",
+      unitsPerPack,
+      mrpPaise: target.mrpPaise ?? target.salePricePaise,
+      unitPricePaise: Math.round(target.salePricePaise / unitsPerPack),
       salePricePaise: target.salePricePaise,
       gstPercent: target.gstPercent,
       availableQuantity: target.quantity,
@@ -166,7 +233,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       homeDelivery: Boolean(target.homeDelivery),
       publicLocation: target.publicLocation,
     }, 1));
-    setCheckoutVendorId((current) => current || target.vendorId);
+    setCheckoutVendorId(target.vendorId);
     setMessage(`${target.productName} was added from the storefront. Review stock, delivery, address, and submit when ready.`);
     if (typeof window !== "undefined") {
       const nextUrl = new URL(window.location.href);
@@ -188,6 +255,11 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   };
 
   const openPayment = async (orderId: number) => {
+    if (!config?.integrations.payments) {
+      setMessage("Online payment keys are disabled in Group 4 test mode. Your order reservation is saved and visible under Purchase history.");
+      await refresh();
+      return;
+    }
     const response = await authenticatedFetch("/api/payments/razorpay/order", { method: "POST", body: JSON.stringify({ orderId }) });
     const payment = await responsePayload<{ id: string; amount: number; currency: string; keyId: string }>(response);
     await loadRazorpay();
@@ -214,12 +286,21 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
     setError(""); setMessage("");
     const selected = inventory.find((item) => item.id === selectedInventoryId);
     if (!selected) { setError("Choose an in-stock medicine before adding it to the cart"); return; }
+    const unitsPerPack = Math.max(1, Number(selected.unitsPerPack ?? 1));
     setCart((current) => addCustomerCartLine(current, {
       inventoryId: selected.id,
       vendorId: selected.vendorId,
       productId: selected.productId,
       businessName: selected.businessName,
       productName: selected.productName,
+      branchId: selected.branchId ?? null,
+      branchName: selected.branchName ?? null,
+      branchPincode: selected.branchPincode ?? "",
+      dosageForm: selected.dosageForm ?? "",
+      packLabel: selected.packLabel ?? "",
+      unitsPerPack,
+      mrpPaise: selected.mrpPaise ?? selected.salePricePaise,
+      unitPricePaise: Math.round(selected.salePricePaise / unitsPerPack),
       salePricePaise: selected.salePricePaise,
       gstPercent: selected.gstPercent,
       availableQuantity: selected.quantity,
@@ -228,7 +309,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       homeDelivery: Boolean(selected.homeDelivery),
       publicLocation: selected.publicLocation,
     }, quantity));
-    setCheckoutVendorId((current) => current || selected.vendorId);
+    setCheckoutVendorId(selected.vendorId);
     setMessage(`${selected.productName} was added. Prices, tax, FEFO stock and serviceability are rechecked when this pharmacy order is submitted.`);
     setRefillReminderId(0);
   };
@@ -241,20 +322,41 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       if (!customerAddressId) throw new Error("Select or save a delivery address before placing the order");
       const selectedPrescriptionId = prescriptionByVendor[checkoutGroup.vendorId] ?? 0;
       if (checkoutGroup.requiresPrescription && !selectedPrescriptionId) throw new Error("Select an unused prescription for this pharmacy order");
+      const latestOffers = await refresh(query, customerPincode, false);
+      const liveById = new Map(latestOffers.map((item) => [item.id, item]));
+      for (const line of checkoutGroup.lines) {
+        const liveOffer = liveById.get(line.inventoryId);
+        if (latestOffers.length > 0 && (!liveOffer || liveOffer.quantity < line.quantity)) {
+          throw new Error(`${line.productName} no longer has ${line.quantity} unit(s) available. Cart quantities were refreshed — review before placing order.`);
+        }
+      }
       const checkoutRefillReminderId = checkoutGroup.lines.find((line) => line.refillReminderId)?.refillReminderId;
+      const checkoutItems = customerCartCheckoutItems(checkoutGroup);
+      const idempotencyKey = `g4-${checkoutGroup.vendorId}-${customerAddressId}-${paymentMethod}-${deliveryMethod}-${checkoutNonce}`;
       const response = await authenticatedFetch("/api/orders", { method: "POST", body: JSON.stringify({
-        items: customerCartCheckoutItems(checkoutGroup), customerAddressId,
+        items: checkoutItems,
+        customerAddressId,
         prescriptionId: selectedPrescriptionId || undefined,
-        refillReminderId: checkoutRefillReminderId, placeOfSupplyStateCode, paymentMethod, deliveryMethod,
+        refillReminderId: checkoutRefillReminderId,
+        branchId: checkoutGroup.lines[0]?.branchId ?? undefined,
+        placeOfSupplyStateCode,
+        paymentMethod,
+        deliveryMethod,
+        idempotencyKey,
       }) });
-      const payload = await responsePayload<{ order: { id: number; orderNumber: string; totalPaise: number; requiresPrescriptionReview: boolean; reservationExpiresAt: string | null } }>(response);
+      const payload = await responsePayload<{ order: { id: number; orderNumber: string; totalPaise: number; requiresPrescriptionReview: boolean; reservationExpiresAt: string | null }; duplicate?: boolean }>(response);
       const reservationMessage = payload.order.reservationExpiresAt ? ` Stock is reserved until ${new Date(payload.order.reservationExpiresAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}.` : "";
-      setMessage(payload.order.requiresPrescriptionReview ? `${payload.order.orderNumber} is awaiting pharmacist prescription review.${reservationMessage}` : `${payload.order.orderNumber} was created successfully.${reservationMessage}`);
+      setMessage(payload.duplicate
+        ? `Duplicate submission prevented — ${payload.order.orderNumber} was already recorded.${reservationMessage}`
+        : payload.order.requiresPrescriptionReview
+          ? `${payload.order.orderNumber} is awaiting pharmacist prescription review.${reservationMessage}`
+          : `${payload.order.orderNumber} was created successfully.${reservationMessage}`);
       const remaining = cart.filter((line) => line.vendorId !== checkoutGroup.vendorId);
       setCart(remaining);
+      setCheckoutNonce(crypto.randomUUID().slice(0, 12));
       setPrescriptionByVendor((current) => { const next = { ...current }; delete next[checkoutGroup.vendorId]; return next; });
       setCheckoutVendorId(groupCustomerCart(remaining)[0]?.vendorId ?? 0);
-      if (paymentMethod === "online" && !payload.order.requiresPrescriptionReview) await openPayment(payload.order.id);
+      if (paymentMethod === "online" && !payload.order.requiresPrescriptionReview && config?.integrations.payments) await openPayment(payload.order.id);
       else await refresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Order could not be placed"); }
     finally { setBusy(false); }
@@ -341,14 +443,73 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       <section className="portal-panel"><div className="portal-panel-heading"><div><PackageCheck size={20} /><h2>Current pharmacy inventory</h2><p>{inventory.length} batch records · expired and near-expiry batches are flagged</p></div></div><div className="live-list">{inventory.length ? inventory.map((item) => <article key={item.id}><div><strong>{item.productName}</strong><small>Legacy #{item.legacyId} · Batch {item.batchNumber} · {item.expiryDate || "No expiry entered"}</small></div><span>₹{(item.salePricePaise / 100).toFixed(2)}<small>{item.quantity} units · {item.reservedQuantity} reserved</small><small className={`portal-status ${item.expiryStatus === "valid" ? "green" : "amber"}`}>{item.expiryStatus.replaceAll("_", " ")}</small></span></article>) : <p>No live stock yet.</p>}</div></section>
     </div> : <><RefillCenter onPrepare={prepareRefill} /><div className="portal-split">
       <section className="portal-panel"><div className="portal-panel-heading"><div><Search size={20} /><h2>Live pharmacy cart</h2><p>Build a multi-line cart from current inventory. Pharmacy groups are checked out as separate orders.</p></div><span className={cartStyles.cartCount}><ShoppingCart size={15} />{cart.reduce((total, line) => total + line.quantity, 0)} units</span></div>
+        <div className="cart-pin-bar">
+          <div className="cart-pin-inputs">
+            <MapPin size={15} />
+            <input
+              aria-label="Filter cart offers by delivery PIN code"
+              inputMode="numeric"
+              maxLength={6}
+              onChange={(event) => setCustomerPinInput(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Delivery PIN (e.g. 500081)"
+              value={customerPinInput}
+            />
+            <button
+              className="portal-outline"
+              onClick={() => {
+                const cleaned = customerPinInput.replace(/\D/g, "").slice(0, 6);
+                const next = cleaned.length === 6 ? cleaned : "";
+                setCustomerPinInput(cleaned);
+                setCustomerPincode(next);
+                saveStoredCustomerPincode(next);
+                void refresh(query, next, serviceableOnly);
+              }}
+              type="button"
+            >
+              Apply PIN
+            </button>
+            {customerPincode && (
+              <>
+                <label className="pin-serviceable-toggle">
+                  <input
+                    checked={serviceableOnly}
+                    onChange={(event) => {
+                      const next = event.target.checked;
+                      setServiceableOnly(next);
+                      void refresh(query, customerPincode, next);
+                    }}
+                    type="checkbox"
+                  />
+                  PIN {customerPincode} only
+                </label>
+                <button
+                  className="portal-outline"
+                  onClick={() => {
+                    setCustomerPinInput("");
+                    setCustomerPincode("");
+                    setServiceableOnly(false);
+                    saveStoredCustomerPincode("");
+                    void refresh(query, "", false);
+                  }}
+                  type="button"
+                >
+                  Clear PIN
+                </button>
+              </>
+            )}
+          </div>
+          <button className="portal-outline" disabled={busy} onClick={() => void refresh(query, customerPincode, serviceableOnly)} type="button">
+            <RefreshCw size={14} /> Recheck stock &amp; prices
+          </button>
+        </div>
         <form className="live-search" onSubmit={(event) => { event.preventDefault(); void refresh(query); }}><input onChange={(event) => setQuery(event.target.value)} placeholder="Search stocked medicine" value={query} /><button type="submit">Search stock</button></form>
         <div className="portal-form-grid one">
-          <label className="portal-field"><span>Medicine and pharmacy *</span><select onChange={(event) => { setSelectedInventoryId(Number(event.target.value)); setRefillReminderId(0); }} required value={selectedInventoryId}>{!publicInventory.length && <option value="0">No stocked medicine found</option>}{publicInventory.map((item) => <option key={item.id} value={item.id}>{item.productName} — {item.businessName} — ₹{(item.salePricePaise / 100).toFixed(2)} ({item.quantity} available){item.publicDistanceKm !== undefined ? ` · ${formatDistance(item.publicDistanceKm)}` : ""}{item.prescriptionRequired ? " · Rx required" : ""}</option>)}</select></label>
+          <label className="portal-field"><span>Medicine and pharmacy *</span><select onChange={(event) => { setSelectedInventoryId(Number(event.target.value)); setRefillReminderId(0); }} required value={selectedInventoryId}>{!publicInventory.length && <option value="0">No stocked medicine found</option>}{publicInventory.map((item) => <option key={item.id} value={item.id}>{item.productName} — {item.businessName}{item.branchName && item.branchName !== item.businessName ? ` (${item.branchName})` : ""} — ₹{(item.salePricePaise / 100).toFixed(2)} ({item.quantity} available){item.pincodeAvailability ? (item.pincodeAvailability.serviceable ? ` · Serves ${customerPincode}` : ` · Outside ${customerPincode}`) : ""}{item.publicDistanceKm !== undefined ? ` · ${formatDistance(item.publicDistanceKm)}` : ""}{item.prescriptionRequired ? " · Rx required" : ""}</option>)}</select></label>
           {refillReminderId > 0 && <div className="refill-checkout-note"><RotateCcw size={15} /><span><strong>Repeat order prepared from reminder</strong><small>Adding this item keeps reminder #{refillReminderId} with its pharmacy checkout.</small></span></div>}
           <label className="portal-field"><span>Quantity to add *</span><input max={Math.min(100, selectedInventory?.quantity ?? 100)} min="1" onChange={(event) => setQuantity(Number(event.target.value))} required type="number" value={quantity} /></label>
-          <button className="portal-secondary wide" disabled={!selectedInventoryId} onClick={addSelectedToCart} type="button"><Plus size={15} /> Add to pharmacy cart</button>
+          <button className="portal-secondary wide" disabled={!selectedInventoryId || Boolean(selectedInventory && selectedInventory.quantity < 1)} onClick={addSelectedToCart} type="button"><Plus size={15} /> Add to pharmacy cart</button>
         </div>
-        <div className={cartStyles.groups}>{cartGroups.length ? cartGroups.map((group) => <article className={`${cartStyles.group} ${checkoutGroup?.vendorId === group.vendorId ? cartStyles.selected : ""}`} key={group.vendorId}><header><span><strong>{group.businessName}</strong><small>{group.lines.length} medicine lines · {group.unitCount} units</small></span><button onClick={() => setCheckoutVendorId(group.vendorId)} type="button">{checkoutGroup?.vendorId === group.vendorId ? "Checking out" : "Checkout this pharmacy"}</button></header><div>{group.lines.map((line) => <div className={cartStyles.line} key={line.inventoryId}><span><strong>{line.productName}{line.prescriptionRequired ? " · Rx" : ""}</strong><small>Current preview ₹{(line.salePricePaise / 100).toFixed(2)} + {line.gstPercent}% GST</small></span><div className={cartStyles.quantity}><button aria-label={`Reduce ${line.productName}`} onClick={() => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, line.quantity - 1))} type="button"><Minus size={13} /></button><input aria-label={`${line.productName} quantity`} max={Math.min(100, line.availableQuantity)} min="1" onChange={(event) => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, Number(event.target.value)))} type="number" value={line.quantity} /><button aria-label={`Increase ${line.productName}`} onClick={() => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, line.quantity + 1))} type="button"><Plus size={13} /></button><button aria-label={`Remove ${line.productName}`} className={cartStyles.remove} onClick={() => setCart((current) => current.filter((item) => item.inventoryId !== line.inventoryId))} type="button"><Trash2 size={14} /></button></div></div>)}</div><footer><span>Estimated medicines + GST</span><strong>₹{((group.estimatedSubtotalPaise + group.estimatedTaxPaise) / 100).toFixed(2)}</strong></footer></article>) : <div className={cartStyles.empty}><ShoppingCart size={21} /><span><strong>Your cart is empty</strong><small>Add live inventory above. No demo products are placed in the cart.</small></span></div>}</div>
+        <div className={cartStyles.groups}>{cartGroups.length ? cartGroups.map((group) => <article className={`${cartStyles.group} ${checkoutGroup?.vendorId === group.vendorId ? cartStyles.selected : ""}`} key={group.vendorId}><header><span><strong>{group.businessName}{group.branchName ? ` · ${group.branchName}` : ""}</strong><small>{group.lines.length} medicine lines · {group.unitCount} units</small></span><button onClick={() => setCheckoutVendorId(group.vendorId)} type="button">{checkoutGroup?.vendorId === group.vendorId ? "Checking out" : "Checkout this pharmacy"}</button></header><div>{group.lines.map((line) => <div className={cartStyles.line} key={line.inventoryId}><span><strong>{line.productName}{line.prescriptionRequired ? " · Rx" : ""}</strong><small>{[line.dosageForm, line.packLabel || (line.unitsPerPack ? `${line.unitsPerPack} unit(s)/pack` : "")].filter(Boolean).join(" · ")} · Preview ₹{(line.salePricePaise / 100).toFixed(2)}{line.unitPricePaise ? ` (₹${(line.unitPricePaise / 100).toFixed(2)}/unit)` : ""}{line.mrpPaise && line.mrpPaise > line.salePricePaise ? ` · MRP ₹${(line.mrpPaise / 100).toFixed(2)}` : ""} + {line.gstPercent}% GST · {line.availableQuantity} in stock</small></span><div className={cartStyles.quantity}><button aria-label={`Reduce ${line.productName}`} onClick={() => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, line.quantity - 1))} type="button"><Minus size={13} /></button><input aria-label={`${line.productName} quantity`} max={Math.min(100, line.availableQuantity)} min="1" onChange={(event) => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, Number(event.target.value)))} type="number" value={line.quantity} /><button aria-label={`Increase ${line.productName}`} disabled={line.quantity >= Math.min(100, line.availableQuantity)} onClick={() => setCart((current) => updateCustomerCartQuantity(current, line.inventoryId, line.quantity + 1))} type="button"><Plus size={13} /></button><button aria-label={`Remove ${line.productName}`} className={cartStyles.remove} onClick={() => setCart((current) => current.filter((item) => item.inventoryId !== line.inventoryId))} type="button"><Trash2 size={14} /></button></div></div>)}</div><footer><span>Estimated medicines + GST</span><strong>₹{((group.estimatedSubtotalPaise + group.estimatedTaxPaise) / 100).toFixed(2)}</strong></footer></article>) : <div className={cartStyles.empty}><ShoppingCart size={21} /><span><strong>Your cart is empty</strong><small>Add live inventory above. No demo products are placed in the cart.</small></span></div>}</div>
         {checkoutGroup?.requiresPrescription && <PrescriptionCenter onSelect={(id) => setPrescriptionByVendor((current) => ({ ...current, [checkoutGroup.vendorId]: id }))} role="customer" selectedId={prescriptionByVendor[checkoutGroup.vendorId] ?? 0} vendorId={checkoutGroup.vendorId} />}
         <CustomerAddressBook onIdentity={applyCheckoutIdentity} onSelect={selectCheckoutAddress} />
         <form className="portal-form-grid one" onSubmit={placeOrder}>
@@ -363,7 +524,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
         <div className="bill-summary"><span>Taxable medicine value <strong>₹{(previewSubtotalPaise / 100).toFixed(2)}</strong></span><span>Estimated GST <strong>₹{(previewTaxPaise / 100).toFixed(2)}</strong></span><span>Delivery <strong>₹{(previewDeliveryPaise / 100).toFixed(2)}</strong></span><span className="bill-total">Estimated payable <strong>₹{((previewSubtotalPaise + previewTaxPaise + previewDeliveryPaise) / 100).toFixed(2)}</strong></span></div>
         <button className="portal-primary wide" disabled={busy || !signedIn || !checkoutGroup || !customerAddressId || !selectedDeliveryOptionAvailable || Boolean(checkoutGroup.requiresPrescription && !prescriptionByVendor[checkoutGroup.vendorId])} type="submit">{!checkoutGroup ? "Add live medicines to the cart" : !customerAddressId ? "Select a saved delivery address" : !selectedDeliveryOptionAvailable ? "Choose another delivery option" : checkoutGroup.requiresPrescription ? "Place pharmacy order for Rx review" : paymentMethod === "online" ? <><CreditCard size={16} /> Create pharmacy order and pay</> : "Place pharmacy cash-on-delivery order"}</button>
       </form></section>
-      <section className="portal-panel"><div className="portal-panel-heading"><div><Truck size={20} /><h2>My delivery timeline</h2><p>Every pharmacy or rider update appears here.</p></div></div><div className="live-list orders">{orders.length ? orders.map((order) => <article className="workflow-order" key={order.id}><span className="order-marker"><MapPin size={16} /></span><div><strong>{order.orderNumber} · {workflowStatusLabels[order.deliveryStatus] ?? order.deliveryStatus.replaceAll("_", " ")}</strong><small>{order.items} · {order.businessName}</small><em>₹{(order.totalPaise / 100).toFixed(2)} · GST ₹{(order.taxPaise / 100).toFixed(2)} · {order.paymentStatus} · {new Date(order.createdAt).toLocaleString("en-IN")}</em>{order.inventoryStatus === "reserved" && order.reservationExpiresAt && <span className="order-rx-status">Stock reserved until {new Date(order.reservationExpiresAt).toLocaleString("en-IN")}</span>}{order.inventoryStatus === "released" && <span className="order-rx-status">Stock reservation released — place a new order to continue</span>}{order.prescriptionId && <span className="order-rx-status">Rx: {order.prescriptionStatus.replaceAll("_", " ")}</span>}<div className="tracking-timeline">{order.trackingEvents.slice(-5).map((event, index) => <span className="tracking-step" key={`${event.status}-${event.createdAt}-${index}`}><i /><b>{workflowStatusLabels[event.status] ?? event.status.replaceAll("_", " ")}</b><small>{new Date(event.createdAt).toLocaleString("en-IN")} · {event.actorName}</small></span>)}</div></div>{order.paymentMethod === "online" && order.paymentStatus === "pending" && order.inventoryStatus !== "released" && ["not_required", "approved"].includes(order.prescriptionStatus) && <button className="portal-secondary" disabled={busy} onClick={() => void openPayment(order.id)} type="button"><CreditCard size={14} /> Pay now</button>}</article>) : <p>No orders for this account yet.</p>}</div></section>
+      <section className="portal-panel"><div className="portal-panel-heading"><div><Truck size={20} /><h2>My delivery timeline</h2><p>Every pharmacy or rider update appears here.</p></div></div><div className="live-list orders">{orders.length ? orders.map((order) => <article className="workflow-order" key={order.id}><span className="order-marker"><MapPin size={16} /></span><div><strong>{order.orderNumber} · {workflowStatusLabels[order.deliveryStatus] ?? order.deliveryStatus.replaceAll("_", " ")}</strong><small>{order.items} · {order.businessName}</small><em>₹{(order.totalPaise / 100).toFixed(2)} · GST ₹{(order.taxPaise / 100).toFixed(2)} · {order.paymentStatus} · {new Date(order.createdAt).toLocaleString("en-IN")}</em>{order.inventoryStatus === "reserved" && order.reservationExpiresAt && <span className="order-rx-status">Stock reserved until {new Date(order.reservationExpiresAt).toLocaleString("en-IN")}</span>}{order.inventoryStatus === "released" && <span className="order-rx-status">Stock reservation released — place a new order to continue</span>}{order.prescriptionId && <span className="order-rx-status">Rx: {order.prescriptionStatus.replaceAll("_", " ")}</span>}<div className="tracking-timeline">{order.trackingEvents.slice(-5).map((event, index) => <span className="tracking-step" key={`${event.status}-${event.createdAt}-${index}`}><i /><b>{workflowStatusLabels[event.status] ?? event.status.replaceAll("_", " ")}</b><small>{new Date(event.createdAt).toLocaleString("en-IN")} · {event.actorName}</small></span>)}</div></div>{order.paymentMethod === "online" && order.paymentStatus === "pending" && order.inventoryStatus !== "released" && ["not_required", "approved"].includes(order.prescriptionStatus) && config?.integrations.payments && <button className="portal-secondary" disabled={busy} onClick={() => void openPayment(order.id)} type="button"><CreditCard size={14} /> Pay now</button>}</article>) : <p>No orders for this account yet.</p>}</div></section>
     </div></>}
     {role === "vendor" && <PrescriptionCenter role="vendor" />}
     {role === "vendor" && <section className="portal-panel"><div className="portal-panel-heading"><div><Truck size={20} /><h2>Controlled order fulfilment</h2><p>Only the valid next action is available. Every action is time-stamped and added to the customer timeline.</p></div></div><div className="live-list orders">{orders.length ? orders.map((order) => <article className="workflow-order vendor-workflow" key={order.id}><div><strong>{order.orderNumber} · {order.customerName}</strong><small>{order.items} · ₹{(order.totalPaise / 100).toFixed(2)} · {order.paymentStatus}</small><em>{order.deliveryAddress || order.deliveryMethod}</em><span className="workflow-current">{workflowStatusLabels[order.deliveryStatus] ?? order.deliveryStatus.replaceAll("_", " ")}</span>{order.prescriptionId && <span className="order-rx-status">Rx: {order.prescriptionStatus.replaceAll("_", " ")}</span>}<input className="workflow-note" onChange={(event) => setTrackingNotes((current) => ({ ...current, [order.id]: event.target.value }))} placeholder="Action note or cancellation reason" value={trackingNotes[order.id] ?? ""} /><div className="order-workflow-actions">{order.nextStatuses.map((nextStatus) => <button className={nextStatus === "cancelled" ? "workflow-cancel" : "portal-secondary"} disabled={busy || (nextStatus === "cancelled" && (trackingNotes[order.id]?.trim().length ?? 0) < 5)} key={nextStatus} onClick={() => void updateTracking(order.id, nextStatus)} type="button">{workflowStatusLabels[nextStatus] ?? nextStatus.replaceAll("_", " ")}</button>)}{!order.nextStatuses.length && <small>Waiting for payment, prescription approval, delivery team, or order is complete.</small>}</div></div></article>) : <p>No marketplace orders for this pharmacy yet.</p>}</div></section>}

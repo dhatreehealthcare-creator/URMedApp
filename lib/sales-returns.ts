@@ -8,6 +8,11 @@ import { GlDomainError, hasTableColumn } from "./gl-shared.ts";
 import { prepareOfflineRefundPayoutGlStatements, prepareSalesReturnGlStatements } from "./sales-gl.ts";
 import { allocateEntityId } from "./sequence.ts";
 import { sha256Hex } from "./signatures.ts";
+import {
+  detectStockLedgerCapabilities,
+  insertStockLedgerFromInventoryPg,
+  prepareStockLedgerFromInventoryD1,
+} from "./stock-ledger.ts";
 
 export type SalesReturnDb = D1Database | DbClient | DbTransaction;
 
@@ -203,6 +208,7 @@ async function processVendorSalesReturnPg(input: {
   db: DbClient | DbTransaction;
   vendorId: number;
   actorProfileId: number;
+  branchId?: number | null;
   sourceType: SalesReturnSourceType;
   sourceId: number;
   inventoryId: number;
@@ -316,14 +322,24 @@ async function processVendorSalesReturnPg(input: {
       }
       assertNoLegacyDualPosting(accountingMode.mode, "legacy", "sales return");
 
+      const [hasInvBranch, hasReturnBranch, hasNonSaleableCols] = await Promise.all([
+        hasTableColumn(tx, "pharmacy_inventory", "branch_id"),
+        hasTableColumn(tx, "sales_returns", "branch_id"),
+        hasTableColumn(tx, "pharmacy_inventory", "damaged_quantity"),
+      ]);
       const inventory = await tx.queryOne<{
         id: number;
+        productId: number;
+        branchId: number | null;
         quantity: number;
+        reservedQuantity: number;
         expiryDate: string | null;
         purchasePricePaise: number;
         freeQuantity: number;
       }>(`
-        SELECT id, quantity, expiry_date AS "expiryDate",
+        SELECT id, product_id AS "productId",
+          ${hasInvBranch ? 'branch_id AS "branchId",' : 'NULL::bigint AS "branchId",'}
+          quantity, reserved_quantity AS "reservedQuantity", expiry_date AS "expiryDate",
           COALESCE(purchase_price_paise, 0) AS "purchasePricePaise",
           COALESCE(free_quantity, 0) AS "freeQuantity"
         FROM pharmacy_inventory
@@ -332,6 +348,9 @@ async function processVendorSalesReturnPg(input: {
       `, [inventoryId, vendorId]);
       if (!inventory) {
         throw new SalesReturnError("Return inventory batch not found", 404);
+      }
+      if (hasInvBranch && input.branchId && inventory.branchId && Number(inventory.branchId) !== Number(input.branchId)) {
+        throw new SalesReturnError("Return inventory batch belongs to a different branch", 403);
       }
 
       const itemTable = sourceType === "online" ? "order_items" : "offline_sale_items";
@@ -473,21 +492,42 @@ async function processVendorSalesReturnPg(input: {
         : 0;
       const customerRefundCreditPaise = calculated.refundPaise - receivableOffsetPaise;
 
-      const insertedReturn = await tx.queryOne<{ id: number }>(`
-        INSERT INTO sales_returns (return_number, vendor_id, source_type, source_id, return_category,
-          receivable_offset_paise, idempotency_key, request_fingerprint, reason, credit_note_number,
-          gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
-          refund_paise, status, created_by_profile_id)
-        VALUES ($1, $2, $3, $4, 'post_delivery_return', $5, $6, $7, $8, $9,
-          $10, $11, $12, $13, $14, $15, $16, $17, 'completed', $18)
-        RETURNING id
-      `, [
-        returnNumber, vendorId, sourceType, sourceId, receivableOffsetPaise,
-        normalizedKey, normalizedKey ? requestFingerprint : "", reason, creditNote,
-        calculated.grossPaise, calculated.discountPaise, calculated.taxablePaise,
-        calculated.cgstPaise, calculated.sgstPaise, calculated.igstPaise, calculated.taxPaise,
-        calculated.refundPaise, actorProfileId,
-      ]);
+      const insertedReturn = await tx.queryOne<{ id: number }>(
+        hasReturnBranch
+          ? `
+              INSERT INTO sales_returns (return_number, vendor_id, branch_id, source_type, source_id, return_category,
+                receivable_offset_paise, idempotency_key, request_fingerprint, reason, credit_note_number,
+                gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+                refund_paise, status, created_by_profile_id)
+              VALUES ($1, $2, $19, $3, $4, 'post_delivery_return', $5, $6, $7, $8, $9,
+                $10, $11, $12, $13, $14, $15, $16, $17, 'completed', $18)
+              RETURNING id
+            `
+          : `
+              INSERT INTO sales_returns (return_number, vendor_id, source_type, source_id, return_category,
+                receivable_offset_paise, idempotency_key, request_fingerprint, reason, credit_note_number,
+                gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
+                refund_paise, status, created_by_profile_id)
+              VALUES ($1, $2, $3, $4, 'post_delivery_return', $5, $6, $7, $8, $9,
+                $10, $11, $12, $13, $14, $15, $16, $17, 'completed', $18)
+              RETURNING id
+            `,
+        hasReturnBranch
+          ? [
+              returnNumber, vendorId, sourceType, sourceId, receivableOffsetPaise,
+              normalizedKey, normalizedKey ? requestFingerprint : "", reason, creditNote,
+              calculated.grossPaise, calculated.discountPaise, calculated.taxablePaise,
+              calculated.cgstPaise, calculated.sgstPaise, calculated.igstPaise, calculated.taxPaise,
+              calculated.refundPaise, actorProfileId, inventory.branchId ?? input.branchId ?? null,
+            ]
+          : [
+              returnNumber, vendorId, sourceType, sourceId, receivableOffsetPaise,
+              normalizedKey, normalizedKey ? requestFingerprint : "", reason, creditNote,
+              calculated.grossPaise, calculated.discountPaise, calculated.taxablePaise,
+              calculated.cgstPaise, calculated.sgstPaise, calculated.igstPaise, calculated.taxPaise,
+              calculated.refundPaise, actorProfileId,
+            ],
+      );
       const returnId = insertedReturn?.id;
       if (!returnId || !Number.isInteger(returnId) || returnId < 1) {
         throw new Error("Sales return identifier could not be created");
@@ -505,28 +545,55 @@ async function processVendorSalesReturnPg(input: {
         returnedCostPaise, calculated.refundPaise,
       ]);
 
-      const updatedInventory = await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(`
-        UPDATE pharmacy_inventory
-        SET quantity = quantity + $1,
-            free_quantity = COALESCE(free_quantity, 0) + $2,
-            quarantine_status = CASE WHEN $3 THEN quarantine_status ELSE 'returned_quarantine' END,
-            updated_at = NOW()
-        WHERE id = $4 AND vendor_id = $5
-        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
-      `, [saleable ? quantity : 0, freeUnitsToRestore, saleable, inventoryId, vendorId]);
+      const damagedDelta = !saleable && condition === "damaged" ? quantity : 0;
+      const expiredDelta = !saleable && (condition === "expired" || (condition === "sealed" && Boolean(inventory.expiryDate) && inventory.expiryDate! < today)) ? quantity : 0;
+      const updatedInventory = await tx.queryOne<{ quantity: number; reservedQuantity: number; branchId: number | null; batchNumber: string }>(
+        hasNonSaleableCols
+          ? `
+              UPDATE pharmacy_inventory
+              SET quantity = quantity + $1,
+                  free_quantity = COALESCE(free_quantity, 0) + $2,
+                  damaged_quantity = COALESCE(damaged_quantity, 0) + $6,
+                  expired_quantity = COALESCE(expired_quantity, 0) + $7,
+                  quarantine_status = CASE WHEN $3 THEN quarantine_status ELSE 'returned_quarantine' END,
+                  updated_at = NOW()
+              WHERE id = $4 AND vendor_id = $5
+              RETURNING quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
+            `
+          : `
+              UPDATE pharmacy_inventory
+              SET quantity = quantity + $1,
+                  free_quantity = COALESCE(free_quantity, 0) + $2,
+                  quarantine_status = CASE WHEN $3 THEN quarantine_status ELSE 'returned_quarantine' END,
+                  updated_at = NOW()
+              WHERE id = $4 AND vendor_id = $5
+              RETURNING quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
+            `,
+        hasNonSaleableCols
+          ? [saleable ? quantity : 0, freeUnitsToRestore, saleable, inventoryId, vendorId, damagedDelta, expiredDelta]
+          : [saleable ? quantity : 0, freeUnitsToRestore, saleable, inventoryId, vendorId],
+      );
       if (!updatedInventory) {
         throw new SalesReturnError("Return inventory batch not found", 404);
       }
 
       const ledgerDelta = saleable ? quantity : 0;
-      await tx.execute(`
-        INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-          batch_number, reference_type, reference_id, reason, actor_profile_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'sales_return', $9, $10, $11)
-      `, [
-        vendorId, updatedInventory.branchId, inventoryId, saleable ? "sale_return_restock" : "sale_return_quarantine",
-        updatedInventory.quantity - ledgerDelta, ledgerDelta, updatedInventory.quantity, updatedInventory.batchNumber, returnId, reason, actorProfileId,
-      ]);
+      await insertStockLedgerFromInventoryPg(tx, {
+        vendorId,
+        inventoryId,
+        branchId: updatedInventory.branchId,
+        productId: inventory.productId,
+        batchNumber: updatedInventory.batchNumber,
+        movementType: saleable ? "sale_return_restock" : "sale_return_quarantine",
+        physicalDelta: ledgerDelta,
+        reservedDelta: 0,
+        physicalAfter: updatedInventory.quantity,
+        reservedAfter: updatedInventory.reservedQuantity,
+        referenceType: "sales_return",
+        referenceId: returnId,
+        reason: `${condition.toUpperCase()} return: ${reason}`,
+        actorProfileId,
+      });
 
       await tx.execute(`
         INSERT INTO ledger_entries (vendor_id, account_code, entry_date, description, debit_paise, credit_paise,
@@ -649,6 +716,7 @@ export async function processVendorSalesReturn(input: {
   db: SalesReturnDb;
   vendorId: number;
   actorProfileId: number;
+  branchId?: number | null;
   sourceType: unknown;
   sourceId: unknown;
   inventoryId: unknown;
@@ -659,7 +727,7 @@ export async function processVendorSalesReturn(input: {
   todayIso?: string;
   requestId?: string;
 }) {
-  const { db, vendorId, actorProfileId } = input;
+  const { db, vendorId, actorProfileId, branchId = null } = input;
   const sourceType = String(input.sourceType ?? "online") as SalesReturnSourceType;
   const sourceId = Number(input.sourceId);
   const inventoryId = Number(input.inventoryId);
@@ -688,6 +756,7 @@ export async function processVendorSalesReturn(input: {
       db,
       vendorId,
       actorProfileId,
+      branchId,
       sourceType,
       sourceId,
       inventoryId,
@@ -711,11 +780,14 @@ export async function processVendorSalesReturn(input: {
     throw error;
   }
 
-  const [hasReturnExtensions, hasReturnItemAlloc, hasReceivableOffsetCol, hasLedgerBranch] = await Promise.all([
+  const [hasReturnExtensions, hasReturnItemAlloc, hasReceivableOffsetCol, hasReturnBranch, hasInvBranch, hasNonSaleableCols, ledgerCaps] = await Promise.all([
     hasTableColumn(db, "sales_returns", "return_category"),
     hasTableColumn(db, "sales_return_items", "paid_quantity"),
     hasTableColumn(db, "sales_returns", "receivable_offset_paise"),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
+    hasTableColumn(db, "sales_returns", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "damaged_quantity"),
+    detectStockLedgerCapabilities(db),
   ]);
   const findExistingReturn = async () => {
     if (!normalizedKey || !hasReturnExtensions) return null;
@@ -1183,15 +1255,25 @@ export async function processVendorSalesReturn(input: {
     requestId: input.requestId ?? "",
   }, db);
 
+  const invBranchRow = hasInvBranch
+    ? await db.prepare(`SELECT branch_id AS branchId FROM pharmacy_inventory WHERE id = ? AND vendor_id = ? LIMIT 1`)
+        .bind(inventoryId, vendorId).first<{ branchId: number | null }>()
+    : null;
+  if (hasInvBranch && branchId && invBranchRow?.branchId && Number(invBranchRow.branchId) !== Number(branchId)) {
+    throw new SalesReturnError("Return inventory batch belongs to a different branch", 403);
+  }
+
   const insertReturnStatement = hasReturnExtensions
     ? db.prepare(
-      `INSERT INTO sales_returns (id, return_number, vendor_id, source_type, source_id, return_category,
+      `INSERT INTO sales_returns (id, return_number, vendor_id, ${hasReturnBranch ? "branch_id, " : ""}source_type, source_id, return_category,
          receivable_offset_paise, idempotency_key, request_fingerprint, reason, credit_note_number,
          gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise,
          refund_paise, status, created_by_profile_id)
-       VALUES (?, ?, ?, ?, ?, 'post_delivery_return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)`,
+       VALUES (?, ?, ?, ${hasReturnBranch ? "?, " : ""}?, ?, 'post_delivery_return', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)`,
     ).bind(
-      returnId, returnNumber, vendorId, sourceType, sourceId, receivableOffsetPaise,
+      returnId, returnNumber, vendorId,
+      ...(hasReturnBranch ? [invBranchRow?.branchId ?? branchId ?? null] : []),
+      sourceType, sourceId, receivableOffsetPaise,
       normalizedKey, normalizedKey ? requestFingerprint : "", reason, creditNote,
       calculated.grossPaise, calculated.discountPaise, calculated.taxablePaise,
       calculated.cgstPaise, calculated.sgstPaise, calculated.igstPaise, calculated.taxPaise,
@@ -1209,6 +1291,13 @@ export async function processVendorSalesReturn(input: {
       calculated.refundPaise, actorProfileId,
     );
 
+  const damagedDeltaD1 = !saleable && condition === "damaged" ? quantity : 0;
+  const expiredDeltaD1 = !saleable && condition !== "damaged" ? quantity : 0;
+  const nonSaleableSetD1 = hasNonSaleableCols
+    ? ", damaged_quantity = COALESCE(damaged_quantity, 0) + ?, expired_quantity = COALESCE(expired_quantity, 0) + ?"
+    : "";
+  const nonSaleableBindsD1 = hasNonSaleableCols ? [damagedDeltaD1, expiredDeltaD1] : [];
+
   const inventoryUpdateStatement = saleable && freeUnitsToRestore > 0
     ? db.prepare(
       `UPDATE pharmacy_inventory
@@ -1220,11 +1309,11 @@ export async function processVendorSalesReturn(input: {
     ).bind(quantity, freeUnitsToRestore, inventoryId, vendorId)
     : db.prepare(
       `UPDATE pharmacy_inventory
-       SET quantity = quantity + ?,
+       SET quantity = quantity + ?${nonSaleableSetD1},
            quarantine_status = CASE WHEN ? THEN quarantine_status ELSE 'returned_quarantine' END,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ? AND vendor_id = ?`,
-    ).bind(saleable ? quantity : 0, saleable ? 1 : 0, inventoryId, vendorId);
+    ).bind(saleable ? quantity : 0, ...nonSaleableBindsD1, saleable ? 1 : 0, inventoryId, vendorId);
 
   const insertReturnItemStmt = hasReturnItemAlloc
     ? db.prepare(
@@ -1255,36 +1344,17 @@ export async function processVendorSalesReturn(input: {
       insertReturnStatement,
       insertReturnItemStmt,
       inventoryUpdateStatement,
-      hasLedgerBranch
-        ? db.prepare(
-            `INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-               batch_number, reference_type, reference_id, reason, actor_profile_id)
-             SELECT i.vendor_id, i.branch_id, i.id, ?, i.quantity - ?, ?, i.quantity, i.batch_number, 'sales_return', ?, ?, ?
-             FROM pharmacy_inventory i WHERE i.id = ? AND i.vendor_id = ?`,
-          ).bind(
-            saleable ? "sale_return_restock" : "sale_return_quarantine",
-            saleable ? quantity : 0,
-            saleable ? quantity : 0,
-            returnId,
-            reason,
-            actorProfileId,
-            inventoryId,
-            vendorId,
-          )
-        : db.prepare(
-            `INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-               reference_type, reference_id, reason, actor_profile_id)
-             SELECT i.vendor_id, i.id, ?, ?, i.quantity, 'sales_return', ?, ?, ?
-             FROM pharmacy_inventory i WHERE i.id = ? AND i.vendor_id = ?`,
-          ).bind(
-            saleable ? "sale_return_restock" : "sale_return_quarantine",
-            saleable ? quantity : 0,
-            returnId,
-            reason,
-            actorProfileId,
-            inventoryId,
-            vendorId,
-          ),
+      prepareStockLedgerFromInventoryD1(db, ledgerCaps, {
+        vendorId,
+        inventoryId,
+        movementType: saleable ? "sale_return_restock" : "sale_return_quarantine",
+        physicalDelta: saleable ? quantity : 0,
+        reservedDelta: 0,
+        referenceType: "sales_return",
+        referenceId: returnId,
+        reason,
+        actorProfileId,
+      }),
       ...ledgerStatements,
       audit,
     ]);

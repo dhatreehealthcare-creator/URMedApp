@@ -1,21 +1,27 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Clock,
   Eye,
   FileCheck2,
-  Plus,
+  History,
   RefreshCw,
   ShoppingCart,
   Trash2,
   Upload,
-  XCircle,
 } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { storefrontAddToCartUrl } from "../lib/storefront-navigation";
+import {
+  VendorPrescriptionDashboard,
+  type PrescriptionAuditTimelineItem,
+  type PrescriptionLinkedOrderItem,
+} from "./vendor-prescription-dashboard";
 
 type ConfirmedItem = {
   id: number;
@@ -54,6 +60,9 @@ type Prescription = {
   statusLabel?: string;
   reviewDecision?: string | null;
   canReplaceBeforeReview?: boolean;
+  canWithdrawBeforeReview?: boolean;
+  replacedCount?: number;
+  ageLabel?: string;
   rejectionReason: string;
   reviewNotes: string | null;
   orderNumbers: string | null;
@@ -61,19 +70,13 @@ type Prescription = {
   customerName?: string;
   customerPhone?: string;
   items?: ConfirmedItem[];
+  linkedOrders?: PrescriptionLinkedOrderItem[];
+  auditTimeline?: PrescriptionAuditTimelineItem[];
 };
 
 type VendorOption = {
   vendorId: number;
   businessName: string;
-};
-
-type StructuredReviewRow = {
-  productId: string;
-  medicineText: string;
-  dosageText: string;
-  durationText: string;
-  quantityApproved: string;
 };
 
 async function payload<T>(response: Response): Promise<T & { error?: string }> {
@@ -90,17 +93,18 @@ async function payload<T>(response: Response): Promise<T & { error?: string }> {
 
 function friendlyRxLabel(record: Pick<Prescription, "status" | "statusLabel">): string {
   if (record.statusLabel) return record.statusLabel;
-  if (record.status === "uploaded") return "Under Review";
+  if (record.status === "uploaded") return "Pending review";
+  if (record.status === "under_review") return "Under Review";
   if (record.status === "clarification_required") return "Clearer Copy Required";
-  if (record.status === "approved" || record.status === "rejected") return "Reviewed";
+  if (record.status === "approved") return "Reviewed & Approved";
+  if (record.status === "rejected") return "Reviewed (Rejected)";
   return record.status.replaceAll("_", " ");
 }
 
 function RxStatus({ record }: { record: Pick<Prescription, "status" | "statusLabel"> }) {
   const tone = record.status === "approved" ? "green" : record.status === "rejected" ? "red" : "amber";
   const label = friendlyRxLabel(record);
-  const sub = record.status === "approved" ? " · Approved" : record.status === "rejected" ? " · Rejected" : "";
-  return <span className={`portal-status ${tone}`}>{label}{sub}</span>;
+  return <span className={`portal-status ${tone}`}>{label}</span>;
 }
 
 export function PrescriptionCenter({
@@ -114,18 +118,13 @@ export function PrescriptionCenter({
   selectedId?: number;
   onSelect?: (id: number) => void;
 }) {
+  const router = useRouter();
   const [records, setRecords] = useState<Prescription[]>([]);
   const [vendorOptions, setVendorOptions] = useState<VendorOption[]>([]);
   const [chosenVendorId, setChosenVendorId] = useState(vendorId);
   const [file, setFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string>("");
-  const selectFile = useCallback((nextFile: File | null) => {
-    setFile(nextFile);
-    setLocalPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return nextFile ? URL.createObjectURL(nextFile) : "";
-    });
-  }, []);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraNotice, setCameraNotice] = useState("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -134,12 +133,31 @@ export function PrescriptionCenter({
 
   const [replacementId, setReplacementId] = useState(0);
   const [inlinePreviewDoc, setInlinePreviewDoc] = useState<{ documentId: number; url: string; mimeType: string } | null>(null);
-  const [notes, setNotes] = useState<Record<number, string>>({});
-  const [structuredRows, setStructuredRows] = useState<Record<number, StructuredReviewRow[]>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  const selectFile = useCallback((nextFile: File | null) => {
+    setError("");
+    if (nextFile) {
+      const okType = ["image/jpeg", "image/png", "application/pdf"].includes(nextFile.type)
+        || /\.(jpe?g|png|pdf)$/i.test(nextFile.name);
+      if (!okType) {
+        setError("Unsupported file type. Select a JPG, PNG, or PDF prescription.");
+        return;
+      }
+      if (nextFile.size > 8 * 1024 * 1024) {
+        setError("Selected file exceeds the 8 MB upload limit.");
+        return;
+      }
+    }
+    setFile(nextFile);
+    setLocalPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return nextFile ? URL.createObjectURL(nextFile) : "";
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -161,6 +179,10 @@ export function PrescriptionCenter({
   }, []);
 
   const load = useCallback(async () => {
+    if (role === "vendor") {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -320,69 +342,29 @@ export function PrescriptionCenter({
     }
   };
 
-  const addReviewMedicineRow = (prescriptionId: number) => {
-    setStructuredRows((current) => ({
-      ...current,
-      [prescriptionId]: [
-        ...(current[prescriptionId] ?? []),
-        { productId: "", medicineText: "", dosageText: "", durationText: "", quantityApproved: "1" },
-      ],
-    }));
-  };
+  const effectiveVendorId = vendorId || chosenVendorId;
+  const eligible = records.filter(
+    (record) => record.vendorId === effectiveVendorId && !record.orderNumbers && ["uploaded", "approved"].includes(record.status),
+  );
 
-  const updateReviewMedicineRow = (
-    prescriptionId: number,
-    index: number,
-    field: keyof StructuredReviewRow,
-    value: string,
-  ) => {
-    setStructuredRows((current) => {
-      const next = [...(current[prescriptionId] ?? [])];
-      next[index] = { ...next[index], [field]: value };
-      return { ...current, [prescriptionId]: next };
-    });
-  };
-
-  const removeReviewMedicineRow = (prescriptionId: number, index: number) => {
-    setStructuredRows((current) => {
-      const next = (current[prescriptionId] ?? []).filter((_, idx) => idx !== index);
-      return { ...current, [prescriptionId]: next };
-    });
-  };
-
-  const review = async (id: number, decision: "approved" | "rejected" | "clarification_required") => {
-    setBusy(`review-${id}`);
+  const withdrawPrescription = async (prescriptionId: number) => {
+    setBusy(`withdraw-${prescriptionId}`);
     setError("");
     setMessage("");
     try {
-      const rows = structuredRows[id] ?? [];
-      const items = rows
-        .map((row) => ({
-          productId: row.productId.trim() ? Number(row.productId.trim()) : undefined,
-          medicineText: row.medicineText.trim(),
-          dosageText: row.dosageText.trim(),
-          durationText: row.durationText.trim(),
-          quantityApproved: row.quantityApproved.trim() ? Number(row.quantityApproved.trim()) : undefined,
-        }))
-        .filter((item) => item.medicineText || item.productId);
-      const response = await authenticatedFetch(`/api/prescriptions/${id}/review`, {
-        method: "POST",
-        body: JSON.stringify({ decision, notes: notes[id] || "", items }),
-      });
-      const result = await payload<{ pharmacist: string }>(response);
-      setMessage(`Review saved by ${result.pharmacist}.`);
-      await load();
+      const response = await authenticatedFetch(`/api/prescriptions?id=${prescriptionId}`, { method: "DELETE" });
+      setRecords((await payload<{ prescriptions: Prescription[] }>(response)).prescriptions);
+      setMessage("Unreviewed prescription withdrawn and file removed from active checkout.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Prescription review could not be saved");
+      setError(reason instanceof Error ? reason.message : "Could not withdraw prescription");
     } finally {
       setBusy("");
     }
   };
 
-  const effectiveVendorId = vendorId || chosenVendorId;
-  const eligible = records.filter(
-    (record) => record.vendorId === effectiveVendorId && !record.orderNumbers && ["uploaded", "approved"].includes(record.status),
-  );
+  if (role === "vendor") {
+    return <VendorPrescriptionDashboard />;
+  }
 
   if (loading) {
     return (
@@ -486,11 +468,23 @@ export function PrescriptionCenter({
               {file && localPreviewUrl && (
                 <div className="rx-pre-upload-preview">
                   <div className="rx-preview-head">
-                    <strong>Preview before upload: {file.name}</strong>
-                    <button className="portal-outline" onClick={() => selectFile(null)} type="button">
-                      <Trash2 size={14} /> Clear / Replace file
-                    </button>
+                    <strong>Preview before upload: {file.name} ({Math.max(1, Math.round(file.size / 1024))} KB)</strong>
+                    <div className="rx-preview-actions-inline">
+                      <button className="portal-outline" onClick={() => replaceInputRef.current?.click()} type="button">
+                        <Upload size={14} /> Replace file
+                      </button>
+                      <button className="portal-outline" onClick={() => selectFile(null)} type="button">
+                        <Trash2 size={14} /> Remove
+                      </button>
+                    </div>
                   </div>
+                  <input
+                    accept=".jpg,.jpeg,.png,.pdf"
+                    className="sr-only"
+                    onChange={(event) => selectFile(event.target.files?.[0] || null)}
+                    ref={replaceInputRef}
+                    type="file"
+                  />
                   {file.type === "application/pdf" ? (
                     <iframe className="rx-pdf-frame" src={localPreviewUrl} title="Selected prescription PDF preview" />
                   ) : (
@@ -551,10 +545,31 @@ export function PrescriptionCenter({
                 <span>Patient <b>{record.patientName}</b></span>
                 <span>Prescriber <b>{record.prescriberName}</b></span>
                 <span>Date <b>{record.prescribedOn}</b></span>
+                {(record.replacedCount ?? 0) > 0 && <span>Replacements <b>{record.replacedCount}×</b></span>}
+                {record.ageLabel && <span>Wait time <b><Clock size={12} /> {record.ageLabel}</b></span>}
                 {record.orderNumbers && <span>Order <b>{record.orderNumbers}</b></span>}
               </div>
 
-              {(record.reviewNotes || record.rejectionReason) && (
+              {record.linkedOrders && record.linkedOrders.length > 0 && (
+                <div className="rx-customer-orders">
+                  {record.linkedOrders.map((ord) => (
+                    <span className="rx-meta-chip order" key={ord.id}>
+                      {ord.orderNumber}: {ord.orderStatus.replaceAll("_", " ")} (Rx: {ord.prescriptionStatus.replaceAll("_", " ")})
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {record.status === "clarification_required" && (
+                <div className="rx-clarification-alert" role="alert">
+                  <AlertTriangle size={16} />
+                  <div>
+                    <strong>Clearer copy or additional information requested by pharmacist</strong>
+                    <small>{record.reviewNotes || record.rejectionReason || "Upload a sharper, full-page prescription photo or PDF before review can proceed."}</small>
+                  </div>
+                </div>
+              )}
+              {(record.reviewNotes || record.rejectionReason) && record.status !== "clarification_required" && (
                 <p className="review-note">{record.reviewNotes || record.rejectionReason}</p>
               )}
 
@@ -585,6 +600,16 @@ export function PrescriptionCenter({
                     type="button"
                   >
                     <Upload size={15} /> {record.status === "clarification_required" ? "Upload clearer copy" : "Replace before review"}
+                  </button>
+                )}
+                {role === "customer" && record.canWithdrawBeforeReview && (
+                  <button
+                    className="portal-outline"
+                    disabled={busy === `withdraw-${record.id}`}
+                    onClick={() => void withdrawPrescription(record.id)}
+                    type="button"
+                  >
+                    <Trash2 size={15} /> {busy === `withdraw-${record.id}` ? "Withdrawing…" : "Withdraw"}
                   </button>
                 )}
               </div>
@@ -631,7 +656,7 @@ export function PrescriptionCenter({
                           {role === "customer" && item.inventoryId && (
                             <button
                               className="portal-secondary"
-                              onClick={() => window.location.assign(storefrontAddToCartUrl(item.inventoryId!))}
+                              onClick={() => router.push(storefrontAddToCartUrl(item.inventoryId!))}
                               type="button"
                             >
                               <ShoppingCart size={13} /> Add to cart
@@ -644,69 +669,24 @@ export function PrescriptionCenter({
                 </div>
               )}
 
-              {role === "vendor" && record.status === "uploaded" && (
-                <div className="review-form">
-                  <textarea
-                    onChange={(event) => setNotes((current) => ({ ...current, [record.id]: event.target.value }))}
-                    placeholder="Pharmacist review notes (required for Clearer Copy Required or Rejection)"
-                    rows={2}
-                    value={notes[record.id] || ""}
-                  />
-                  <div className="structured-rx-items">
-                    <div className="structured-rx-head">
-                      <span>Confirmed medicine lines</span>
-                      <button className="portal-outline" onClick={() => addReviewMedicineRow(record.id)} type="button">
-                        <Plus size={14} /> Add medicine line
-                      </button>
-                    </div>
-                    {(structuredRows[record.id] ?? []).map((row, index) => (
-                      <div className="structured-rx-row" key={index}>
-                        <input
-                          onChange={(e) => updateReviewMedicineRow(record.id, index, "productId", e.target.value)}
-                          placeholder="Catalog Product ID (optional)"
-                          type="number"
-                          value={row.productId}
-                        />
-                        <input
-                          onChange={(e) => updateReviewMedicineRow(record.id, index, "medicineText", e.target.value)}
-                          placeholder="Medicine name *"
-                          value={row.medicineText}
-                        />
-                        <input
-                          onChange={(e) => updateReviewMedicineRow(record.id, index, "dosageText", e.target.value)}
-                          placeholder="Dosage (e.g. 1-0-1)"
-                          value={row.dosageText}
-                        />
-                        <input
-                          onChange={(e) => updateReviewMedicineRow(record.id, index, "durationText", e.target.value)}
-                          placeholder="Duration (5 days)"
-                          value={row.durationText}
-                        />
-                        <input
-                          min="1"
-                          onChange={(e) => updateReviewMedicineRow(record.id, index, "quantityApproved", e.target.value)}
-                          placeholder="Qty"
-                          type="number"
-                          value={row.quantityApproved}
-                        />
-                        <button onClick={() => removeReviewMedicineRow(record.id, index)} type="button" aria-label="Remove line">
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+              {record.auditTimeline && record.auditTimeline.length > 0 && (
+                <details className="rx-customer-history">
+                  <summary>
+                    <History size={14} /> Review & audit history ({record.auditTimeline.length})
+                  </summary>
+                  <ol className="rx-audit-list">
+                    {record.auditTimeline.map((entry) => (
+                      <li key={entry.id}>
+                        <div className="rx-audit-row-top">
+                          <strong>{entry.actionLabel}</strong>
+                          <small>{new Date(entry.createdAt.includes("T") ? entry.createdAt : `${entry.createdAt.replace(" ", "T")}Z`).toLocaleString("en-IN")}</small>
+                        </div>
+                        <small className="rx-audit-actor">By: {entry.actorName}</small>
+                        {entry.detail && <p>{entry.detail}</p>}
+                      </li>
                     ))}
-                  </div>
-                  <div className="review-decision-buttons">
-                    <button disabled={busy === `review-${record.id}`} onClick={() => void review(record.id, "approved")} type="button">
-                      <CheckCircle2 size={15} /> Approve (Reviewed)
-                    </button>
-                    <button className="clarify" disabled={busy === `review-${record.id}`} onClick={() => void review(record.id, "clarification_required")} type="button">
-                      <AlertTriangle size={15} /> Clearer Copy Required
-                    </button>
-                    <button className="reject" disabled={busy === `review-${record.id}`} onClick={() => void review(record.id, "rejected")} type="button">
-                      <XCircle size={15} /> Reject
-                    </button>
-                  </div>
-                </div>
+                  </ol>
+                </details>
               )}
             </article>
           ))
@@ -714,7 +694,7 @@ export function PrescriptionCenter({
           <div className="empty-review">
             <FileCheck2 size={24} />
             <strong>No prescriptions yet</strong>
-            <small>{role === "customer" ? "Use the form above to capture or upload your prescription." : "New prescription orders will appear here."}</small>
+            <small>Use the form above to capture or upload your prescription.</small>
           </div>
         )}
       </div>

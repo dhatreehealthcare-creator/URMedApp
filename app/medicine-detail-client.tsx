@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,19 +20,37 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./brand-logo";
 import { medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
+import { loadStoredCustomerPincode, saveStoredCustomerPincode } from "../lib/customer-cart";
 import type {
   CatalogAlternativeEntry,
   CatalogClinicalInfo,
   CatalogItemDto,
+  CatalogSimilarNonEquivalentEntry,
 } from "../lib/customer-catalog";
 
 type DetailPayload = {
   product: CatalogItemDto;
   clinicalInfo: CatalogClinicalInfo;
   alternatives: CatalogAlternativeEntry[];
+  verifiedAlternatives?: CatalogAlternativeEntry[];
+  unverifiedAlternatives?: CatalogAlternativeEntry[];
+  similarNonEquivalent?: CatalogSimilarNonEquivalentEntry[];
   emptyMessage: string | null;
+  verifiedEmptyMessage?: string | null;
   policy: { automaticSubstitution: false; clinicalNotice: string };
   error?: string;
+};
+
+const MISMATCH_LABELS: Record<string, string> = {
+  missing_ingredients: "Missing ingredient(s)",
+  extra_ingredients: "Extra ingredient(s)",
+  different_ingredients: "Different salt composition",
+  strength_mismatch: "Different strength",
+  dosage_form_mismatch: "Different dosage form",
+  route_mismatch: "Different route",
+  release_type_mismatch: "Release profile mismatch (IR vs XR)",
+  inactive_product: "Inactive",
+  unapproved_product: "Pending approval",
 };
 
 function formatRupees(paise: number | null): string {
@@ -40,11 +59,25 @@ function formatRupees(paise: number | null): string {
 }
 
 export function MedicineDetailClient({ productId, initialPincode = "" }: { productId: number; initialPincode?: string }) {
+  const router = useRouter();
   const [pincode, setPincode] = useState(initialPincode);
   const [pincodeInput, setPincodeInput] = useState(initialPincode);
   const [data, setData] = useState<DetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (initialPincode) {
+      saveStoredCustomerPincode(initialPincode);
+      return;
+    }
+    const storedPin = loadStoredCustomerPincode();
+    if (storedPin) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPincode(storedPin);
+      setPincodeInput(storedPin);
+    }
+  }, [initialPincode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,12 +106,18 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
     e.preventDefault();
     const cleaned = pincodeInput.replace(/\D/g, "").slice(0, 6);
     setPincodeInput(cleaned);
-    setPincode(cleaned.length === 6 ? cleaned : "");
+    const nextPin = cleaned.length === 6 ? cleaned : "";
+    setPincode(nextPin);
+    saveStoredCustomerPincode(nextPin);
   };
 
   const product = data?.product ?? null;
   const clinical = data?.clinicalInfo ?? null;
   const alternatives = data?.alternatives ?? [];
+  const verifiedAlternatives = data?.verifiedAlternatives ?? alternatives.filter((item) => item.governanceVerified);
+  const unverifiedAlternatives = data?.unverifiedAlternatives ?? alternatives.filter((item) => !item.governanceVerified);
+  const similarNonEquivalent = data?.similarNonEquivalent ?? [];
+  const pinServiceable = Boolean(product?.inventoryId && (!pincode || product?.pincodeAvailability?.serviceable));
 
   return (
     <main className="site-shell">
@@ -99,7 +138,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
           </form>
           <div className="nav-actions">
             <Link className="workspace-link" href="/customer?section=prescriptions"><FileUp size={15} /> Upload Rx</Link>
-            <Link className="cart-button" href="/customer?section=orders"><ShoppingCart size={18} /> <span>Live cart</span></Link>
+            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart"><ShoppingCart size={18} /> <span>Live cart</span></Link>
           </div>
         </div>
       </header>
@@ -187,22 +226,44 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
 
                 <div className="medicine-price-cta">
                   <div className="price-stack">
-                    <strong>{formatRupees(product.salePricePaise)}</strong>
-                    {product.mrpPaise && product.salePricePaise && product.mrpPaise > product.salePricePaise && (
-                      <del>MRP {formatRupees(product.mrpPaise)}</del>
+                    {product.inventoryId ? (
+                      <>
+                        <strong>{formatRupees(product.salePricePaise)}</strong>
+                        {product.mrpPaise && product.salePricePaise && product.mrpPaise > product.salePricePaise && (
+                          <del>MRP {formatRupees(product.mrpPaise)}</del>
+                        )}
+                        <span className="unit-price-chip">
+                          {product.unitPricePaise !== null ? `${formatRupees(product.unitPricePaise)} / unit` : "Unit price shown with live stock"}
+                        </span>
+                      </>
+                    ) : product.referenceSalePricePaise !== null ? (
+                      <>
+                        <strong>Catalogue ref: {formatRupees(product.referenceSalePricePaise)}</strong>
+                        {product.referenceMrpPaise && product.referenceMrpPaise > product.referenceSalePricePaise && (
+                          <del>Ref MRP {formatRupees(product.referenceMrpPaise)}</del>
+                        )}
+                        <span className="unit-price-chip">
+                          {product.referenceUnitPricePaise !== null
+                            ? `${formatRupees(product.referenceUnitPricePaise)} / unit (ref)`
+                            : "Out of stock — reference pricing"}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>Price on stock check</strong>
+                        <span className="unit-price-chip">Currently out of stock in live pharmacies</span>
+                      </>
                     )}
-                    <span className="unit-price-chip">
-                      {product.unitPricePaise !== null ? `${formatRupees(product.unitPricePaise)} / unit` : "Unit price shown with live stock"}
-                    </span>
                   </div>
                   <div className="cta-buttons">
                     {product.inventoryId ? (
                       <button
                         className="portal-primary"
-                        onClick={() => window.location.assign(storefrontAddToCartUrl(product.inventoryId!))}
+                        disabled={!pinServiceable}
+                        onClick={() => router.push(storefrontAddToCartUrl(product.inventoryId!))}
                         type="button"
                       >
-                        <ShoppingCart size={16} /> Add in live cart
+                        <ShoppingCart size={16} /> {pinServiceable ? "Add in live cart" : `Unavailable for PIN ${pincode}`}
                       </button>
                     ) : (
                       <Link className="portal-outline" href="/customer?section=prescriptions">
@@ -211,6 +272,18 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                     )}
                   </div>
                 </div>
+                {pincode && (
+                  <div className={`detail-pin-banner ${pinServiceable ? "ok" : "unavailable"}`}>
+                    <MapPin size={15} />
+                    <span>
+                      {!product.inventoryId
+                        ? `Out of stock for PIN ${pincode}. Delivery cannot be confirmed until a partner pharmacy stocks this medicine.`
+                        : product.pincodeAvailability?.serviceable
+                          ? `Available for PIN ${pincode} at ${product.pharmacyName}${product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""}${product.pincodeAvailability.deliveryAvailable ? " · Delivery enabled" : " · Pickup only"}${product.pincodeAvailability.estimatedEtaMinutes ? ` (~${product.pincodeAvailability.estimatedEtaMinutes} min)` : ""}.`
+                          : `Delivery unavailable for PIN ${pincode} (${product.branchName || product.pharmacyName} does not map this PIN). Check another PIN code or compare equivalent alternatives below.`}
+                    </span>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -237,18 +310,21 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                 </div>
               </div>
 
-              {alternatives.length === 0 ? (
+              {verifiedAlternatives.length === 0 && (
                 <div className="catalogue-state" data-testid="no-verified-alternatives">
-                  {data?.emptyMessage || "No verified alternatives found."}
+                  {data?.verifiedEmptyMessage || data?.emptyMessage || "No pharmacist or clinically verified alternative brands exist yet for this exact salt, strength, form, and release profile."}
                 </div>
-              ) : (
+              )}
+
+              {alternatives.length > 0 && (
                 <div className="alternatives-table-wrap">
                   <table className="alternatives-table">
                     <thead>
                       <tr>
-                        <th>Verified Alternative Brand</th>
+                        <th>Alternative Brand</th>
+                        <th>Composition</th>
                         <th>Marketer & Pack</th>
-                        <th>Pack Price</th>
+                        <th>MRP & Price</th>
                         <th>Unit Price (Sorted)</th>
                         <th>Difference</th>
                         <th>Availability</th>
@@ -256,12 +332,19 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                       </tr>
                     </thead>
                     <tbody>
-                      {alternatives.map((alt) => (
+                      {[...verifiedAlternatives, ...unverifiedAlternatives].map((alt) => (
                         <tr key={alt.id}>
                           <td>
                             <strong><Link href={medicineDetailUrl(alt.id, pincode)}>{alt.name}</Link></strong>
                             <small>{alt.dosageForm}{alt.releaseType ? ` · ${alt.releaseType.replaceAll("_", " ")}` : ""}</small>
-                            {alt.governanceVerified && <span className="verified-alt-tag"><BadgeCheck size={13} /> Pharmacist/Admin verified link</span>}
+                            {alt.governanceVerified ? (
+                              <span className="verified-alt-tag"><BadgeCheck size={13} /> Clinically / Admin verified</span>
+                            ) : (
+                              <span className="unverified-alt-tag">Exact match · Pending clinical link review</span>
+                            )}
+                          </td>
+                          <td>
+                            <small>{alt.composition || product.composition}</small>
                           </td>
                           <td>
                             <span>{alt.marketer || alt.manufacturer}</span>
@@ -285,7 +368,14 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                           </td>
                           <td>
                             {alt.inventoryId ? (
-                              <small>{alt.pharmacyName} ({alt.availableQuantity} qty)</small>
+                              <small>
+                                {alt.pharmacyName}{alt.branchName && alt.branchName !== alt.pharmacyName ? ` (${alt.branchName})` : ""} ({alt.availableQuantity} qty)
+                                {pincode && alt.pincodeAvailability && (
+                                  <span className={`pin-status-inline ${alt.pincodeAvailability.serviceable ? "ok" : "miss"}`}>
+                                    {alt.pincodeAvailability.serviceable ? ` · PIN ${pincode} OK` : ` · Not in PIN ${pincode}`}
+                                  </span>
+                                )}
+                              </small>
                             ) : <small>Out of stock</small>}
                           </td>
                           <td>
@@ -294,7 +384,8 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                               {alt.inventoryId && (
                                 <button
                                   className="portal-secondary"
-                                  onClick={() => window.location.assign(storefrontAddToCartUrl(alt.inventoryId!))}
+                                  disabled={Boolean(pincode && !alt.pincodeAvailability?.serviceable)}
+                                  onClick={() => router.push(storefrontAddToCartUrl(alt.inventoryId!))}
                                   type="button"
                                 >
                                   Add
@@ -306,6 +397,30 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {similarNonEquivalent.length > 0 && (
+                <div className="non-eq-panel" aria-label="Similar but non-equivalent medicines">
+                  <div className="non-eq-head">
+                    <h3>Similar names or ingredients — not equivalent</h3>
+                    <small>Excluded automatically due to ingredient, strength, dosage form, route, or release-type differences.</small>
+                  </div>
+                  <div className="non-eq-list">
+                    {similarNonEquivalent.map((item) => (
+                      <div className="non-eq-item" key={item.id}>
+                        <div>
+                          <strong><Link href={medicineDetailUrl(item.id, pincode)}>{item.name}</Link></strong>
+                          <small>{item.composition} · {[item.dosageForm, item.releaseType?.replaceAll("_", " ")].filter(Boolean).join(" · ")}</small>
+                        </div>
+                        <div className="non-eq-reasons">
+                          {item.mismatchReasons.map((reason) => (
+                            <span className="mismatch-chip" key={reason}>{MISMATCH_LABELS[reason] ?? reason}</span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </section>
@@ -329,6 +444,15 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                   </span>
                 )}
               </div>
+
+              {clinical.needsClinicalReview && (
+                <div className="clinical-unverified-notice" role="status">
+                  <AlertTriangle size={16} />
+                  <span>
+                    This medicine&apos;s clinical overview has not yet been reviewed or verified. Only verified pack composition and regulatory fields are displayed below.
+                  </span>
+                </div>
+              )}
 
               <div className="clinical-grid">
                 <article><h3>Plain-language overview</h3><p>{clinical.plainDescription || "Structured overview is pending clinical review for this product."}</p></article>

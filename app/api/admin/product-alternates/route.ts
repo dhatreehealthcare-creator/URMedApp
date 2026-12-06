@@ -58,16 +58,21 @@ export async function PATCH(request: Request) {
             [id],
           );
           if (!before) return { status: 404 as const, error: "Alternate proposal was not found" };
-          if (action === "approve") await loadCompatibleAlternatePair(tx, before.productId, before.alternateProductId);
+          const compatible = action === "approve" ? await loadCompatibleAlternatePair(tx, before.productId, before.alternateProductId) : null;
+          const verifStatus = action === "approve" ? "clinical_verified" : action === "reject" ? "rejected" : "unverified";
+          const isActive = action === "approve";
+          const evidenceJson = JSON.stringify(compatible?.matchingEvidence ?? {});
           const updated = await tx.queryOne<{ id: number }>(
             `
               UPDATE product_alternates
               SET governance_status = $1, reviewed_by_profile_id = $2,
-                review_reason = $3, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-              WHERE id = $4 AND governance_status = $5
+                review_reason = $3, verification_status = $4, active = $5,
+                matching_evidence_json = CASE WHEN $6 <> '{}' THEN $6 ELSE matching_evidence_json END,
+                reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+              WHERE id = $7 AND governance_status = $8
               RETURNING id
             `,
-            [nextStatus, profile.id, reviewReason, id, expected],
+            [nextStatus, profile.id, reviewReason, verifStatus, isActive, evidenceJson, id, expected],
           );
           if (!updated) return { status: 409 as const, error: `Only a ${expected} alternate can be ${actionLabel}` };
           await appendAuditEventInTransaction(tx, {
@@ -92,12 +97,17 @@ export async function PATCH(request: Request) {
         FROM product_alternates WHERE id = ? LIMIT 1
       `).bind(id).first<{ id: number; productId: number; alternateProductId: number; submittedVendorId: number | null; governanceStatus: string }>();
       if (!before) return { status: 404 as const, error: "Alternate proposal was not found" };
-      if (action === "approve") await loadCompatibleAlternatePair(db, before.productId, before.alternateProductId);
+      const compatible = action === "approve" ? await loadCompatibleAlternatePair(db, before.productId, before.alternateProductId) : null;
+      const verifStatus = action === "approve" ? "clinical_verified" : action === "reject" ? "rejected" : "unverified";
+      const isActive = action === "approve" ? 1 : 0;
+      const evidenceJson = JSON.stringify(compatible?.matchingEvidence ?? {});
       const result = await db.prepare(`
         UPDATE product_alternates SET governance_status = ?, reviewed_by_profile_id = ?,
-          review_reason = ?, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          review_reason = ?, verification_status = ?, active = ?,
+          matching_evidence_json = CASE WHEN ? <> '{}' THEN ? ELSE matching_evidence_json END,
+          reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND governance_status = ?
-      `).bind(nextStatus, profile.id, reviewReason, id, expected).run();
+      `).bind(nextStatus, profile.id, reviewReason, verifStatus, isActive, evidenceJson, evidenceJson, id, expected).run();
       if (!result.meta.changes) {
         return { status: 409 as const, error: `Only a ${expected} alternate can be ${actionLabel}` };
       }

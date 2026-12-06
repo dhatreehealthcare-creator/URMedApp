@@ -5,6 +5,7 @@ import { mapPostingDbError } from "./gl-posting.ts";
 import { GlDomainError, hasTableColumn } from "./gl-shared.ts";
 import { prepareOnlineProviderRefundGlStatements } from "./sales-gl.ts";
 import { sha256Hex } from "./signatures.ts";
+import { detectStockLedgerCapabilities, insertStockLedgerFromInventoryPg } from "./stock-ledger.ts";
 
 export type RefundActorRole = "customer" | "vendor" | "admin";
 export type ProviderRefundStatus = "pending" | "processed" | "failed";
@@ -503,6 +504,7 @@ async function beginPgOrderRefund(
           `,
           [order.id],
         );
+        const pgLedgerCaps = await detectStockLedgerCapabilities(tx);
         for (const item of aggregates.rows) {
           const restored = await tx.queryOne<{ vendorId: number; branchId: number | null; quantity: number; batchNumber: string }>(
             `
@@ -516,16 +518,34 @@ async function beginPgOrderRefund(
             [item.restoreQty, item.restoreFreeQty, item.inventoryId],
           );
           if (restored) {
-            await tx.execute(
-              `
-                INSERT INTO stock_ledger (
-                  vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-                  batch_number, reference_type, reference_id, reason, actor_profile_id
-                )
-                VALUES ($1, $2, $3, 'payment_refund_restore', $4, $5, $6, $7, 'payment_refund', $8, $9, $10)
-              `,
-              [restored.vendorId, restored.branchId, item.inventoryId, restored.quantity - item.restoreQty, item.restoreQty, restored.quantity, restored.batchNumber, insertedRefund.id, reason, input.actorProfileId],
-            );
+            if (pgLedgerCaps.hasGroup2Snapshots) {
+              await insertStockLedgerFromInventoryPg(tx, {
+                vendorId: restored.vendorId,
+                inventoryId: item.inventoryId,
+                branchId: restored.branchId,
+                batchNumber: restored.batchNumber,
+                movementType: "payment_refund_restore",
+                physicalDelta: Number(item.restoreQty),
+                reservedDelta: 0,
+                referenceType: "payment_refund",
+                referenceId: insertedRefund.id,
+                reason,
+                actorProfileId: input.actorProfileId,
+                physicalAfter: restored.quantity,
+                dedupeByMovementAndRef: true,
+              });
+            } else {
+              await tx.execute(
+                `
+                  INSERT INTO stock_ledger (
+                    vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                    batch_number, reference_type, reference_id, reason, actor_profile_id
+                  )
+                  VALUES ($1, $2, $3, 'payment_refund_restore', $4, $5, $6, $7, 'payment_refund', $8, $9, $10)
+                `,
+                [restored.vendorId, restored.branchId, item.inventoryId, restored.quantity - item.restoreQty, item.restoreQty, restored.quantity, restored.batchNumber, insertedRefund.id, reason, input.actorProfileId],
+              );
+            }
           }
         }
 
@@ -848,6 +868,7 @@ export async function beginOrderRefund(input: {
               WHERE current_order.id=? AND current_order.inventory_status='committed' AND refund.refund_receipt=? AND refund.status='pending')`)
           .bind(order.id, order.id, order.id, refundReceipt);
     try {
+      const ledgerCaps = await detectStockLedgerCapabilities(db);
       await db.batch([
         db.prepare(`INSERT INTO payment_refunds (order_id,vendor_id,customer_profile_id,provider_payment_id,
           refund_receipt,amount_paise,status,reason,requested_by_profile_id)
@@ -879,7 +900,26 @@ export async function beginOrderRefund(input: {
           WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
           GROUP BY refund.sales_return_id,item.inventory_id`).bind(order.id, refundReceipt),
         restoreInventoryStmt,
-        hasLedgerBranch
+        ledgerCaps.hasGroup2Snapshots
+          ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,product_id,movement_type,
+              quantity_before,quantity_delta,balance_after,
+              physical_before,physical_after,reserved_before,reserved_after,available_before,available_after,
+              batch_number,reference_type,reference_id,reason,actor_profile_id)
+              SELECT inventory.vendor_id,inventory.branch_id,inventory.id,inventory.product_id,'payment_refund_restore',
+                inventory.quantity-SUM(item.quantity),SUM(item.quantity),inventory.quantity,
+                inventory.quantity-SUM(item.quantity),inventory.quantity,
+                inventory.reserved_quantity,inventory.reserved_quantity,
+                (inventory.quantity-SUM(item.quantity))-inventory.reserved_quantity,inventory.quantity-inventory.reserved_quantity,
+                inventory.batch_number,'payment_refund',refund.id,?,?
+              FROM payment_refunds refund JOIN orders current_order ON current_order.id=refund.order_id
+              JOIN order_items item ON item.order_id=current_order.id
+              JOIN pharmacy_inventory inventory ON inventory.id=item.inventory_id
+              WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
+                AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.reference_type='payment_refund'
+                  AND existing.reference_id=refund.id AND existing.inventory_id=inventory.id)
+              GROUP BY inventory.vendor_id,inventory.branch_id,inventory.id,inventory.product_id,inventory.quantity,inventory.reserved_quantity,inventory.batch_number,refund.id`)
+              .bind(reason, input.actorProfileId, order.id, refundReceipt)
+          : hasLedgerBranch
           ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,
             batch_number,reference_type,reference_id,reason,actor_profile_id)
             SELECT inventory.vendor_id,inventory.branch_id,inventory.id,'payment_refund_restore',inventory.quantity-SUM(item.quantity),SUM(item.quantity),inventory.quantity,

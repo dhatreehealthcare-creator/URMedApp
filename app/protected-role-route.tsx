@@ -24,7 +24,8 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
     setProfile(isRoleSessionAuthorized(nextProfile, role) ? nextProfile : null);
   }, [role]);
 
-  return <div className={`protected-route protected-route-${role}`}>
+  const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor");
+  const sessionSection = (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
       <div className="protected-session-heading">
         <Link href="/"><ArrowLeft size={16} /> Marketplace</Link>
@@ -34,6 +35,14 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
       </div>
       <AuthPanel role={role} onProfileChange={updateProfile} />
     </section>
+  );
+
+  if (!needsOnboardingOrDashboard) {
+    return <main className={`protected-route protected-route-${role}`}>{sessionSection}</main>;
+  }
+
+  return <div className={`protected-route protected-route-${role}`}>
+    {sessionSection}
     {sessionAuthorized && role === "vendor" && !authorized && <main className="vendor-onboarding-route-main"><VendorSetup registrationMode /></main>}
     {authorized && (role === "delivery"
       ? <main className="delivery-route-main"><DeliveryOperationsCenter /></main>

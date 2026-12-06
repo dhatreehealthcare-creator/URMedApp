@@ -5,6 +5,16 @@ import { errorResponse, requireLocalProfile } from "../../../lib/auth-server";
 import { requireVendorPermission } from "../../../lib/vendor-access";
 import { requireIsoDate } from "../../../lib/date-controls";
 import { currentOperationalVendorPredicate } from "../../../lib/operational-vendor";
+import { listVendorBranches, queryStaffAssignedBranchId } from "../../../lib/vendor-branches";
+import {
+  appendPreviousDocumentId,
+  applyPrescriptionDashboardFilters,
+  detectPrescriptionCapabilities,
+  enrichPrescriptionRecords,
+  getVerifiedPharmacistForProfile,
+  parsePrescriptionDashboardFilters,
+  summarizePrescriptionQueue,
+} from "../../../lib/prescription-management";
 
 function isPgClient(db: D1Database | DbClient | DbTransaction): db is DbClient | DbTransaction {
   return "engine" in db && db.engine === "postgres";
@@ -26,9 +36,10 @@ function prescriptionNumber() {
 }
 
 function prescriptionStatusLabel(status: string): string {
-  if (status === "uploaded") return "Under Review";
+  if (status === "uploaded" || status === "under_review") return "Under Review";
   if (status === "clarification_required") return "Clearer Copy Required";
-  if (status === "approved" || status === "rejected") return "Reviewed";
+  if (status === "approved") return "Reviewed & Approved";
+  if (status === "rejected") return "Reviewed (Rejected)";
   return status.replaceAll("_", " ");
 }
 
@@ -196,16 +207,22 @@ async function attachPrescriptionItems(
       statusLabel: prescriptionStatusLabel(status),
       reviewDecision: prescriptionReviewDecision(status),
       canReplaceBeforeReview: status === "uploaded" || status === "clarification_required",
+      canWithdrawBeforeReview: status === "uploaded" && !row.orderNumbers,
       items: itemsByPrescription.get(Number(row.id)) ?? [],
     };
   });
 }
 
 async function listForCustomer(conn: D1Database | DbClient | DbTransaction, profileId: number) {
+  const caps = await detectPrescriptionCapabilities(conn);
   if (isPgClient(conn)) {
     const res = await conn.query<Record<string, unknown>>(
       `
         SELECT p.id, p.prescription_number AS "prescriptionNumber", p.vendor_id AS "vendorId",
+          ${caps.hasBranchId ? 'p.branch_id AS "branchId", b.name AS "branchName",' : 'NULL::bigint AS "branchId", NULL::text AS "branchName",'}
+          ${caps.hasAssignedPharmacistId ? 'p.assigned_pharmacist_id AS "assignedPharmacistId", aph.full_name AS "assignedPharmacistName",' : 'NULL::bigint AS "assignedPharmacistId", NULL::text AS "assignedPharmacistName",'}
+          ${caps.hasReviewStartedAt ? 'p.review_started_at::text AS "reviewStartedAt",' : 'NULL::text AS "reviewStartedAt",'}
+          ${caps.hasReplacementHistory ? 'p.replaced_count AS "replacedCount", p.previous_document_ids_json AS "previousDocumentIdsJson", p.last_replaced_at::text AS "lastReplacedAt",' : '0 AS "replacedCount", \'[]\' AS "previousDocumentIdsJson", NULL::text AS "lastReplacedAt",'}
           v.business_name AS "businessName", p.document_id AS "documentId",
           d.original_filename AS "documentName", p.patient_name AS "patientName",
           p.patient_address AS "patientAddress", p.prescriber_name AS "prescriberName",
@@ -216,14 +233,16 @@ async function listForCustomer(conn: D1Database | DbClient | DbTransaction, prof
           (SELECT string_agg(o.order_number, ', ' ORDER BY o.id) FROM orders o WHERE o.prescription_id = p.id) AS "orderNumbers"
         FROM prescriptions p
         LEFT JOIN vendors v ON v.id = p.vendor_id
+        ${caps.hasBranchId ? "LEFT JOIN vendor_branches b ON b.id = p.branch_id" : ""}
+        ${caps.hasAssignedPharmacistId ? "LEFT JOIN pharmacists aph ON aph.id = p.assigned_pharmacist_id" : ""}
         JOIN stored_documents d ON d.id = p.document_id
-        WHERE p.customer_profile_id = $1
+        WHERE p.customer_profile_id = $1 AND p.status <> 'cancelled'
         ORDER BY p.created_at DESC
         LIMIT 100
       `,
       [profileId],
     );
-    return attachPrescriptionItems(
+    const withItems = await attachPrescriptionItems(
       conn,
       res.rows.map((row) => ({
         ...row,
@@ -232,9 +251,14 @@ async function listForCustomer(conn: D1Database | DbClient | DbTransaction, prof
         documentId: Number(row.documentId),
       })),
     );
+    return enrichPrescriptionRecords(conn, withItems, caps);
   }
   const result = await conn.prepare(`
     SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
+      ${caps.hasBranchId ? "p.branch_id AS branchId, b.name AS branchName," : "NULL AS branchId, NULL AS branchName,"}
+      ${caps.hasAssignedPharmacistId ? "p.assigned_pharmacist_id AS assignedPharmacistId, aph.full_name AS assignedPharmacistName," : "NULL AS assignedPharmacistId, NULL AS assignedPharmacistName,"}
+      ${caps.hasReviewStartedAt ? "p.review_started_at AS reviewStartedAt," : "NULL AS reviewStartedAt,"}
+      ${caps.hasReplacementHistory ? "p.replaced_count AS replacedCount, p.previous_document_ids_json AS previousDocumentIdsJson, p.last_replaced_at AS lastReplacedAt," : "0 AS replacedCount, '[]' AS previousDocumentIdsJson, NULL AS lastReplacedAt,"}
       v.business_name AS businessName, p.document_id AS documentId,
       d.original_filename AS documentName, p.patient_name AS patientName,
       p.patient_address AS patientAddress, p.prescriber_name AS prescriberName,
@@ -245,17 +269,31 @@ async function listForCustomer(conn: D1Database | DbClient | DbTransaction, prof
       (SELECT group_concat(o.order_number, ', ') FROM orders o WHERE o.prescription_id = p.id) AS orderNumbers
     FROM prescriptions p
     LEFT JOIN vendors v ON v.id = p.vendor_id
+    ${caps.hasBranchId ? "LEFT JOIN vendor_branches b ON b.id = p.branch_id" : ""}
+    ${caps.hasAssignedPharmacistId ? "LEFT JOIN pharmacists aph ON aph.id = p.assigned_pharmacist_id" : ""}
     JOIN stored_documents d ON d.id = p.document_id
-    WHERE p.customer_profile_id = ? ORDER BY p.created_at DESC LIMIT 100
+    WHERE p.customer_profile_id = ? AND p.status <> 'cancelled'
+    ORDER BY p.created_at DESC LIMIT 100
   `).bind(profileId).all();
-  return attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
+  const withItems = await attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
+  return enrichPrescriptionRecords(conn, withItems, caps);
 }
 
-async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendorId: number) {
+async function listForVendor(
+  conn: D1Database | DbClient | DbTransaction,
+  vendorId: number,
+  staffBranchId: number | null = null,
+) {
+  const caps = await detectPrescriptionCapabilities(conn);
+  const filterByBranch = staffBranchId !== null && caps.hasBranchId;
   if (isPgClient(conn)) {
     const res = await conn.query<Record<string, unknown>>(
       `
         SELECT p.id, p.prescription_number AS "prescriptionNumber", p.vendor_id AS "vendorId",
+          ${caps.hasBranchId ? 'p.branch_id AS "branchId", b.name AS "branchName",' : 'NULL::bigint AS "branchId", NULL::text AS "branchName",'}
+          ${caps.hasAssignedPharmacistId ? 'p.assigned_pharmacist_id AS "assignedPharmacistId", aph.full_name AS "assignedPharmacistName",' : 'NULL::bigint AS "assignedPharmacistId", NULL::text AS "assignedPharmacistName",'}
+          ${caps.hasReviewStartedAt ? 'p.review_started_at::text AS "reviewStartedAt",' : 'NULL::text AS "reviewStartedAt",'}
+          ${caps.hasReplacementHistory ? 'p.replaced_count AS "replacedCount", p.previous_document_ids_json AS "previousDocumentIdsJson", p.last_replaced_at::text AS "lastReplacedAt",' : '0 AS "replacedCount", \'[]\' AS "previousDocumentIdsJson", NULL::text AS "lastReplacedAt",'}
           v.business_name AS "businessName", p.document_id AS "documentId",
           d.original_filename AS "documentName", p.patient_name AS "patientName",
           p.patient_address AS "patientAddress", p.prescriber_name AS "prescriberName",
@@ -268,14 +306,17 @@ async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendor
         FROM prescriptions p
         JOIN vendors v ON v.id = p.vendor_id
         JOIN account_profiles c ON c.id = p.customer_profile_id
+        ${caps.hasBranchId ? "LEFT JOIN vendor_branches b ON b.id = p.branch_id" : ""}
+        ${caps.hasAssignedPharmacistId ? "LEFT JOIN pharmacists aph ON aph.id = p.assigned_pharmacist_id" : ""}
         JOIN stored_documents d ON d.id = p.document_id
-        WHERE p.vendor_id = $1
-        ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'clarification_required' THEN 1 ELSE 2 END, p.created_at DESC
-        LIMIT 100
+        WHERE p.vendor_id = $1 AND p.status <> 'cancelled'
+          ${filterByBranch ? "AND p.branch_id = $2" : ""}
+        ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'under_review' THEN 1 WHEN 'clarification_required' THEN 2 ELSE 3 END, p.created_at DESC
+        LIMIT 200
       `,
-      [vendorId],
+      filterByBranch ? [vendorId, staffBranchId] : [vendorId],
     );
-    return attachPrescriptionItems(
+    const withItems = await attachPrescriptionItems(
       conn,
       res.rows.map((row) => ({
         ...row,
@@ -284,36 +325,117 @@ async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendor
         documentId: Number(row.documentId),
       })),
     );
+    return enrichPrescriptionRecords(conn, withItems, caps);
   }
-  const result = await conn.prepare(`
-    SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
-      v.business_name AS businessName, p.document_id AS documentId,
-      d.original_filename AS documentName, p.patient_name AS patientName,
-      p.patient_address AS patientAddress, p.prescriber_name AS prescriberName,
-      p.prescriber_address AS prescriberAddress, p.prescribed_on AS prescribedOn,
-      p.serial_number AS serialNumber, p.status, p.rejection_reason AS rejectionReason,
-      p.created_at AS createdAt, p.reviewed_at AS reviewedAt,
-      c.name AS customerName, c.phone AS customerPhone,
-      (SELECT notes FROM prescription_reviews r WHERE r.prescription_id = p.id ORDER BY r.id DESC LIMIT 1) AS reviewNotes,
-      (SELECT group_concat(o.order_number, ', ') FROM orders o WHERE o.prescription_id = p.id) AS orderNumbers
-    FROM prescriptions p
-    JOIN vendors v ON v.id = p.vendor_id
-    JOIN account_profiles c ON c.id = p.customer_profile_id
-    JOIN stored_documents d ON d.id = p.document_id
-    WHERE p.vendor_id = ? ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'clarification_required' THEN 1 ELSE 2 END, p.created_at DESC LIMIT 100
-  `).bind(vendorId).all();
-  return attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
+  const stmt = filterByBranch
+    ? conn.prepare(`
+        SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
+          p.branch_id AS branchId, b.name AS branchName,
+          ${caps.hasAssignedPharmacistId ? "p.assigned_pharmacist_id AS assignedPharmacistId, aph.full_name AS assignedPharmacistName," : "NULL AS assignedPharmacistId, NULL AS assignedPharmacistName,"}
+          ${caps.hasReviewStartedAt ? "p.review_started_at AS reviewStartedAt," : "NULL AS reviewStartedAt,"}
+          ${caps.hasReplacementHistory ? "p.replaced_count AS replacedCount, p.previous_document_ids_json AS previousDocumentIdsJson, p.last_replaced_at AS lastReplacedAt," : "0 AS replacedCount, '[]' AS previousDocumentIdsJson, NULL AS lastReplacedAt,"}
+          v.business_name AS businessName, p.document_id AS documentId,
+          d.original_filename AS documentName, p.patient_name AS patientName,
+          p.patient_address AS patientAddress, p.prescriber_name AS prescriberName,
+          p.prescriber_address AS prescriberAddress, p.prescribed_on AS prescribedOn,
+          p.serial_number AS serialNumber, p.status, p.rejection_reason AS rejectionReason,
+          p.created_at AS createdAt, p.reviewed_at AS reviewedAt,
+          c.name AS customerName, c.phone AS customerPhone,
+          (SELECT notes FROM prescription_reviews r WHERE r.prescription_id = p.id ORDER BY r.id DESC LIMIT 1) AS reviewNotes,
+          (SELECT group_concat(o.order_number, ', ') FROM orders o WHERE o.prescription_id = p.id) AS orderNumbers
+        FROM prescriptions p
+        JOIN vendors v ON v.id = p.vendor_id
+        JOIN account_profiles c ON c.id = p.customer_profile_id
+        LEFT JOIN vendor_branches b ON b.id = p.branch_id
+        ${caps.hasAssignedPharmacistId ? "LEFT JOIN pharmacists aph ON aph.id = p.assigned_pharmacist_id" : ""}
+        JOIN stored_documents d ON d.id = p.document_id
+        WHERE p.vendor_id = ? AND p.status <> 'cancelled' AND p.branch_id = ?
+        ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'under_review' THEN 1 WHEN 'clarification_required' THEN 2 ELSE 3 END, p.created_at DESC LIMIT 200
+      `).bind(vendorId, staffBranchId)
+    : conn.prepare(`
+        SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
+          ${caps.hasBranchId ? "p.branch_id AS branchId, b.name AS branchName," : "NULL AS branchId, NULL AS branchName,"}
+          ${caps.hasAssignedPharmacistId ? "p.assigned_pharmacist_id AS assignedPharmacistId, aph.full_name AS assignedPharmacistName," : "NULL AS assignedPharmacistId, NULL AS assignedPharmacistName,"}
+          ${caps.hasReviewStartedAt ? "p.review_started_at AS reviewStartedAt," : "NULL AS reviewStartedAt,"}
+          ${caps.hasReplacementHistory ? "p.replaced_count AS replacedCount, p.previous_document_ids_json AS previousDocumentIdsJson, p.last_replaced_at AS lastReplacedAt," : "0 AS replacedCount, '[]' AS previousDocumentIdsJson, NULL AS lastReplacedAt,"}
+          v.business_name AS businessName, p.document_id AS documentId,
+          d.original_filename AS documentName, p.patient_name AS patientName,
+          p.patient_address AS patientAddress, p.prescriber_name AS prescriberName,
+          p.prescriber_address AS prescriberAddress, p.prescribed_on AS prescribedOn,
+          p.serial_number AS serialNumber, p.status, p.rejection_reason AS rejectionReason,
+          p.created_at AS createdAt, p.reviewed_at AS reviewedAt,
+          c.name AS customerName, c.phone AS customerPhone,
+          (SELECT notes FROM prescription_reviews r WHERE r.prescription_id = p.id ORDER BY r.id DESC LIMIT 1) AS reviewNotes,
+          (SELECT group_concat(o.order_number, ', ') FROM orders o WHERE o.prescription_id = p.id) AS orderNumbers
+        FROM prescriptions p
+        JOIN vendors v ON v.id = p.vendor_id
+        JOIN account_profiles c ON c.id = p.customer_profile_id
+        ${caps.hasBranchId ? "LEFT JOIN vendor_branches b ON b.id = p.branch_id" : ""}
+        ${caps.hasAssignedPharmacistId ? "LEFT JOIN pharmacists aph ON aph.id = p.assigned_pharmacist_id" : ""}
+        JOIN stored_documents d ON d.id = p.document_id
+        WHERE p.vendor_id = ? AND p.status <> 'cancelled'
+        ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'under_review' THEN 1 WHEN 'clarification_required' THEN 2 ELSE 3 END, p.created_at DESC LIMIT 200
+      `).bind(vendorId);
+  const result = await stmt.all();
+  const withItems = await attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
+  return enrichPrescriptionRecords(conn, withItems, caps);
 }
 
 export async function GET(request: Request) {
   try {
     const { profile } = await requireLocalProfile(request, ["customer", "vendor"]);
+    const filters = parsePrescriptionDashboardFilters(new URL(request.url));
     if (profile.role === "vendor") {
-      const { vendorId } = await requireVendorPermission(request, "prescription.review");
-      const prescriptions = await withDomainDb((conn) => listForVendor(conn, vendorId));
-      return Response.json({ prescriptions }, { headers: { "Cache-Control": "private, no-store" } });
+      const { vendorId, staffRole } = await requireVendorPermission(request, "prescription.review");
+      const payload = await withDomainDb(async (conn) => {
+        const [staffBranchId, branches, verifiedPharmacist] = await Promise.all([
+          queryStaffAssignedBranchId(conn, vendorId, profile.id),
+          listVendorBranches(conn, vendorId),
+          getVerifiedPharmacistForProfile(conn, vendorId, profile.id),
+        ]);
+        if (staffBranchId !== null && filters.branchId !== null && filters.branchId !== staffBranchId) {
+          return { forbiddenBranch: true as const };
+        }
+        const allRows = await listForVendor(conn, vendorId, staffBranchId);
+        const summary = summarizePrescriptionQueue(allRows);
+        const prescriptions = applyPrescriptionDashboardFilters(allRows, filters);
+        return {
+          forbiddenBranch: false as const,
+          prescriptions,
+          summary,
+          branches,
+          staffBranchId,
+          viewer: {
+            role: profile.role,
+            staffRole,
+            staffBranchId,
+            isVerifiedPharmacist: Boolean(verifiedPharmacist),
+            pharmacistId: verifiedPharmacist?.id ?? null,
+            pharmacistName: verifiedPharmacist?.fullName ?? null,
+          },
+        };
+      });
+      if (payload.forbiddenBranch) {
+        return Response.json({ error: "You can only view prescriptions assigned to your branch" }, { status: 403 });
+      }
+      return Response.json(
+        {
+          prescriptions: payload.prescriptions,
+          summary: payload.summary,
+          branches: payload.branches,
+          staffBranchId: payload.staffBranchId,
+          viewer: payload.viewer,
+        },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
     }
-    const prescriptions = await withDomainDb((conn) => listForCustomer(conn, profile.id));
+    const prescriptions = await withDomainDb(async (conn) => {
+      const allRows = await listForCustomer(conn, profile.id);
+      if (filters.status === "all" && !filters.query && !filters.orderNumber && !filters.fromDate && !filters.toDate) {
+        return allRows;
+      }
+      return applyPrescriptionDashboardFilters(allRows, filters);
+    });
     return Response.json({ prescriptions }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -326,6 +448,10 @@ export async function POST(request: Request) {
     const body = await request.json() as Record<string, unknown>;
     const documentId = Number(body.documentId);
     const vendorId = Number(body.vendorId);
+    const requestedBranchId =
+      body.branchId !== undefined && body.branchId !== null && String(body.branchId).trim() !== ""
+        ? Number(body.branchId)
+        : null;
     const replacePrescriptionId = Number(body.replacePrescriptionId || 0);
     const patientName = text(body.patientName || profile.name, 140);
     const patientAddress = text(body.patientAddress, 500);
@@ -334,9 +460,11 @@ export async function POST(request: Request) {
     const prescribedOn = date(body.prescribedOn);
     const serialNumber = text(body.serialNumber, 80);
     if (!Number.isInteger(documentId) || documentId < 1 || !Number.isInteger(vendorId) || vendorId < 1) return Response.json({ error: "Choose a pharmacy and upload the prescription document first" }, { status: 400 });
+    if (requestedBranchId !== null && (!Number.isInteger(requestedBranchId) || requestedBranchId < 1)) return Response.json({ error: "Selected pharmacy branch is invalid" }, { status: 400 });
     if (!patientName || !patientAddress || !prescriberName || !prescribedOn) return Response.json({ error: "Patient name, address, prescriber and prescription date are required" }, { status: 400 });
 
     return await withDomainDb(async (conn) => {
+      const caps = await detectPrescriptionCapabilities(conn);
       if (isPgClient(conn)) {
         const requestId = request.headers.get("cf-ray") ?? "";
         const operationalVendor = currentOperationalVendorPredicate("v", { dialect: "postgres" });
@@ -346,6 +474,17 @@ export async function POST(request: Request) {
             [vendorId],
           );
           if (!vendor) return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
+
+          let resolvedBranchId: number | null = null;
+          if (caps.hasBranchId && requestedBranchId !== null) {
+            const branch = await tx.queryOne<{ id: number }>(
+              `SELECT id FROM vendor_branches WHERE id = $1 AND vendor_id = $2 AND status = 'active' LIMIT 1`,
+              [requestedBranchId, vendorId],
+            );
+            if (!branch) return Response.json({ error: "The selected pharmacy branch is unavailable" }, { status: 409 });
+            resolvedBranchId = Number(branch.id);
+          }
+
           const document = await tx.queryOne<{ id: number }>(
             `
               SELECT id FROM stored_documents
@@ -361,9 +500,18 @@ export async function POST(request: Request) {
           let prescriptionId: number;
           let number: string;
           if (replacePrescriptionId) {
-            const existing = await tx.queryOne<{ id: number; prescriptionNumber: string; vendorId: number }>(
+            const existing = await tx.queryOne<{
+              id: number;
+              prescriptionNumber: string;
+              vendorId: number;
+              documentId: number;
+              replacedCount?: number;
+              previousDocumentIdsJson?: string;
+            }>(
               `
-                SELECT id, prescription_number AS "prescriptionNumber", vendor_id AS "vendorId"
+                SELECT id, prescription_number AS "prescriptionNumber", vendor_id AS "vendorId",
+                  document_id AS "documentId"
+                  ${caps.hasReplacementHistory ? ', replaced_count AS "replacedCount", previous_document_ids_json AS "previousDocumentIdsJson"' : ""}
                 FROM prescriptions
                 WHERE id = $1 AND customer_profile_id = $2 AND status IN ('uploaded', 'clarification_required')
                 LIMIT 1
@@ -376,18 +524,59 @@ export async function POST(request: Request) {
             }
             prescriptionId = Number(existing.id);
             number = existing.prescriptionNumber;
+            const previousDocId = Number(existing.documentId);
+            const nextPreviousDocs = JSON.stringify(
+              appendPreviousDocumentId(existing.previousDocumentIdsJson, previousDocId),
+            );
+            const replacementSets: string[] = [
+              "document_id = $1",
+              "patient_name = $2",
+              "patient_address = $3",
+              "prescriber_name = $4",
+              "prescriber_address = $5",
+              "prescribed_on = $6::date",
+              "serial_number = $7",
+              "status = 'uploaded'",
+              "rejection_reason = ''",
+              "reviewed_at = NULL",
+            ];
+            const replacementParams: unknown[] = [
+              documentId,
+              patientName,
+              patientAddress,
+              prescriberName,
+              prescriberAddress,
+              prescribedOn,
+              serialNumber,
+            ];
+            if (caps.hasAssignedPharmacistId) replacementSets.push("assigned_pharmacist_id = NULL");
+            if (caps.hasReviewStartedAt) replacementSets.push("review_started_at = NULL");
+            if (caps.hasReplacementHistory) {
+              const idx1 = replacementParams.push(previousDocId !== documentId ? Number(existing.replacedCount ?? 0) + 1 : Number(existing.replacedCount ?? 0));
+              const idx2 = replacementParams.push(nextPreviousDocs);
+              replacementSets.push(`replaced_count = $${idx1}`, `previous_document_ids_json = $${idx2}`, "last_replaced_at = CURRENT_TIMESTAMP");
+            }
+            if (caps.hasBranchId && resolvedBranchId !== null) {
+              const bIdx = replacementParams.push(resolvedBranchId);
+              replacementSets.push(`branch_id = COALESCE(branch_id, $${bIdx})`);
+            }
+            const idIdx = replacementParams.push(prescriptionId);
             const replaced = await tx.execute(
               `
                 UPDATE prescriptions
-                SET document_id = $1, patient_name = $2, patient_address = $3, prescriber_name = $4,
-                    prescriber_address = $5, prescribed_on = $6::date, serial_number = $7,
-                    status = 'uploaded', rejection_reason = '', reviewed_at = NULL
-                WHERE id = $8 AND EXISTS (SELECT 1 FROM vendors v WHERE v.id = prescriptions.vendor_id AND ${operationalVendor})
+                SET ${replacementSets.join(", ")}
+                WHERE id = $${idIdx} AND EXISTS (SELECT 1 FROM vendors v WHERE v.id = prescriptions.vendor_id AND ${operationalVendor})
               `,
-              [documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, prescriptionId],
+              replacementParams,
             );
             if (!replaced.rowCount) {
               return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
+            }
+            if (previousDocId > 0 && previousDocId !== documentId) {
+              await tx.execute(
+                `UPDATE stored_documents SET status = 'replaced' WHERE id = $1 AND owner_profile_id = $2 AND status = 'active'`,
+                [previousDocId, profile.id],
+              );
             }
             await tx.execute(
               `UPDATE stored_documents SET vendor_id = $1 WHERE id = $2`,
@@ -410,24 +599,42 @@ export async function POST(request: Request) {
               action: "prescription.resubmitted",
               entityType: "prescription",
               entityId: prescriptionId,
-              after: { documentId, patientName, prescriberName, prescribedOn },
+              after: { prescriptionNumber: number, documentId, previousDocumentId: previousDocId, prescribedOn },
+              reason: previousDocId !== documentId ? "Customer uploaded replacement prescription copy" : "Customer updated prescription metadata",
               requestId,
             });
           } else {
             number = prescriptionNumber();
+            const insertCols = [
+              "prescription_number",
+              "customer_profile_id",
+              "vendor_id",
+              ...(caps.hasBranchId ? ["branch_id"] : []),
+              "document_id",
+              "patient_name",
+              "patient_address",
+              "prescriber_name",
+              "prescriber_address",
+              "prescribed_on",
+              "serial_number",
+              "status",
+            ];
+            const insertVals = caps.hasBranchId
+              ? "$1, $2, v.id, $3, $4, $5, $6, $7, $8, $9::date, $10, 'uploaded'"
+              : "$1, $2, v.id, $3, $4, $5, $6, $7, $8::date, $9, 'uploaded'";
+            const insertParams = caps.hasBranchId
+              ? [number, profile.id, resolvedBranchId, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId]
+              : [number, profile.id, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId];
+            const vendorWhereParam = caps.hasBranchId ? "$11" : "$10";
             const inserted = await tx.queryOne<{ id: number }>(
               `
-                INSERT INTO prescriptions (
-                  prescription_number, customer_profile_id, vendor_id, document_id,
-                  patient_name, patient_address, prescriber_name, prescriber_address,
-                  prescribed_on, serial_number, status
-                )
-                SELECT $1, $2, v.id, $3, $4, $5, $6, $7, $8::date, $9, 'uploaded'
+                INSERT INTO prescriptions (${insertCols.join(", ")})
+                SELECT ${insertVals}
                 FROM vendors v
-                WHERE v.id = $10 AND ${operationalVendor}
+                WHERE v.id = ${vendorWhereParam} AND ${operationalVendor}
                 RETURNING id
               `,
-              [number, profile.id, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId],
+              insertParams,
             );
             if (!inserted) {
               return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
@@ -440,7 +647,8 @@ export async function POST(request: Request) {
               action: "prescription.uploaded",
               entityType: "prescription",
               entityId: prescriptionId,
-              after: { number, documentId, patientName, prescriberName, prescribedOn },
+              after: { number, documentId, branchId: resolvedBranchId, prescribedOn },
+              reason: "Customer uploaded prescription",
               requestId,
             });
           }
@@ -463,6 +671,17 @@ export async function POST(request: Request) {
       const operationalVendor = currentOperationalVendorPredicate("v");
       const vendor = await db.prepare(`SELECT v.id FROM vendors v WHERE v.id = ? AND ${operationalVendor} LIMIT 1`).bind(vendorId).first();
       if (!vendor) return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
+
+      let resolvedBranchId: number | null = null;
+      if (caps.hasBranchId && requestedBranchId !== null) {
+        const branch = await db
+          .prepare(`SELECT id FROM vendor_branches WHERE id = ? AND vendor_id = ? AND status = 'active' LIMIT 1`)
+          .bind(requestedBranchId, vendorId)
+          .first<{ id: number }>();
+        if (!branch) return Response.json({ error: "The selected pharmacy branch is unavailable" }, { status: 409 });
+        resolvedBranchId = Number(branch.id);
+      }
+
       const document = await db.prepare(`SELECT id FROM stored_documents WHERE id = ? AND owner_profile_id = ?
         AND purpose = 'prescription' AND status = 'active' AND malware_status = 'content_validated' LIMIT 1`).bind(documentId, profile.id).first();
       if (!document) return Response.json({ error: "The uploaded prescription document could not be verified" }, { status: 400 });
@@ -470,16 +689,50 @@ export async function POST(request: Request) {
       let prescriptionId: number;
       let number: string;
       if (replacePrescriptionId) {
-        const existing = await db.prepare(`SELECT id, prescription_number AS prescriptionNumber, vendor_id AS vendorId
-          FROM prescriptions WHERE id = ? AND customer_profile_id = ? AND status IN ('uploaded', 'clarification_required') LIMIT 1`)
-          .bind(replacePrescriptionId, profile.id).first<{ id: number; prescriptionNumber: string; vendorId: number }>();
+        const existing = await db.prepare(`
+          SELECT id, prescription_number AS prescriptionNumber, vendor_id AS vendorId, document_id AS documentId
+            ${caps.hasReplacementHistory ? ", replaced_count AS replacedCount, previous_document_ids_json AS previousDocumentIdsJson" : ""}
+          FROM prescriptions WHERE id = ? AND customer_profile_id = ? AND status IN ('uploaded', 'clarification_required') LIMIT 1
+        `).bind(replacePrescriptionId, profile.id).first<{
+          id: number;
+          prescriptionNumber: string;
+          vendorId: number;
+          documentId: number;
+          replacedCount?: number;
+          previousDocumentIdsJson?: string;
+        }>();
         if (!existing || existing.vendorId !== vendorId) return Response.json({ error: "Only an unreviewed prescription or one awaiting clarification can be replaced" }, { status: 409 });
         prescriptionId = existing.id; number = existing.prescriptionNumber;
-        const replacement = await db.batch([
-          db.prepare(`UPDATE prescriptions SET document_id = ?, patient_name = ?, patient_address = ?, prescriber_name = ?,
-            prescriber_address = ?, prescribed_on = ?, serial_number = ?, status = 'uploaded', rejection_reason = '', reviewed_at = NULL
+        const previousDocId = Number(existing.documentId);
+        const nextPreviousDocs = JSON.stringify(appendPreviousDocumentId(existing.previousDocumentIdsJson, previousDocId));
+        const d1ReplaceSets: string[] = [
+          "document_id = ?",
+          "patient_name = ?",
+          "patient_address = ?",
+          "prescriber_name = ?",
+          "prescriber_address = ?",
+          "prescribed_on = ?",
+          "serial_number = ?",
+          "status = 'uploaded'",
+          "rejection_reason = ''",
+          "reviewed_at = NULL",
+        ];
+        const d1ReplaceBinds: unknown[] = [documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber];
+        if (caps.hasAssignedPharmacistId) d1ReplaceSets.push("assigned_pharmacist_id = NULL");
+        if (caps.hasReviewStartedAt) d1ReplaceSets.push("review_started_at = NULL");
+        if (caps.hasReplacementHistory) {
+          d1ReplaceSets.push("replaced_count = ?", "previous_document_ids_json = ?", "last_replaced_at = CURRENT_TIMESTAMP");
+          d1ReplaceBinds.push(previousDocId !== documentId ? Number(existing.replacedCount ?? 0) + 1 : Number(existing.replacedCount ?? 0), nextPreviousDocs);
+        }
+        if (caps.hasBranchId && resolvedBranchId !== null) {
+          d1ReplaceSets.push("branch_id = COALESCE(branch_id, ?)");
+          d1ReplaceBinds.push(resolvedBranchId);
+        }
+        d1ReplaceBinds.push(prescriptionId);
+        const batchStatements: D1PreparedStatement[] = [
+          db.prepare(`UPDATE prescriptions SET ${d1ReplaceSets.join(", ")}
             WHERE id = ? AND EXISTS (SELECT 1 FROM vendors v WHERE v.id = prescriptions.vendor_id AND ${operationalVendor})`)
-            .bind(documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, prescriptionId),
+            .bind(...d1ReplaceBinds),
           db.prepare(`UPDATE stored_documents SET vendor_id = ? WHERE id = ?
             AND EXISTS (SELECT 1 FROM prescriptions refreshed WHERE refreshed.id = ? AND refreshed.document_id = ? AND refreshed.status = 'uploaded')`)
             .bind(vendorId, documentId, prescriptionId, documentId),
@@ -488,20 +741,64 @@ export async function POST(request: Request) {
             WHERE prescription_id = ? AND order_status <> 'cancelled'
               AND EXISTS (SELECT 1 FROM prescriptions refreshed WHERE refreshed.id = ? AND refreshed.document_id = ? AND refreshed.status = 'uploaded')`)
             .bind(prescriptionId, prescriptionId, documentId),
-        ]);
+        ];
+        if (previousDocId > 0 && previousDocId !== documentId) {
+          batchStatements.push(
+            db.prepare(`UPDATE stored_documents SET status = 'replaced'
+              WHERE id = ? AND owner_profile_id = ? AND status = 'active'
+                AND EXISTS (SELECT 1 FROM prescriptions refreshed WHERE refreshed.id = ? AND refreshed.document_id = ?)`)
+              .bind(previousDocId, profile.id, prescriptionId, documentId),
+          );
+        }
+        const replacement = await db.batch(batchStatements);
         if (!replacement[0]?.meta.changes) return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
-        await appendAuditEvent({ vendorId, actorProfileId: profile.id, action: "prescription.resubmitted", entityType: "prescription", entityId: prescriptionId, after: { documentId, patientName, prescriberName, prescribedOn }, requestId: request.headers.get("cf-ray") ?? "" });
+        await appendAuditEvent({
+          vendorId,
+          actorProfileId: profile.id,
+          action: "prescription.resubmitted",
+          entityType: "prescription",
+          entityId: prescriptionId,
+          after: { prescriptionNumber: number, documentId, previousDocumentId: previousDocId, prescribedOn },
+          reason: previousDocId !== documentId ? "Customer uploaded replacement prescription copy" : "Customer updated prescription metadata",
+          requestId: request.headers.get("cf-ray") ?? "",
+        }, db);
       } else {
         number = prescriptionNumber();
-        const inserted = await db.prepare(`INSERT INTO prescriptions (prescription_number, customer_profile_id, vendor_id,
-          document_id, patient_name, patient_address, prescriber_name, prescriber_address, prescribed_on, serial_number, status)
-          SELECT ?, ?, v.id, ?, ?, ?, ?, ?, ?, ?, 'uploaded' FROM vendors v
+        const cols = [
+          "prescription_number",
+          "customer_profile_id",
+          "vendor_id",
+          ...(caps.hasBranchId ? ["branch_id"] : []),
+          "document_id",
+          "patient_name",
+          "patient_address",
+          "prescriber_name",
+          "prescriber_address",
+          "prescribed_on",
+          "serial_number",
+          "status",
+        ];
+        const placeholders = caps.hasBranchId ? "?, ?, v.id, ?, ?, ?, ?, ?, ?, ?, ?, 'uploaded'" : "?, ?, v.id, ?, ?, ?, ?, ?, ?, ?, 'uploaded'";
+        const binds = caps.hasBranchId
+          ? [number, profile.id, resolvedBranchId, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId]
+          : [number, profile.id, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId];
+        const inserted = await db.prepare(`INSERT INTO prescriptions (${cols.join(", ")})
+          SELECT ${placeholders} FROM vendors v
           WHERE v.id = ? AND ${operationalVendor}`)
-          .bind(number, profile.id, documentId, patientName, patientAddress, prescriberName, prescriberAddress, prescribedOn, serialNumber, vendorId).run();
+          .bind(...binds).run();
         if (!inserted.meta.changes) return Response.json({ error: "The selected pharmacy cannot receive prescriptions" }, { status: 409 });
         prescriptionId = Number(inserted.meta.last_row_id);
         await db.prepare("UPDATE stored_documents SET vendor_id = ? WHERE id = ?").bind(vendorId, documentId).run();
-        await appendAuditEvent({ vendorId, actorProfileId: profile.id, action: "prescription.uploaded", entityType: "prescription", entityId: prescriptionId, after: { number, documentId, patientName, prescriberName, prescribedOn }, requestId: request.headers.get("cf-ray") ?? "" });
+        await appendAuditEvent({
+          vendorId,
+          actorProfileId: profile.id,
+          action: "prescription.uploaded",
+          entityType: "prescription",
+          entityId: prescriptionId,
+          after: { number, documentId, branchId: resolvedBranchId, prescribedOn },
+          reason: "Customer uploaded prescription",
+          requestId: request.headers.get("cf-ray") ?? "",
+        }, db);
       }
       return Response.json({
         prescription: {
@@ -512,6 +809,117 @@ export async function POST(request: Request) {
         },
         prescriptions: await listForCustomer(db, profile.id),
       }, { status: replacePrescriptionId ? 200 : 201 });
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const { profile } = await requireLocalProfile(request, ["customer"]);
+    const url = new URL(request.url);
+    const prescriptionId = Number(url.searchParams.get("id") ?? 0);
+    if (!Number.isInteger(prescriptionId) || prescriptionId < 1) {
+      return Response.json({ error: "A valid prescription id is required" }, { status: 400 });
+    }
+    const requestId = request.headers.get("cf-ray") ?? "";
+
+    return await withDomainDb(async (conn) => {
+      if (isPgClient(conn)) {
+        return conn.transaction(async (tx) => {
+          const row = await tx.queryOne<{
+            id: number;
+            prescriptionNumber: string;
+            vendorId: number | null;
+            documentId: number;
+            status: string;
+          }>(
+            `
+              SELECT id, prescription_number AS "prescriptionNumber", vendor_id AS "vendorId",
+                     document_id AS "documentId", status
+              FROM prescriptions
+              WHERE id = $1 AND customer_profile_id = $2
+              LIMIT 1
+              FOR UPDATE
+            `,
+            [prescriptionId, profile.id],
+          );
+          if (!row) return Response.json({ error: "Prescription not found" }, { status: 404 });
+          if (row.status !== "uploaded") {
+            return Response.json({ error: "Only an unreviewed prescription before review can be withdrawn" }, { status: 409 });
+          }
+          const linkedOrder = await tx.queryOne<{ id: number }>(
+            `SELECT id FROM orders WHERE prescription_id = $1 LIMIT 1`,
+            [prescriptionId],
+          );
+          if (linkedOrder) {
+            return Response.json({ error: "Prescriptions linked to an order cannot be deleted" }, { status: 409 });
+          }
+          await tx.execute(`UPDATE prescriptions SET status = 'cancelled' WHERE id = $1`, [prescriptionId]);
+          await tx.execute(
+            `UPDATE stored_documents SET status = 'deleted' WHERE id = $1 AND owner_profile_id = $2 AND status = 'active'`,
+            [row.documentId, profile.id],
+          );
+          await appendAuditEventInTransaction(tx, {
+            vendorId: row.vendorId,
+            actorProfileId: profile.id,
+            action: "prescription.withdrawn",
+            entityType: "prescription",
+            entityId: prescriptionId,
+            after: { prescriptionNumber: row.prescriptionNumber, documentId: row.documentId },
+            reason: "Customer withdrew unreviewed prescription before pharmacist review",
+            requestId,
+          });
+          return Response.json({
+            deleted: true,
+            id: prescriptionId,
+            prescriptions: await listForCustomer(tx, profile.id),
+          });
+        });
+      }
+
+      const db = conn as D1Database;
+      const row = await db
+        .prepare(
+          `SELECT id, prescription_number AS prescriptionNumber, vendor_id AS vendorId, document_id AS documentId, status
+           FROM prescriptions WHERE id = ? AND customer_profile_id = ? LIMIT 1`,
+        )
+        .bind(prescriptionId, profile.id)
+        .first<{ id: number; prescriptionNumber: string; vendorId: number | null; documentId: number; status: string }>();
+      if (!row) return Response.json({ error: "Prescription not found" }, { status: 404 });
+      if (row.status !== "uploaded") {
+        return Response.json({ error: "Only an unreviewed prescription before review can be withdrawn" }, { status: 409 });
+      }
+      const linkedOrder = await db.prepare(`SELECT id FROM orders WHERE prescription_id = ? LIMIT 1`).bind(prescriptionId).first();
+      if (linkedOrder) {
+        return Response.json({ error: "Prescriptions linked to an order cannot be deleted" }, { status: 409 });
+      }
+      const updated = await db.batch([
+        db.prepare(`UPDATE prescriptions SET status = 'cancelled' WHERE id = ? AND customer_profile_id = ? AND status = 'uploaded'`)
+          .bind(prescriptionId, profile.id),
+        db.prepare(`UPDATE stored_documents SET status = 'deleted' WHERE id = ? AND owner_profile_id = ? AND status = 'active'
+          AND EXISTS (SELECT 1 FROM prescriptions p WHERE p.id = ? AND p.status = 'cancelled')`)
+          .bind(row.documentId, profile.id, prescriptionId),
+      ]);
+      if (!updated[0]?.meta.changes) {
+        return Response.json({ error: "Only an unreviewed prescription before review can be withdrawn" }, { status: 409 });
+      }
+      await appendAuditEvent({
+        vendorId: row.vendorId,
+        actorProfileId: profile.id,
+        action: "prescription.withdrawn",
+        entityType: "prescription",
+        entityId: prescriptionId,
+        after: { prescriptionNumber: row.prescriptionNumber, documentId: row.documentId },
+        reason: "Customer withdrew unreviewed prescription before pharmacist review",
+        requestId,
+      }, db);
+      return Response.json({
+        deleted: true,
+        id: prescriptionId,
+        prescriptions: await listForCustomer(db, profile.id),
+      });
     });
   } catch (error) {
     return errorResponse(error);

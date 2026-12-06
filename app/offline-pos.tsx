@@ -127,7 +127,7 @@ async function responsePayload<T>(response: Response) {
   return result;
 }
 
-export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean }) {
+export function OfflinePos({ postingEnabled = true, branchId }: { postingEnabled?: boolean; branchId?: number }) {
   const [catalog, setCatalog] = useState<CatalogResponse>(emptyCatalog);
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
@@ -175,6 +175,7 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
       setError("");
       try {
         const parameters = new URLSearchParams({ q: query, page: String(page), pageSize: "20" });
+        if (branchId) parameters.set("branchId", String(branchId));
         const response = await authenticatedFetch(`/api/vendor/pos/catalog?${parameters}`, {
           cache: "no-store",
           signal: controller.signal,
@@ -189,15 +190,16 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
     };
     void load();
     return () => controller.abort();
-  }, [page, query, refreshVersion]);
+  }, [branchId, page, query, refreshVersion]);
 
   useEffect(() => {
     const controller = new AbortController();
     const load = async () => {
       try {
+        const salesQs = branchId ? `?page=1&pageSize=20&branchId=${branchId}` : "?page=1&pageSize=20";
         const [prescriptionResponse, salesResponse, receivablesResponse] = await Promise.all([
           authenticatedFetch("/api/vendor/pos/prescriptions", { cache: "no-store", signal: controller.signal }),
-          authenticatedFetch("/api/vendor/pos/sales?page=1&pageSize=20", { cache: "no-store", signal: controller.signal }),
+          authenticatedFetch(`/api/vendor/pos/sales${salesQs}`, { cache: "no-store", signal: controller.signal }),
           authenticatedFetch("/api/vendor/pos/receivables", { cache: "no-store", signal: controller.signal }),
         ]);
         const prescriptionPayload = await responsePayload<{ prescriptions: PosPrescription[] }>(prescriptionResponse);
@@ -224,7 +226,7 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
     };
     void load();
     return () => controller.abort();
-  }, [refreshVersion]);
+  }, [branchId, refreshVersion]);
 
   const changeCart = useCallback((update: (current: CartLine[]) => CartLine[]) => {
     setCart(update);
@@ -435,6 +437,7 @@ export function OfflinePos({ postingEnabled = true }: { postingEnabled?: boolean
         method: "POST",
         body: JSON.stringify({
           idempotencyKey,
+          branchId: branchId || undefined,
           customerProfileId: customer?.id ?? null,
           customerName: customer?.name ?? walkInName,
           customerPhone: customer?.phone ?? walkInPhone,

@@ -4,6 +4,7 @@ import { errorResponse } from "../../../../../lib/auth-server";
 import { releaseExpiredReservations } from "../../../../../lib/inventory-reservations";
 import { posProductRequiresPrescription } from "../../../../../lib/offline-pos";
 import { requireVendorPermission } from "../../../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../../../lib/vendor-branches";
 
 function isPgClient(value: D1Database | DbClient): value is DbClient {
   return Boolean(value && typeof value === "object" && "engine" in value && value.engine === "postgres");
@@ -40,8 +41,9 @@ function boundedInteger(value: string | null, fallback: number, minimum: number,
 
 export async function GET(request: Request) {
   try {
-    const { vendorId } = await requireVendorPermission(request, "sale.write");
+    const { profile, vendorId } = await requireVendorPermission(request, "sale.write");
     const url = new URL(request.url);
+    const requestedBranchId = url.searchParams.get("branchId") ? Number(url.searchParams.get("branchId")) : null;
     const query = (url.searchParams.get("q") ?? "").trim().toLowerCase().replace(/[%_]/g, "").slice(0, 100);
     const page = boundedInteger(url.searchParams.get("page"), 1, 1, 100_000);
     const pageSize = boundedInteger(url.searchParams.get("pageSize"), 20, 5, 50);
@@ -50,6 +52,12 @@ export async function GET(request: Request) {
 
     const rows = await withDomainDb(async (conn) => {
       await releaseExpiredReservations(conn);
+      const branchCtx = await resolveVendorBranchContext(conn, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
+      const activeBranchId = branchCtx.activeBranchId;
       if (isPgClient(conn)) {
         const res = await conn.query<CatalogRow>(
           `
@@ -78,6 +86,7 @@ export async function GET(request: Request) {
               FROM products p
               JOIN pharmacy_inventory i ON i.product_id = p.id
               WHERE i.vendor_id = $1
+                AND COALESCE(i.branch_id, $6) = $6
                 AND p.active = TRUE
                 AND p.governance_status = 'approved'
                 AND i.active = TRUE
@@ -105,7 +114,7 @@ export async function GET(request: Request) {
             ORDER BY LOWER("productName"), "productId"
             LIMIT $4 OFFSET $5
           `,
-          [vendorId, query, search, pageSize, offset],
+          [vendorId, query, search, pageSize, offset, activeBranchId],
         );
         return res.rows;
       }
@@ -125,7 +134,7 @@ export async function GET(request: Request) {
             MIN(i.expiry_date) AS nextExpiryDate, COUNT(*) AS batchCount,
             group_concat(DISTINCT i.gst_percent) AS gstRates
           FROM products p JOIN pharmacy_inventory i ON i.product_id = p.id
-          WHERE i.vendor_id = ? AND p.active = 1 AND p.governance_status = 'approved'
+          WHERE i.vendor_id = ? AND COALESCE(i.branch_id, ?) = ? AND p.active = 1 AND p.governance_status = 'approved'
             AND i.active = 1 AND i.quarantine_status = 'available'
             AND i.cold_chain_status IN ('not_applicable','within_range')
             AND i.expiry_date IS NOT NULL AND date(i.expiry_date) >= date('now')
@@ -141,7 +150,7 @@ export async function GET(request: Request) {
         )
         SELECT * FROM counted
         ORDER BY lower(productName), productId LIMIT ? OFFSET ?
-      `).bind(vendorId, query, search, search, search, search, pageSize, offset).all<CatalogRow>();
+      `).bind(vendorId, activeBranchId, activeBranchId, query, search, search, search, search, pageSize, offset).all<CatalogRow>();
       return result.results;
     });
 

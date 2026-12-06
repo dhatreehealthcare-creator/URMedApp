@@ -14,6 +14,11 @@ const migrations = [
   "db/pg/0004_search_indexes.sql",
   "db/pg/0005_adjustment_reasons.sql",
   "db/pg/0006_medby_phase2_phase3_staging.sql",
+  "db/pg/0007_medby_group1_catalogue_matching.sql",
+  "db/pg/0008_medby_group2_inventory_stock.sql",
+  "db/pg/0009_medby_group3_vendor_portal.sql",
+  "db/pg/0010_medby_group4_customer_checkout_idempotency.sql",
+  "db/pg/0011_medby_group5_prescription_management.sql",
 ];
 
 async function manifest() {

@@ -4,6 +4,7 @@ import { appendAuditEvent } from "../../../../../lib/audit";
 import { errorResponse } from "../../../../../lib/auth-server";
 import { completeOfflineSale, OfflinePosError } from "../../../../../lib/offline-pos";
 import { requireVendorPermission } from "../../../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../../../lib/vendor-branches";
 
 function isPgClient(db: D1Database | DbClient): db is DbClient {
   return "engine" in db && db.engine === "postgres";
@@ -35,13 +36,20 @@ type PosSaleListRow = {
 
 export async function GET(request: Request) {
   try {
-    const { vendorId } = await requireVendorPermission(request, "sale.write");
+    const { profile, vendorId } = await requireVendorPermission(request, "sale.write");
     const url = new URL(request.url);
+    const requestedBranchId = url.searchParams.get("branchId") ? Number(url.searchParams.get("branchId")) : null;
     const query = (url.searchParams.get("q") ?? "").trim().toLowerCase().replace(/[%_]/g, "").slice(0, 100);
     const page = boundedInteger(url.searchParams.get("page"), 1, 1, 100_000);
     const pageSize = boundedInteger(url.searchParams.get("pageSize"), 20, 5, 50);
     const search = `%${query}%`;
     const rows = await withDomainDb(async (db) => {
+      const branchCtx = await resolveVendorBranchContext(db, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
+      const filterBranchId = branchCtx.staffBranchId ?? requestedBranchId;
       if (isPgClient(db)) {
         const pgResult = await db.query<PosSaleListRow>(`
           SELECT sale.id, sale.sale_number AS "saleNumber", invoice.invoice_number AS "invoiceNumber",
@@ -51,10 +59,11 @@ export async function GET(request: Request) {
           FROM offline_sales sale
           JOIN offline_sale_events event ON event.offline_sale_id = sale.id AND event.event_type = 'completed'
           JOIN tax_invoices invoice ON invoice.source_type = 'offline_sale' AND invoice.source_id = sale.id
-          WHERE sale.vendor_id = $1 AND ($2 = '' OR lower(sale.sale_number) LIKE $3
+          WHERE sale.vendor_id = $1 AND ($6::bigint IS NULL OR sale.branch_id = $6)
+            AND ($2 = '' OR lower(sale.sale_number) LIKE $3
             OR lower(sale.customer_name) LIKE $3 OR sale.customer_phone LIKE $3 OR lower(invoice.invoice_number) LIKE $3)
           ORDER BY sale.created_at DESC, sale.id DESC LIMIT $4 OFFSET $5
-        `, [vendorId, query, search, pageSize, (page - 1) * pageSize]);
+        `, [vendorId, query, search, pageSize, (page - 1) * pageSize, filterBranchId]);
         return pgResult.rows;
       }
       const d1Result = await db.prepare(`
@@ -65,10 +74,11 @@ export async function GET(request: Request) {
         FROM offline_sales sale
         JOIN offline_sale_events event ON event.offline_sale_id = sale.id AND event.event_type = 'completed'
         JOIN tax_invoices invoice ON invoice.source_type = 'offline_sale' AND invoice.source_id = sale.id
-        WHERE sale.vendor_id = ? AND (? = '' OR lower(sale.sale_number) LIKE ?
+        WHERE sale.vendor_id = ? AND (? IS NULL OR sale.branch_id = ?)
+          AND (? = '' OR lower(sale.sale_number) LIKE ?
           OR lower(sale.customer_name) LIKE ? OR sale.customer_phone LIKE ? OR lower(invoice.invoice_number) LIKE ?)
         ORDER BY sale.created_at DESC, sale.id DESC LIMIT ? OFFSET ?
-      `).bind(vendorId, query, search, search, search, search, pageSize, (page - 1) * pageSize).all<PosSaleListRow>();
+      `).bind(vendorId, filterBranchId, filterBranchId, query, search, search, search, search, pageSize, (page - 1) * pageSize).all<PosSaleListRow>();
       return d1Result.results;
     });
     const total = Number(rows[0]?.totalCount ?? 0);
@@ -88,13 +98,20 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { profile, vendorId } = await requireVendorPermission(request, "sale.write");
-    const body = await request.json();
+    const body = await request.json() as Record<string, unknown>;
+    const requestedBranchId = body?.branchId ? Number(body.branchId) : null;
     const requestId = request.headers.get("cf-ray") ?? "";
     const result = await withDomainDb(async (database) => {
+      const branchCtx = await resolveVendorBranchContext(database, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
       const completed = await completeOfflineSale({
         database,
         vendorId,
         actorProfileId: profile.id,
+        branchId: branchCtx.activeBranchId,
         body,
         requestId,
       });

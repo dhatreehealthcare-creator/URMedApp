@@ -4,6 +4,7 @@ import { assertNoLegacyDualPosting, resolveVendorAccountingMode } from "./gl-cut
 import { mapPostingDbError } from "./gl-posting.ts";
 import { GlDomainError, hasTableColumn } from "./gl-shared.ts";
 import { prepareOnlinePaymentCaptureGlStatements } from "./sales-gl.ts";
+import { detectStockLedgerCapabilities, insertStockLedgerFromInventoryPg } from "./stock-ledger.ts";
 
 export type InventoryReservationDb = D1Database | DbClient | DbTransaction;
 
@@ -160,16 +161,17 @@ export function prepareOrderReservationReleaseStatements(db: D1Database, input: 
 
 async function releasePgOrderReservationsInTx(
   tx: DbTransaction,
-  input: { orderId: number; status: ReleaseStatus; reason: string },
+  input: { orderId: number; status: ReleaseStatus; reason: string; actorProfileId?: number | null },
 ) {
   const reason =
     input.reason.trim().slice(0, 200)
     || (input.status === "expired" ? "Reservation expired" : "Reservation released");
 
   // Tier A canonical lock order: orders FOR UPDATE -> pharmacy_inventory (ORDER BY id FOR UPDATE) -> inventory_reservations
-  const lockedOrder = await tx.queryOne<{ id: number }>(
+  const ledgerCaps = await detectStockLedgerCapabilities(tx);
+  const lockedOrder = await tx.queryOne<{ id: number; customerProfileId: number | null }>(
     `
-      SELECT id FROM orders
+      SELECT id, customer_profile_id AS "customerProfileId" FROM orders
       WHERE id = $1 AND inventory_status = 'reserved' AND payment_status <> 'paid'
       FOR UPDATE
     `,
@@ -192,6 +194,22 @@ async function releasePgOrderReservationsInTx(
     [input.orderId],
   );
 
+  const impactedRows = ledgerCaps.hasGroup2Snapshots
+    ? (
+        await tx.query<{ vendorId: number; inventoryId: number; qty: number }>(
+          `
+            SELECT vendor_id AS "vendorId", inventory_id AS "inventoryId", COALESCE(SUM(quantity), 0)::bigint AS qty
+            FROM inventory_reservations
+            WHERE order_id = $2 AND status = 'active'
+              AND ($1 <> 'expired' OR expires_at <= NOW())
+            GROUP BY vendor_id, inventory_id
+            ORDER BY inventory_id
+          `,
+          [input.status, input.orderId],
+        )
+      ).rows
+    : [];
+
   const resUpdated = await tx.execute(
     `
       UPDATE inventory_reservations
@@ -210,6 +228,24 @@ async function releasePgOrderReservationsInTx(
     `,
     [input.status, reason, input.orderId],
   );
+
+  if (ledgerCaps.hasGroup2Snapshots && resUpdated.rowCount > 0 && impactedRows.length > 0) {
+    const movementType = input.status === "expired" ? "order_expire" : "order_release";
+    for (const row of impactedRows) {
+      await insertStockLedgerFromInventoryPg(tx, {
+        vendorId: Number(row.vendorId),
+        inventoryId: Number(row.inventoryId),
+        movementType,
+        physicalDelta: 0,
+        reservedDelta: -Number(row.qty),
+        referenceType: "order",
+        referenceId: input.orderId,
+        reason,
+        actorProfileId: input.actorProfileId ?? lockedOrder.customerProfileId ?? null,
+        dedupeByMovementAndRef: true,
+      });
+    }
+  }
 
   const orderUpdated = await tx.execute(
     `
@@ -235,6 +271,7 @@ export async function releaseOrderReservations(input: {
   orderId: number;
   status?: ReleaseStatus;
   reason: string;
+  actorProfileId?: number | null;
 }) {
   if (isPgReservationDb(input.db)) {
     return runInOptionalPgTransaction(input.db, (tx) =>
@@ -242,16 +279,83 @@ export async function releaseOrderReservations(input: {
         orderId: input.orderId,
         status: input.status ?? "released",
         reason: input.reason,
+        actorProfileId: input.actorProfileId,
       }),
     );
   }
 
   const d1 = input.db as D1Database;
+  const status = input.status ?? "released";
+  const reason = input.reason.trim().slice(0, 200) || (status === "expired" ? "Reservation expired" : "Reservation released");
+  const ledgerCaps = await detectStockLedgerCapabilities(d1);
+  const impactedRows = ledgerCaps.hasGroup2Snapshots
+    ? (
+        await d1
+          .prepare(
+            `SELECT r.vendor_id AS vendorId, r.inventory_id AS inventoryId, SUM(r.quantity) AS qty, o.customer_profile_id AS customerProfileId
+             FROM inventory_reservations r
+             JOIN orders o ON o.id = r.order_id
+             WHERE r.order_id = ? AND r.status = 'active'
+               AND (? <> 'expired' OR datetime(r.expires_at) <= datetime('now'))
+               AND o.inventory_status = 'reserved' AND o.payment_status <> 'paid'
+             GROUP BY r.vendor_id, r.inventory_id, o.customer_profile_id
+             ORDER BY r.inventory_id`,
+          )
+          .bind(input.orderId, status)
+          .all<{ vendorId: number; inventoryId: number; qty: number; customerProfileId: number | null }>()
+      ).results
+    : [];
+
   const statements = prepareOrderReservationReleaseStatements(d1, {
     orderId: input.orderId,
-    status: input.status ?? "released",
-    reason: input.reason,
+    status,
+    reason,
   });
+  if (ledgerCaps.hasGroup2Snapshots && impactedRows.length > 0) {
+    const movementType = status === "expired" ? "order_expire" : "order_release";
+    for (const row of impactedRows) {
+      statements.push(
+        d1
+          .prepare(
+            `INSERT INTO stock_ledger (
+               vendor_id, branch_id, inventory_id, product_id, movement_type,
+               quantity_before, quantity_delta, balance_after,
+               physical_before, physical_after, reserved_before, reserved_after,
+               available_before, available_after, batch_number,
+               reference_type, reference_id, reason, actor_profile_id
+             )
+             SELECT i.vendor_id, i.branch_id, i.id, i.product_id, ?,
+               i.quantity, 0, i.quantity,
+               i.quantity, i.quantity,
+               i.reserved_quantity + ?, i.reserved_quantity,
+               i.quantity - (i.reserved_quantity + ?), i.quantity - i.reserved_quantity,
+               i.batch_number, 'order', ?, ?, ?
+             FROM pharmacy_inventory i
+             WHERE i.id = ? AND i.vendor_id = ?
+               AND EXISTS (SELECT 1 FROM inventory_reservations ir WHERE ir.order_id = ? AND ir.inventory_id = i.id AND ir.status = ?)
+               AND NOT EXISTS (
+                 SELECT 1 FROM stock_ledger existing
+                 WHERE existing.movement_type = ? AND existing.reference_type = 'order'
+                   AND existing.reference_id = ? AND existing.inventory_id = i.id
+               )`,
+          )
+          .bind(
+            movementType,
+            row.qty,
+            row.qty,
+            input.orderId,
+            reason,
+            input.actorProfileId ?? row.customerProfileId ?? null,
+            row.inventoryId,
+            row.vendorId,
+            input.orderId,
+            status,
+            movementType,
+            input.orderId,
+          ),
+      );
+    }
+  }
   const results = await d1.batch(statements);
   return {
     releasedReservations: Number(results[0]?.meta.changes ?? 0),
@@ -287,6 +391,7 @@ export async function releaseExpiredReservations(db: InventoryReservationDb, lim
       }
 
       const orderIds = expired.rows.map(({ orderId }) => orderId);
+      const ledgerCaps = await detectStockLedgerCapabilities(tx);
 
       // Lock impacted pharmacy_inventory rows in ascending id order before AFTER UPDATE trigger runs
       await tx.query(
@@ -301,6 +406,23 @@ export async function releaseExpiredReservations(db: InventoryReservationDb, lim
         `,
         [orderIds],
       );
+
+      const impactedRows = ledgerCaps.hasGroup2Snapshots
+        ? (
+            await tx.query<{ orderId: number; vendorId: number; inventoryId: number; qty: number; customerProfileId: number | null }>(
+              `
+                SELECT r.order_id AS "orderId", r.vendor_id AS "vendorId", r.inventory_id AS "inventoryId",
+                  COALESCE(SUM(r.quantity), 0)::bigint AS qty, MAX(o.customer_profile_id) AS "customerProfileId"
+                FROM inventory_reservations r
+                JOIN orders o ON o.id = r.order_id
+                WHERE r.order_id = ANY($1::bigint[]) AND r.status = 'active' AND r.expires_at <= NOW()
+                GROUP BY r.order_id, r.vendor_id, r.inventory_id
+                ORDER BY r.order_id, r.inventory_id
+              `,
+              [orderIds],
+            )
+          ).rows
+        : [];
 
       const resUpdated = await tx.execute(
         `
@@ -320,6 +442,23 @@ export async function releaseExpiredReservations(db: InventoryReservationDb, lim
         `,
         [orderIds],
       );
+
+      if (ledgerCaps.hasGroup2Snapshots && resUpdated.rowCount > 0 && impactedRows.length > 0) {
+        for (const row of impactedRows) {
+          await insertStockLedgerFromInventoryPg(tx, {
+            vendorId: Number(row.vendorId),
+            inventoryId: Number(row.inventoryId),
+            movementType: "order_expire",
+            physicalDelta: 0,
+            reservedDelta: -Number(row.qty),
+            referenceType: "order",
+            referenceId: Number(row.orderId),
+            reason: "Reservation expired before payment",
+            actorProfileId: row.customerProfileId ?? null,
+            dedupeByMovementAndRef: true,
+          });
+        }
+      }
 
       const ordersUpdated = await tx.execute(
         `
@@ -351,7 +490,27 @@ export async function releaseExpiredReservations(db: InventoryReservationDb, lim
 
   const orderIds = expired.results.map(({ orderId }) => orderId);
   const placeholders = orderIds.map(() => "?").join(",");
-  const results = await d1.batch([
+  const ledgerCaps = await detectStockLedgerCapabilities(d1);
+  const impactedRows = ledgerCaps.hasGroup2Snapshots
+    ? (
+        await d1
+          .prepare(
+            `SELECT r.order_id AS orderId, r.vendor_id AS vendorId, r.inventory_id AS inventoryId,
+               SUM(r.quantity) AS qty, MAX(o.customer_profile_id) AS customerProfileId
+             FROM inventory_reservations r
+             JOIN orders o ON o.id = r.order_id
+             WHERE r.order_id IN (${placeholders}) AND r.status = 'active'
+               AND datetime(r.expires_at) <= datetime('now')
+               AND o.inventory_status = 'reserved' AND o.payment_status <> 'paid'
+             GROUP BY r.order_id, r.vendor_id, r.inventory_id
+             ORDER BY r.order_id, r.inventory_id`,
+          )
+          .bind(...orderIds)
+          .all<{ orderId: number; vendorId: number; inventoryId: number; qty: number; customerProfileId: number | null }>()
+      ).results
+    : [];
+
+  const batchStmts: D1PreparedStatement[] = [
     d1.prepare(`UPDATE inventory_reservations SET status='expired',released_at=COALESCE(released_at,CURRENT_TIMESTAMP),
       status_reason=CASE WHEN status_reason='' THEN 'Reservation expired before payment' ELSE status_reason END,
       updated_at=CURRENT_TIMESTAMP WHERE order_id IN (${placeholders}) AND status='active'
@@ -362,7 +521,48 @@ export async function releaseExpiredReservations(db: InventoryReservationDb, lim
       WHERE id IN (${placeholders}) AND inventory_status='reserved' AND payment_status<>'paid'
         AND NOT EXISTS (SELECT 1 FROM inventory_reservations reservation
           WHERE reservation.order_id=orders.id AND reservation.status='active')`).bind(...orderIds),
-  ]);
+  ];
+  if (ledgerCaps.hasGroup2Snapshots && impactedRows.length > 0) {
+    for (const row of impactedRows) {
+      batchStmts.push(
+        d1
+          .prepare(
+            `INSERT INTO stock_ledger (
+               vendor_id, branch_id, inventory_id, product_id, movement_type,
+               quantity_before, quantity_delta, balance_after,
+               physical_before, physical_after, reserved_before, reserved_after,
+               available_before, available_after, batch_number,
+               reference_type, reference_id, reason, actor_profile_id
+             )
+             SELECT i.vendor_id, i.branch_id, i.id, i.product_id, 'order_expire',
+               i.quantity, 0, i.quantity,
+               i.quantity, i.quantity,
+               i.reserved_quantity + ?, i.reserved_quantity,
+               i.quantity - (i.reserved_quantity + ?), i.quantity - i.reserved_quantity,
+               i.batch_number, 'order', ?, 'Reservation expired before payment', ?
+             FROM pharmacy_inventory i
+             WHERE i.id = ? AND i.vendor_id = ?
+               AND EXISTS (SELECT 1 FROM inventory_reservations ir WHERE ir.order_id = ? AND ir.inventory_id = i.id AND ir.status = 'expired')
+               AND NOT EXISTS (
+                 SELECT 1 FROM stock_ledger existing
+                 WHERE existing.movement_type = 'order_expire' AND existing.reference_type = 'order'
+                   AND existing.reference_id = ? AND existing.inventory_id = i.id
+               )`,
+          )
+          .bind(
+            row.qty,
+            row.qty,
+            row.orderId,
+            row.customerProfileId ?? null,
+            row.inventoryId,
+            row.vendorId,
+            row.orderId,
+            row.orderId,
+          ),
+      );
+    }
+  }
+  const results = await d1.batch(batchStmts);
   return {
     ordersReleased: Number(results[1]?.meta.changes ?? 0),
     reservationsReleased: Number(results[0]?.meta.changes ?? 0),
@@ -507,6 +707,7 @@ export async function captureOnlineOrderPayment(input: {
             )
           : [];
 
+        const pgLedgerCaps = await detectStockLedgerCapabilities(tx);
         for (const reservation of reservations) {
           const committedRow = await tx.queryOne<{ id: number }>(
             `
@@ -525,28 +726,43 @@ export async function captureOnlineOrderPayment(input: {
             throw new InventoryReservationError("The stock reservation expired or changed before payment confirmation.");
           }
           // fn_inventory_reservation_after_commit has already deducted quantity/free_quantity/reserved_quantity
-          await tx.execute(
-            `
-              INSERT INTO stock_ledger (
-                vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-                batch_number, reference_type, reference_id, reason, actor_profile_id
-              )
-              SELECT reservation.vendor_id, inventory.branch_id, reservation.inventory_id, 'online_sale',
-                     inventory.quantity + reservation.quantity, -reservation.quantity, inventory.quantity,
-                     inventory.batch_number, 'order', reservation.order_id, $1, $2
-              FROM inventory_reservations reservation
-              JOIN pharmacy_inventory inventory ON inventory.id = reservation.inventory_id
-              WHERE reservation.id = $3 AND reservation.status = 'committed'
-                AND NOT EXISTS (
-                  SELECT 1 FROM stock_ledger existing
-                  WHERE existing.movement_type = 'online_sale'
-                    AND existing.reference_type = 'order'
-                    AND existing.reference_id = reservation.order_id
-                    AND existing.inventory_id = reservation.inventory_id
+          if (pgLedgerCaps.hasGroup2Snapshots) {
+            await insertStockLedgerFromInventoryPg(tx, {
+              vendorId: order.vendorId,
+              inventoryId: reservation.inventoryId,
+              movementType: "online_sale",
+              physicalDelta: -reservation.quantity,
+              reservedDelta: -reservation.quantity,
+              referenceType: "order",
+              referenceId: orderId,
+              reason,
+              actorProfileId,
+              dedupeByMovementAndRef: true,
+            });
+          } else {
+            await tx.execute(
+              `
+                INSERT INTO stock_ledger (
+                  vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                  batch_number, reference_type, reference_id, reason, actor_profile_id
                 )
-            `,
-            [reason, actorProfileId, reservation.id],
-          );
+                SELECT reservation.vendor_id, inventory.branch_id, reservation.inventory_id, 'online_sale',
+                       inventory.quantity + reservation.quantity, -reservation.quantity, inventory.quantity,
+                       inventory.batch_number, 'order', reservation.order_id, $1, $2
+                FROM inventory_reservations reservation
+                JOIN pharmacy_inventory inventory ON inventory.id = reservation.inventory_id
+                WHERE reservation.id = $3 AND reservation.status = 'committed'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM stock_ledger existing
+                    WHERE existing.movement_type = 'online_sale'
+                      AND existing.reference_type = 'order'
+                      AND existing.reference_id = reservation.order_id
+                      AND existing.inventory_id = reservation.inventory_id
+                  )
+              `,
+              [reason, actorProfileId, reservation.id],
+            );
+          }
         }
 
         const entryDate = istDateString();
@@ -671,10 +887,11 @@ export async function captureOnlineOrderPayment(input: {
     ? (await db.prepare(`SELECT id,inventory_id AS inventoryId,quantity,status FROM inventory_reservations
         WHERE order_id=? AND status='active' ORDER BY id`).bind(orderId).all<ActiveReservation>()).results
     : [];
-  const [hasReservationFreeSplit, hasLedgerBranch] = await Promise.all([
+  const [hasReservationFreeSplit, ledgerCaps] = await Promise.all([
     hasTableColumn(db, "inventory_reservations", "free_quantity"),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
+    detectStockLedgerCapabilities(db),
   ]);
+  const hasLedgerBranch = ledgerCaps.hasBranchColumns;
   const statements: D1PreparedStatement[] = [];
   for (const reservation of reservations) {
     statements.push(
@@ -692,7 +909,24 @@ export async function captureOnlineOrderPayment(input: {
                 AND EXISTS (SELECT 1 FROM inventory_reservations WHERE id = ? AND status = 'committed')`)
               .bind(reservation.quantity, reservation.quantity, reservation.inventoryId, reservation.id),
           ]),
-      hasLedgerBranch
+      ledgerCaps.hasGroup2Snapshots
+        ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,product_id,movement_type,
+            quantity_before,quantity_delta,balance_after,
+            physical_before,physical_after,reserved_before,reserved_after,available_before,available_after,
+            batch_number,reference_type,reference_id,reason,actor_profile_id)
+            SELECT reservation.vendor_id,inventory.branch_id,reservation.inventory_id,inventory.product_id,'online_sale',
+              inventory.quantity+reservation.quantity,-reservation.quantity,inventory.quantity,
+              inventory.quantity+reservation.quantity,inventory.quantity,
+              inventory.reserved_quantity+reservation.quantity,inventory.reserved_quantity,
+              inventory.quantity-inventory.reserved_quantity,inventory.quantity-inventory.reserved_quantity,
+              inventory.batch_number,'order',reservation.order_id,?,?
+            FROM inventory_reservations reservation JOIN pharmacy_inventory inventory ON inventory.id=reservation.inventory_id
+            WHERE reservation.id=? AND reservation.status='committed'
+              AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.movement_type='online_sale'
+                AND existing.reference_type='order' AND existing.reference_id=reservation.order_id
+                AND existing.inventory_id=reservation.inventory_id)`)
+            .bind(reason, actorProfileId, reservation.id)
+        : hasLedgerBranch
         ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,
           batch_number,reference_type,reference_id,reason,actor_profile_id)
           SELECT reservation.vendor_id,inventory.branch_id,reservation.inventory_id,'online_sale',inventory.quantity+reservation.quantity,-reservation.quantity,inventory.quantity,
