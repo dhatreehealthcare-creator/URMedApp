@@ -5,6 +5,8 @@ import { AlertTriangle, Building2, CheckCircle2, PackagePlus, Plus, RefreshCw, S
 import { authenticatedFetch } from "./marketplace-client";
 import { PurchaseLifecycleCenter } from "./purchase-lifecycle-center";
 import { SupplierDirectory, type SupplierRecord } from "./supplier-directory";
+import { VendorPurchaseUpload } from "./vendor-purchase-upload";
+import type { VendorBranchDto } from "../lib/vendor-branches";
 
 type Supplier = SupplierRecord;
 type Manufacturer = { id: number; name: string; linkedProducts: number };
@@ -46,6 +48,8 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
   const [supplierRefreshVersion, setSupplierRefreshVersion] = useState(0);
   const [purchaseRefreshVersion, setPurchaseRefreshVersion] = useState(0);
+  const [branches, setBranches] = useState<VendorBranchDto[]>([]);
+  const [activeBranchId, setActiveBranchId] = useState<number>(0);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -54,9 +58,17 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
       const masters = await payload<{ suppliers: Supplier[]; manufacturers: Manufacturer[] }>(masterResponse);
       setSuppliers(masters.suppliers); setManufacturers(masters.manufacturers);
       if (mode === "purchase") {
-        const purchaseResponse = await authenticatedFetch("/api/purchases", { cache: "no-store" });
+        const [purchaseResponse, branchResponse] = await Promise.all([
+          authenticatedFetch("/api/purchases", { cache: "no-store" }),
+          authenticatedFetch("/api/vendor/branches", { cache: "no-store" }),
+        ]);
         const purchaseData = await payload<{ ledger: Ledger[] }>(purchaseResponse);
         setLedger(purchaseData.ledger);
+        if (branchResponse.ok) {
+          const bData = (await branchResponse.json()) as { activeBranchId: number; branches: VendorBranchDto[] };
+          setBranches(bData.branches ?? []);
+          setActiveBranchId((prev) => prev || bData.activeBranchId || 0);
+        }
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Procurement data is unavailable"); }
     finally { setLoading(false); }
@@ -120,7 +132,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
     try {
       if (rows.some((row) => !row.legacyId)) throw new Error("Select a recovered medicine from the search results for every row");
       const values = Object.fromEntries(new FormData(form).entries());
-      const response = await authenticatedFetch("/api/purchases", { method: "POST", body: JSON.stringify({ ...values, workflow: "draft", items: rows }) });
+      const response = await authenticatedFetch("/api/purchases", { method: "POST", body: JSON.stringify({ ...values, branchId: activeBranchId || undefined, workflow: "draft", items: rows }) });
       const data = await payload<{ purchaseNumber: string; ledger: Ledger[] }>(response);
       setLedger(data.ledger); setRows([blankRow()]); setActiveRow(""); form.reset();
       setPurchaseRefreshVersion((current) => current + 1);
@@ -149,6 +161,20 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   </div><SupplierDirectory onEdit={setEditingSupplier} refreshVersion={supplierRefreshVersion} /></div>;
 
   return <div className="portal-stack procurement-live"><Notice error={error} message={message} />
+    {branches.length > 0 && (
+      <div className="branch-switcher-bar">
+        <div>
+          <strong>Receiving Branch</strong>
+          <small>Stock inward and purchase receipts post directly to this pharmacy branch.</small>
+        </div>
+        <div className="branch-switcher-controls">
+          <select aria-label="Select branch for purchase orders" onChange={(e) => setActiveBranchId(Number(e.target.value))} value={activeBranchId}>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.branchCode})</option>)}
+          </select>
+        </div>
+      </div>
+    )}
+    <VendorPurchaseUpload branchId={activeBranchId} onCreated={() => { setPurchaseRefreshVersion((c) => c + 1); void load(); }} suppliers={suppliers} />
     <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">PURCHASE ORDER ENTRY</span><h2>Create supplier purchase order</h2><p>A draft records the supplier invoice and ordered quantities without changing physical stock or the accounting ledger.</p></div><button className="portal-outline" onClick={() => setRows((current) => [...current, blankRow(crypto.randomUUID())])} type="button"><Plus size={15} /> Add product row</button></div>
       <form onSubmit={savePurchase}><div className="portal-form-grid three"><label className="portal-field"><span>Stockist name *</span><select name="supplierId" required><option value="">Choose active supplier</option>{suppliers.filter((supplier) => supplier.status === "active").map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.businessName}</option>)}</select></label><label className="portal-field"><span>Supplier invoice number *</span><input name="invoiceNumber" required /></label><label className="portal-field"><span>Invoice date *</span><input defaultValue={new Date().toISOString().slice(0, 10)} name="invoiceDate" required type="date" /></label></div>
         <div className="portal-table-wrap"><div className="purchase-entry-table"><div className="purchase-entry-head"><span>Product</span><span>Batch</span><span>Expiry</span><span>Mfg.</span><span>Dosage</span><span>Purchase</span><span>Sale</span><span>MRP</span><span>Qty</span><span>Free</span><span>GST</span><span>Amount</span><span /></div>{rows.map((row) => {

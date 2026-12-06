@@ -18,6 +18,7 @@ const values = {
   d1Id: "67b824eb-70f0-425d-b7af-212d1210f5e3",
   d1Name: "urmed-staging-db",
   supabaseUrl: "https://synthetic-test.supabase.co",
+  storageBucket: "medby-staging-documents",
 };
 
 test("free staging manifest has only isolated D1 and private Supabase storage selection", () => {
@@ -28,12 +29,14 @@ test("free staging manifest has only isolated D1 and private Supabase storage se
   assert.deepEqual(config.triggers.crons, []);
   assert.equal(config.d1_databases[0].binding, "DB");
   assert.equal(config.vars.URMED_DOCUMENT_STORAGE, "supabase");
+  assert.equal(config.vars.SUPABASE_STORAGE_BUCKET, "medby-staging-documents");
   assert.equal(config.vars.URMED_USE_POSTGRES, "0");
   assert.ok(!("r2_buckets" in config));
   assert.ok(!("images" in config));
   assert.ok(!("routes" in config));
   assert.ok(!("SUPABASE_STORAGE_SECRET_KEY" in config.vars));
   assert.throws(() => makeFreeStagingConfig(built, { ...values, accountId: "270ba639e964abf1550d77d053b42ac3" }));
+  assert.throws(() => makeFreeStagingConfig(built, { ...values, storageBucket: "production-documents" }));
 });
 
 test("free staging custom domain targets only staging.medby.in and retains workers.dev", () => {
@@ -47,9 +50,9 @@ test("free staging custom domain targets only staging.medby.in and retains worke
 
 test("free staging migration set omits legacy imports and fixed-password test identities", async () => {
   const { files, statements } = await prepareFreeStagingMigrations();
-  assert.equal(files.length, 38);
+  assert.equal(files.length, 39);
   assert.ok(files.includes("0001_synthetic_staging_catalog.sql"));
-  assert.ok(files.includes("0058_stage2c2f_phase0_reconciliation_guards.sql"));
+  assert.ok(files.includes("0059_medby_phase2_phase3_staging.sql"));
   assert.match(statements, /Synthetic Test Tablet 100mg/);
   assert.doesNotMatch(statements, /test:customer|test:admin|@urmed\.test|legacy_backup'\s*,/);
 });

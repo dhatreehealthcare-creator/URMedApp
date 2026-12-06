@@ -1847,19 +1847,19 @@ export async function runPhase0IntegrationSuite() {
     const stockCsv = await expectStatus(api(`/api/admin/reports/stock?${stockQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "stock CSV report");
-    assertReportCsv(stockCsv, "urmed-stock-report.csv", "Medicine,Manufacturer,Medicines,Stores,Batches,Physical quantity,Reserved quantity,Available quantity,Quarantined quantity,Expired quantity,Low batches,Stock cost paise,Retail value paise,Nearest expiry");
+    assertReportCsv(stockCsv, "medby-stock-report.csv", "Medicine,Manufacturer,Medicines,Stores,Batches,Physical quantity,Reserved quantity,Available quantity,Quarantined quantity,Expired quantity,Low batches,Stock cost paise,Retail value paise,Nearest expiry");
     const salesCsv = await expectStatus(api(`/api/admin/reports/sales?${salesQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "sales CSV report");
-    assertReportCsv(salesCsv, "urmed-sales-report.csv", "Date,Channel,Medicine,Manufacturer,Sale transactions,Return transactions,Sold quantity,Returned quantity,Gross sales paise,Returns paise,Net sales paise");
+    assertReportCsv(salesCsv, "medby-sales-report.csv", "Date,Channel,Medicine,Manufacturer,Sale transactions,Return transactions,Sold quantity,Returned quantity,Gross sales paise,Returns paise,Net sales paise");
     const expensesCsv = await expectStatus(api(`/api/admin/reports/expenses?${expenseQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "expense CSV report");
-    assertReportCsv(expensesCsv, "urmed-expense-report.csv", "Label,Date,Expense head,Store,Purpose,Payment mode,Entries,Amount paise");
+    assertReportCsv(expensesCsv, "medby-expense-report.csv", "Label,Date,Expense head,Store,Purpose,Payment mode,Entries,Amount paise");
     const deliveryCsv = await expectStatus(api(`/api/admin/reports/home-delivery?${deliveryQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "home-delivery CSV report");
-    assertReportCsv(deliveryCsv, "urmed-home-delivery-report.csv", "Order,Store,Method,Status,Rider,Assignment status,Payment method,Payment status,Delivery fee paise,Order total paise,Created at,Assigned at,Picked up at,Delivered at,Estimated straight-line distance km,Elapsed minutes,SLA status");
+    assertReportCsv(deliveryCsv, "medby-home-delivery-report.csv", "Order,Store,Method,Status,Rider,Assignment status,Payment method,Payment status,Delivery fee paise,Order total paise,Created at,Assigned at,Picked up at,Delivered at,Estimated straight-line distance km,Elapsed minutes,SLA status");
     for (const privateValue of ["URMED Test Customer", "0000000001", "17.4318", "78.4073", "17.4321", "78.4076"]) {
       assert.equal(deliveryCsv.text.includes(privateValue), false, `delivery CSV must not expose ${privateValue}`);
     }
@@ -4662,6 +4662,83 @@ export async function runPhase0IntegrationSuite() {
     assert.ok(finalOverview.payload.interEntity2200Summary.platformPayable2200Paise > 0);
   });
 
+  await scenario("Medby Phase 2 & 3 HTTP APIs: catalog detail, suggestions, PIN availability, branch isolation, PO OCR, and ledger", async () => {
+    const suggest = await expectStatus(api("/api/catalog/suggest?q=dolo&limit=5"), 200, "catalog suggest");
+    assert.ok(Array.isArray(suggest.payload.suggestions));
+
+    const firstCat = await expectStatus(api("/api/catalog?limit=1"), 200, "catalog default");
+    const firstProdId = firstCat.payload.products[0]?.id;
+    assert.ok(firstProdId > 0);
+
+    const detail = await expectStatus(api(`/api/catalog/${firstProdId}`), 200, "catalog detail");
+    assert.equal(detail.payload.policy.automaticSubstitution, false);
+    assert.ok("clinicalInfo" in detail.payload);
+
+    const detailPage = await api(`/medicines/${firstProdId}`);
+    assert.equal(detailPage.response.status, 200);
+    assert.match(detailPage.response.headers.get("permissions-policy") ?? "", /camera=\(self\)/);
+
+    const branches = await expectStatus(api("/api/vendor/branches", { token: context.tokens.vendor }), 200, "list branches");
+    assert.ok(branches.payload.branches.length >= 1);
+
+    const newBranch = await expectStatus(
+      api("/api/vendor/branches", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: { action: "upsert_branch", name: "Hitech Branch", branchCode: "HT02", pincode: "500081", address: "Cyber Towers" },
+      }),
+      201,
+      "create branch",
+    );
+    const createdBranchId = newBranch.payload.activeBranchId;
+    assert.ok(createdBranchId > 0);
+
+    // Rival vendor cannot modify vendor's branch
+    await expectStatus(
+      api("/api/vendor/branches", {
+        method: "POST",
+        token: context.tokens.vendorOperationalTwo,
+        json: { action: "upsert_pincode", branchId: createdBranchId, pincode: "500082" },
+      }),
+      404,
+      "cross-vendor branch write rejected",
+    );
+
+    // PO document upload & security isolation
+    const poForm = new FormData();
+    poForm.set("file", new Blob([png], { type: "image/png" }), "po-invoice.png");
+    poForm.set("purpose", "purchase_order_document");
+    const customerDeniedPo = await api("/api/documents", { method: "POST", token: context.tokens.customer, body: poForm });
+    assert.equal(customerDeniedPo.response.status, 403);
+
+    const vendorPoDoc = await expectStatus(
+      api("/api/documents", { method: "POST", token: context.tokens.vendor, body: poForm }),
+      201,
+      "vendor upload PO doc",
+    );
+    const poDocId = vendorPoDoc.payload.document.id;
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+    assert.equal((await api(`/api/documents/${poDocId}`, { token: context.tokens.vendorOperationalTwo })).response.status, 404);
+
+    const ocr = await expectStatus(
+      api("/api/purchases/ocr", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: {
+          documentId: poDocId,
+          extractedText: "Invoice No: MEDBY-OCR-1\nInvoice Date: 2026-12-06\nTest Med Batch MB1 Exp 12/2028 5 strips x 10 Rate 20.00 MRP 30.00 GST 12%",
+        },
+      }),
+      200,
+      "parse OCR PO",
+    );
+    assert.equal(ocr.payload.ocr.invoiceNumber, "MEDBY-OCR-1");
+    assert.equal(ocr.payload.ocr.lines[0].totalUnits, 50);
+
+    const ledgerRes = await expectStatus(api("/api/inventory/ledger?limit=20", { token: context.tokens.vendor }), 200, "branch ledger read");
+    assert.ok(Array.isArray(ledgerRes.payload.ledger));
+  });
+
   await scenario("post-run D1 and R2 inspection proves transactional side effects", async () => {
     const evidence = await inspectPersistence(context);
     assert.equal(evidence.migrationCount, migrationCount);
@@ -4870,7 +4947,7 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(evidence.document.sha256, "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460");
     assert.equal(evidence.document.status, "active");
     assert.equal(evidence.documentMetadataFailures, 0);
-    assert.equal(evidence.r2PayloadCount, context.objectsBefore + 1 + (context.stage1cR2Objects ?? 0));
+    assert.equal(evidence.r2PayloadCount, context.objectsBefore + 1 + (context.stage1cR2Objects ?? 0) + (context.medbyR2Objects ?? 0));
     assert.equal(evidence.glFoundation.coaCount, 77);
     assert.equal(evidence.glFoundation.coaGroupCount, 23);
     assert.equal(

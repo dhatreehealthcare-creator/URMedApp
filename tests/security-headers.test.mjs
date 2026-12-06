@@ -14,7 +14,7 @@ test("Worker security headers protect all responses without disabling rider geol
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
-  assert.equal(response.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=(self), payment=(self)");
+  assert.equal(response.headers.get("permissions-policy"), "camera=(self), microphone=(), geolocation=(self), payment=(self)");
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
 });
 

@@ -10,6 +10,7 @@ import { calculatePurchaseLineAmounts, hasConflictingPurchaseBatch, isDuplicateS
 import { LEGACY_RECEIVED_PURCHASE_STATUS, PURCHASE_STATUS } from "../../../lib/purchase-status";
 import { PurchaseTransitionError, receivePurchaseOrder, transitionPurchaseOrder } from "../../../lib/purchase-lifecycle";
 import { requireVendorPermission } from "../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../lib/vendor-branches";
 
 function isPgClient(value: D1Database | DbClient | DbTransaction): value is DbClient | DbTransaction {
   return Boolean(value && typeof value === "object" && "engine" in value && value.engine === "postgres");
@@ -39,6 +40,10 @@ type PurchaseInput = {
   dosage: string;
   quantity: number;
   freeQuantity: number;
+  orderedPackCount: number;
+  unitsPerPack: number;
+  packLabel: string;
+  discountPaise: number;
   purchasePricePaise: number;
   salePricePaise: number;
   mrpPaise: number;
@@ -153,6 +158,9 @@ export async function POST(request: Request) {
     const supplierId = asPositiveInteger(body.supplierId, "Supplier", 1000000000);
     const invoiceNumber = clean(body.invoiceNumber, 100).toUpperCase();
     const invoiceDate = isoDate(body.invoiceDate, "Invoice date")!;
+    const requestedBranchId = body.branchId ? Number(body.branchId) : null;
+    const sourceDocumentId = body.sourceDocumentId ? asPositiveInteger(body.sourceDocumentId, "PO document", 1000000000) : null;
+    const ocrExtractedJson = typeof body.ocrExtractedJson === "string" ? body.ocrExtractedJson.slice(0, 12000) : "";
     const today = istDateString();
     const rawItems = Array.isArray(body.items) ? body.items as Array<Record<string, unknown>> : [];
     if (!invoiceNumber) return Response.json({ error: "Invoice number is required" }, { status: 400 });
@@ -162,8 +170,21 @@ export async function POST(request: Request) {
     const requestId = request.headers.get("cf-ray") ?? "";
 
     const response = await withDomainDb(async (conn) => {
+      const branchCtx = await resolveVendorBranchContext(conn, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
+      const branchId = branchCtx.activeBranchId;
       if (isPgClient(conn)) {
         return conn.transaction(async (tx) => {
+          if (sourceDocumentId) {
+            const doc = await tx.queryOne<{ id: number }>(
+              `SELECT id FROM stored_documents WHERE id = $1 AND vendor_id = $2 AND purpose = 'purchase_order_document' AND status = 'active' LIMIT 1`,
+              [sourceDocumentId, vendorId],
+            );
+            if (!doc) return Response.json({ error: "Purchase order document not found for this pharmacy" }, { status: 400 });
+          }
           const [supplier, vendor] = await Promise.all([
             tx.queryOne<{ id: number; businessName: string; gstNumber: string }>(
               `SELECT id, business_name AS "businessName", COALESCE(gst_number, '') AS "gstNumber"
@@ -214,7 +235,21 @@ export async function POST(request: Request) {
             if (existingBatch && hasConflictingPurchaseBatch(existingBatch, { expiryDate, manufacturingDate })) {
               return Response.json({ error: `${rowLabel}: this product and batch already exists with different manufacturing or expiry dates` }, { status: 409 });
             }
-            const quantity = asPositiveInteger(row.quantity, `${rowLabel} quantity`, 1000000);
+            const orderedPackCount = Math.max(0, Math.min(Number(row.orderedPackCount ?? 0) || 0, 100000));
+            const unitsPerPack = Math.max(1, Math.min(Number(row.unitsPerPack ?? 1) || 1, 10000));
+            const packLabel = clean(row.packLabel, 32);
+            const discountPaise = row.discount !== undefined && row.discount !== ""
+              ? Math.max(0, rupeesToPaise(row.discount, `${rowLabel} discount`))
+              : Math.max(0, Math.min(Number(row.discountPaise ?? 0) || 0, 100000000));
+            if (!Number.isInteger(orderedPackCount) || !Number.isInteger(unitsPerPack)) {
+              return Response.json({ error: `${rowLabel}: pack count and units per pack must be integers` }, { status: 400 });
+            }
+            const derivedQuantity = row.quantity !== undefined && row.quantity !== ""
+              ? row.quantity
+              : orderedPackCount > 0
+                ? orderedPackCount * unitsPerPack
+                : row.quantity;
+            const quantity = asPositiveInteger(derivedQuantity, `${rowLabel} quantity`, 1000000);
             const freeQuantity = Math.max(0, Math.min(Number(row.freeQuantity ?? 0) || 0, 1000000));
             if (!Number.isInteger(freeQuantity)) return Response.json({ error: `${rowLabel}: free quantity is invalid` }, { status: 400 });
             const purchasePricePaise = rupeesToPaise(row.purchasePrice, `${rowLabel} purchase price`);
@@ -225,7 +260,11 @@ export async function POST(request: Request) {
             const gstPercent = Number(row.gstPercent);
             if (!gstRates.has(gstPercent)) return Response.json({ error: `${rowLabel}: GST must be 0, 5, 12, 18 or 28 percent` }, { status: 400 });
             const amounts = calculatePurchaseLineAmounts(purchasePricePaise, quantity, gstPercent);
-            items.push({ legacyId, productId: product.id, productName: product.name, batchNumber, expiryDate, manufacturingDate, dosage: clean(row.dosage, 80), quantity, freeQuantity, purchasePricePaise, salePricePaise, mrpPaise, gstPercent, ...amounts });
+            items.push({
+              legacyId, productId: product.id, productName: product.name, batchNumber, expiryDate, manufacturingDate,
+              dosage: clean(row.dosage, 80), quantity, freeQuantity, orderedPackCount, unitsPerPack, packLabel, discountPaise,
+              purchasePricePaise, salePricePaise, mrpPaise, gstPercent, ...amounts,
+            });
           }
 
           const subtotalPaise = items.reduce((sum, item) => sum + item.taxablePaise, 0);
@@ -248,16 +287,18 @@ export async function POST(request: Request) {
           const insertedPo = await tx.queryOne<{ id: number }>(
             `
               INSERT INTO purchase_orders (
-                purchase_number, vendor_id, supplier_id, invoice_number, invoice_date,
+                purchase_number, vendor_id, branch_id, supplier_id, source_document_id, ocr_extracted_json,
+                invoice_number, invoice_date,
                 supplier_gstin, place_of_supply_state_code, supply_type,
                 subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise,
                 payment_status, status, created_by_profile_id
               )
-              VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'unpaid', 'draft', $15)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'unpaid', 'draft', $18)
               RETURNING id
             `,
             [
-              purchaseNumber, vendorId, supplierId, invoiceNumber, invoiceDate,
+              purchaseNumber, vendorId, branchId, supplierId, sourceDocumentId, ocrExtractedJson,
+              invoiceNumber, invoiceDate,
               taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
               subtotalPaise, headerCgstPaise, headerSgstPaise, headerIgstPaise, taxPaise, totalPaise, profile.id,
             ],
@@ -272,15 +313,18 @@ export async function POST(request: Request) {
               `
                 INSERT INTO purchase_order_items (
                   purchase_order_id, product_id, inventory_id, batch_number,
-                  expiry_date, manufacturing_date, dosage, quantity, free_quantity, purchase_price_paise,
-                  sale_price_paise, mrp_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
+                  expiry_date, manufacturing_date, dosage, quantity, free_quantity,
+                  ordered_pack_count, units_per_pack, pack_label, discount_paise,
+                  purchase_price_paise, sale_price_paise, mrp_paise, gst_percent,
+                  taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
                 )
-                VALUES ($1, $2, NULL, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                VALUES ($1, $2, NULL, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
                 RETURNING id, quantity, free_quantity AS "freeQuantity"
               `,
               [
                 insertedPo.id, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate, item.dosage,
-                item.quantity, item.freeQuantity, item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
+                item.quantity, item.freeQuantity, item.orderedPackCount, item.unitsPerPack, item.packLabel, item.discountPaise,
+                item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
                 item.gstPercent, item.taxablePaise, split.cgstPaise, split.sgstPaise, split.igstPaise, item.taxPaise, item.lineTotalPaise,
               ],
             );
@@ -353,6 +397,11 @@ export async function POST(request: Request) {
       }
 
       const db = conn;
+      if (sourceDocumentId) {
+        const doc = await db.prepare(`SELECT id FROM stored_documents WHERE id = ? AND vendor_id = ? AND purpose = 'purchase_order_document' AND status = 'active' LIMIT 1`)
+          .bind(sourceDocumentId, vendorId).first();
+        if (!doc) return Response.json({ error: "Purchase order document not found for this pharmacy" }, { status: 400 });
+      }
       const [supplier, vendor] = await Promise.all([
         db.prepare("SELECT id, business_name AS businessName, COALESCE(gst_number, '') AS gstNumber FROM suppliers WHERE id = ? AND vendor_id = ? AND status = 'active' LIMIT 1").bind(supplierId, vendorId).first<{ id: number; businessName: string; gstNumber: string }>(),
         db.prepare("SELECT COALESCE(gst_number, '') AS gstNumber FROM vendors WHERE id = ? LIMIT 1").bind(vendorId).first<{ gstNumber: string }>(),
@@ -388,7 +437,21 @@ export async function POST(request: Request) {
         if (existingBatch && hasConflictingPurchaseBatch(existingBatch, { expiryDate, manufacturingDate })) {
           return Response.json({ error: `${rowLabel}: this product and batch already exists with different manufacturing or expiry dates` }, { status: 409 });
         }
-        const quantity = asPositiveInteger(row.quantity, `${rowLabel} quantity`, 1000000);
+        const orderedPackCount = Math.max(0, Math.min(Number(row.orderedPackCount ?? 0) || 0, 100000));
+        const unitsPerPack = Math.max(1, Math.min(Number(row.unitsPerPack ?? 1) || 1, 10000));
+        const packLabel = clean(row.packLabel, 32);
+        const discountPaise = row.discount !== undefined && row.discount !== ""
+          ? Math.max(0, rupeesToPaise(row.discount, `${rowLabel} discount`))
+          : Math.max(0, Math.min(Number(row.discountPaise ?? 0) || 0, 100000000));
+        if (!Number.isInteger(orderedPackCount) || !Number.isInteger(unitsPerPack)) {
+          return Response.json({ error: `${rowLabel}: pack count and units per pack must be integers` }, { status: 400 });
+        }
+        const derivedQuantity = row.quantity !== undefined && row.quantity !== ""
+          ? row.quantity
+          : orderedPackCount > 0
+            ? orderedPackCount * unitsPerPack
+            : row.quantity;
+        const quantity = asPositiveInteger(derivedQuantity, `${rowLabel} quantity`, 1000000);
         const freeQuantity = Math.max(0, Math.min(Number(row.freeQuantity ?? 0) || 0, 1000000));
         if (!Number.isInteger(freeQuantity)) return Response.json({ error: `${rowLabel}: free quantity is invalid` }, { status: 400 });
         const purchasePricePaise = rupeesToPaise(row.purchasePrice, `${rowLabel} purchase price`);
@@ -399,7 +462,11 @@ export async function POST(request: Request) {
         const gstPercent = Number(row.gstPercent);
         if (!gstRates.has(gstPercent)) return Response.json({ error: `${rowLabel}: GST must be 0, 5, 12, 18 or 28 percent` }, { status: 400 });
         const amounts = calculatePurchaseLineAmounts(purchasePricePaise, quantity, gstPercent);
-        items.push({ legacyId, productId: product.id, productName: product.name, batchNumber, expiryDate, manufacturingDate, dosage: clean(row.dosage, 80), quantity, freeQuantity, purchasePricePaise, salePricePaise, mrpPaise, gstPercent, ...amounts });
+        items.push({
+          legacyId, productId: product.id, productName: product.name, batchNumber, expiryDate, manufacturingDate,
+          dosage: clean(row.dosage, 80), quantity, freeQuantity, orderedPackCount, unitsPerPack, packLabel, discountPaise,
+          purchasePricePaise, salePricePaise, mrpPaise, gstPercent, ...amounts,
+        });
       }
 
       const subtotalPaise = items.reduce((sum, item) => sum + item.taxablePaise, 0);
@@ -419,12 +486,12 @@ export async function POST(request: Request) {
       const headerIgstPaise = itemSplits.reduce((sum, split) => sum + split.igstPaise, 0);
       const purchaseNumber = `PO-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
       const statements: D1PreparedStatement[] = [
-        db.prepare(`INSERT INTO purchase_orders (purchase_number, vendor_id, supplier_id, invoice_number, invoice_date,
+        db.prepare(`INSERT INTO purchase_orders (purchase_number, vendor_id, branch_id, supplier_id, source_document_id, ocr_extracted_json, invoice_number, invoice_date,
           supplier_gstin, place_of_supply_state_code, supply_type,
           subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, payment_status, status, created_by_profile_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', 'draft', ?)`)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', 'draft', ?)`)
           .bind(
-            purchaseNumber, vendorId, supplierId, invoiceNumber, invoiceDate,
+            purchaseNumber, vendorId, branchId, supplierId, sourceDocumentId, ocrExtractedJson, invoiceNumber, invoiceDate,
             taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
             subtotalPaise, headerCgstPaise, headerSgstPaise, headerIgstPaise, taxPaise, totalPaise, profile.id,
           ),
@@ -433,12 +500,14 @@ export async function POST(request: Request) {
         const item = items[idx];
         const split = itemSplits[idx];
         statements.push(db.prepare(`INSERT INTO purchase_order_items (purchase_order_id, product_id, inventory_id, batch_number,
-            expiry_date, manufacturing_date, dosage, quantity, free_quantity, purchase_price_paise,
+            expiry_date, manufacturing_date, dosage, quantity, free_quantity,
+            ordered_pack_count, units_per_pack, pack_label, discount_paise, purchase_price_paise,
             sale_price_paise, mrp_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
-            SELECT po.id, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT po.id, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             FROM purchase_orders po WHERE po.purchase_number = ?`)
           .bind(item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate, item.dosage,
-            item.quantity, item.freeQuantity, item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
+            item.quantity, item.freeQuantity, item.orderedPackCount, item.unitsPerPack, item.packLabel, item.discountPaise,
+            item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
             item.gstPercent, item.taxablePaise, split.cgstPaise, split.sgstPaise, split.igstPaise, item.taxPaise, item.lineTotalPaise, purchaseNumber));
       }
       await db.batch(statements);

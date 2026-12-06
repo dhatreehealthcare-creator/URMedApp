@@ -504,14 +504,14 @@ async function beginPgOrderRefund(
           [order.id],
         );
         for (const item of aggregates.rows) {
-          const restored = await tx.queryOne<{ vendorId: number; quantity: number }>(
+          const restored = await tx.queryOne<{ vendorId: number; branchId: number | null; quantity: number; batchNumber: string }>(
             `
               UPDATE pharmacy_inventory
               SET quantity = quantity + $1,
                   free_quantity = free_quantity + $2,
                   updated_at = CURRENT_TIMESTAMP
               WHERE id = $3
-              RETURNING vendor_id AS "vendorId", quantity
+              RETURNING vendor_id AS "vendorId", branch_id AS "branchId", quantity, batch_number AS "batchNumber"
             `,
             [item.restoreQty, item.restoreFreeQty, item.inventoryId],
           );
@@ -519,12 +519,12 @@ async function beginPgOrderRefund(
             await tx.execute(
               `
                 INSERT INTO stock_ledger (
-                  vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                  reference_type, reference_id, reason, actor_profile_id
+                  vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                  batch_number, reference_type, reference_id, reason, actor_profile_id
                 )
-                VALUES ($1, $2, 'payment_refund_restore', $3, $4, 'payment_refund', $5, $6, $7)
+                VALUES ($1, $2, $3, 'payment_refund_restore', $4, $5, $6, $7, 'payment_refund', $8, $9, $10)
               `,
-              [restored.vendorId, item.inventoryId, item.restoreQty, restored.quantity, insertedRefund.id, reason, input.actorProfileId],
+              [restored.vendorId, restored.branchId, item.inventoryId, restored.quantity - item.restoreQty, item.restoreQty, restored.quantity, restored.batchNumber, insertedRefund.id, reason, input.actorProfileId],
             );
           }
         }
@@ -773,6 +773,7 @@ export async function beginOrderRefund(input: {
       hasOrderItemFree,
       hasOrderItemPaid,
       hasReturnItemAlloc,
+      hasLedgerBranch,
     ] = await Promise.all([
       hasTableColumn(db, "sales_returns", "return_category"),
       hasTableColumn(db, "pharmacy_inventory", "free_quantity"),
@@ -780,6 +781,7 @@ export async function beginOrderRefund(input: {
       hasTableColumn(db, "order_items", "free_quantity"),
       hasTableColumn(db, "order_items", "paid_quantity"),
       hasTableColumn(db, "sales_return_items", "paid_quantity"),
+      hasTableColumn(db, "stock_ledger", "branch_id"),
     ]);
     const returnNumber = identifier("RET", order.orderNumber);
     const creditNoteNumber = identifier("CN", order.orderNumber);
@@ -877,18 +879,31 @@ export async function beginOrderRefund(input: {
           WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
           GROUP BY refund.sales_return_id,item.inventory_id`).bind(order.id, refundReceipt),
         restoreInventoryStmt,
-        db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
-          reference_type,reference_id,reason,actor_profile_id)
-          SELECT inventory.vendor_id,inventory.id,'payment_refund_restore',SUM(item.quantity),inventory.quantity,
-            'payment_refund',refund.id,?,?
-          FROM payment_refunds refund JOIN orders current_order ON current_order.id=refund.order_id
-          JOIN order_items item ON item.order_id=current_order.id
-          JOIN pharmacy_inventory inventory ON inventory.id=item.inventory_id
-          WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
-            AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.reference_type='payment_refund'
-              AND existing.reference_id=refund.id AND existing.inventory_id=inventory.id)
-          GROUP BY inventory.vendor_id,inventory.id,inventory.quantity,refund.id`)
-          .bind(reason, input.actorProfileId, order.id, refundReceipt),
+        hasLedgerBranch
+          ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,
+            batch_number,reference_type,reference_id,reason,actor_profile_id)
+            SELECT inventory.vendor_id,inventory.branch_id,inventory.id,'payment_refund_restore',inventory.quantity-SUM(item.quantity),SUM(item.quantity),inventory.quantity,
+              inventory.batch_number,'payment_refund',refund.id,?,?
+            FROM payment_refunds refund JOIN orders current_order ON current_order.id=refund.order_id
+            JOIN order_items item ON item.order_id=current_order.id
+            JOIN pharmacy_inventory inventory ON inventory.id=item.inventory_id
+            WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
+              AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.reference_type='payment_refund'
+                AND existing.reference_id=refund.id AND existing.inventory_id=inventory.id)
+            GROUP BY inventory.vendor_id,inventory.branch_id,inventory.id,inventory.quantity,inventory.batch_number,refund.id`)
+              .bind(reason, input.actorProfileId, order.id, refundReceipt)
+          : db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
+            reference_type,reference_id,reason,actor_profile_id)
+            SELECT inventory.vendor_id,inventory.id,'payment_refund_restore',SUM(item.quantity),inventory.quantity,
+              'payment_refund',refund.id,?,?
+            FROM payment_refunds refund JOIN orders current_order ON current_order.id=refund.order_id
+            JOIN order_items item ON item.order_id=current_order.id
+            JOIN pharmacy_inventory inventory ON inventory.id=item.inventory_id
+            WHERE refund.order_id=? AND refund.refund_receipt=? AND current_order.inventory_status='committed'
+              AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.reference_type='payment_refund'
+                AND existing.reference_id=refund.id AND existing.inventory_id=inventory.id)
+            GROUP BY inventory.vendor_id,inventory.id,inventory.quantity,refund.id`)
+              .bind(reason, input.actorProfileId, order.id, refundReceipt),
         db.prepare(`INSERT INTO delivery_events (order_id,status,actor_profile_id,note)
           SELECT ?,'refund_requested',?,? WHERE EXISTS
             (SELECT 1 FROM payment_refunds WHERE order_id=? AND refund_receipt=? AND status='pending')`)

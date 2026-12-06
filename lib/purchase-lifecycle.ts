@@ -3,7 +3,7 @@ import { appendAuditEvent, appendAuditEventInTransaction } from "./audit.ts";
 import { istDateString } from "./date-controls.ts";
 import { resolveVendorAccountingMode } from "./gl-cutover.ts";
 import { mapPostingDbError } from "./gl-posting.ts";
-import { buildRequestFingerprint, GlDomainError, isUniqueConstraintError } from "./gl-shared.ts";
+import { buildRequestFingerprint, GlDomainError, hasTableColumn, isUniqueConstraintError } from "./gl-shared.ts";
 import { preparePurchaseReceiptGlStatements } from "./procurement-gl.ts";
 import { resolveProcurementTaxContext, splitTaxPaiseBySupplyType } from "./procurement-gst.ts";
 import { hasConflictingPurchaseBatch } from "./purchase-conflicts.ts";
@@ -536,11 +536,13 @@ async function receivePurchaseOrderPg(
       const insertedReceipt = await tx.queryOne<{ id: number }>(
         `
           INSERT INTO purchase_receipts (
-            receipt_number, vendor_id, purchase_order_id, received_on, notes,
+            receipt_number, vendor_id, branch_id, purchase_order_id, source_document_id, received_on, notes,
             idempotency_key, request_fingerprint, supplier_gstin, place_of_supply_state_code, supply_type,
             subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, received_by_profile_id
           )
-          VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          SELECT $1, $2, COALESCE(po.branch_id, (SELECT id FROM vendor_branches vb WHERE vb.vendor_id = $2 AND vb.is_default = TRUE LIMIT 1)),
+            $3, po.source_document_id, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+          FROM purchase_orders po WHERE po.id = $3
           RETURNING id
         `,
         [
@@ -556,15 +558,20 @@ async function receivePurchaseOrderPg(
       const receiptId = insertedReceipt.id;
 
       for (const { item, receipt, totalQuantity, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise } of lineWithSplits) {
-        const upsertedInv = await tx.queryOne<{ id: number; quantity: number }>(
+        const upsertedInv = await tx.queryOne<{ id: number; quantity: number; branchId: number | null; batchNumber: string }>(
           `
             INSERT INTO pharmacy_inventory (
-              vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
+              vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
               dosage, purchase_price_paise, sale_price_paise, mrp_paise,
               quantity, free_quantity, gst_percent, quarantine_status, active
             )
-            VALUES ($1, $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, 'available', TRUE)
+            VALUES (
+              $1,
+              COALESCE((SELECT branch_id FROM purchase_orders WHERE id = $13), (SELECT id FROM vendor_branches WHERE vendor_id = $1 AND is_default = TRUE LIMIT 1)),
+              $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, 'available', TRUE
+            )
             ON CONFLICT (vendor_id, product_id, batch_number) DO UPDATE SET
+              branch_id = COALESCE(pharmacy_inventory.branch_id, EXCLUDED.branch_id),
               quantity = pharmacy_inventory.quantity + EXCLUDED.quantity,
               free_quantity = pharmacy_inventory.free_quantity + EXCLUDED.free_quantity,
               manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, EXCLUDED.manufacturing_date),
@@ -577,12 +584,12 @@ async function receivePurchaseOrderPg(
               AND (pharmacy_inventory.manufacturing_date IS NULL OR EXCLUDED.manufacturing_date IS NULL
                 OR pharmacy_inventory.manufacturing_date = EXCLUDED.manufacturing_date)
               AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = EXCLUDED.purchase_price_paise)
-            RETURNING id, quantity
+            RETURNING id, quantity, branch_id AS "branchId", batch_number AS "batchNumber"
           `,
           [
             vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
             item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
-            totalQuantity, receipt.freeQuantity, item.gstPercent,
+            totalQuantity, receipt.freeQuantity, item.gstPercent, purchaseOrderId,
           ],
         );
         if (!upsertedInv) {
@@ -624,13 +631,14 @@ async function receivePurchaseOrderPg(
         await tx.execute(
           `
             INSERT INTO stock_ledger (
-              vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-              reference_type, reference_id, reason, actor_profile_id
+              vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+              batch_number, reference_type, reference_id, reason, actor_profile_id
             )
-            VALUES ($1, $2, 'purchase_received', $3, $4, 'purchase_receipt', $5, $6, $7)
+            VALUES ($1, $2, $3, 'purchase_received', $4, $5, $6, $7, 'purchase_receipt', $8, $9, $10)
           `,
           [
-            vendorId, upsertedInv.id, totalQuantity, upsertedInv.quantity,
+            vendorId, upsertedInv.branchId, upsertedInv.id, upsertedInv.quantity - totalQuantity,
+            totalQuantity, upsertedInv.quantity, upsertedInv.batchNumber,
             receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
           ],
         );
@@ -991,38 +999,77 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
   });
   const totalReceiptPayablePaise = totalReceiptTaxablePaise + totalReceiptTaxPaise;
 
+  const [hasReceiptBranch, hasInventoryBranch, hasLedgerBranch] = await Promise.all([
+    hasTableColumn(db, "purchase_receipts", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
+    hasTableColumn(db, "stock_ledger", "branch_id"),
+  ]);
+
   const statements: D1PreparedStatement[] = [
-    db.prepare(`INSERT INTO purchase_receipts
-      (id, receipt_number, vendor_id, purchase_order_id, received_on, notes,
-       idempotency_key, request_fingerprint, supplier_gstin, place_of_supply_state_code, supply_type,
-       subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, received_by_profile_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
-      receiptId, receiptNumber, vendorId, purchaseOrderId, receivedOn, notes,
-      idempotencyKey, receiptFingerprint, taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
-      totalReceiptTaxablePaise, receiptCgstPaise, receiptSgstPaise, receiptIgstPaise, totalReceiptTaxPaise, totalReceiptPayablePaise, actorProfileId,
-    ),
+    hasReceiptBranch
+      ? db.prepare(`INSERT INTO purchase_receipts
+        (id, receipt_number, vendor_id, branch_id, purchase_order_id, source_document_id, received_on, notes,
+         idempotency_key, request_fingerprint, supplier_gstin, place_of_supply_state_code, supply_type,
+         subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, received_by_profile_id)
+        SELECT ?, ?, ?, COALESCE(po.branch_id, (SELECT id FROM vendor_branches vb WHERE vb.vendor_id = ? AND vb.is_default = 1 LIMIT 1)),
+          ?, po.source_document_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM purchase_orders po WHERE po.id = ?`).bind(
+        receiptId, receiptNumber, vendorId, vendorId, purchaseOrderId, receivedOn, notes,
+        idempotencyKey, receiptFingerprint, taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
+        totalReceiptTaxablePaise, receiptCgstPaise, receiptSgstPaise, receiptIgstPaise, totalReceiptTaxPaise, totalReceiptPayablePaise, actorProfileId, purchaseOrderId,
+      )
+      : db.prepare(`INSERT INTO purchase_receipts
+        (id, receipt_number, vendor_id, purchase_order_id, received_on, notes,
+         idempotency_key, request_fingerprint, supplier_gstin, place_of_supply_state_code, supply_type,
+         subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, received_by_profile_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+        receiptId, receiptNumber, vendorId, purchaseOrderId, receivedOn, notes,
+        idempotencyKey, receiptFingerprint, taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
+        totalReceiptTaxablePaise, receiptCgstPaise, receiptSgstPaise, receiptIgstPaise, totalReceiptTaxPaise, totalReceiptPayablePaise, actorProfileId,
+      ),
   ];
   // Keep exact batch result positions for item guards. The batch also contains
   // inventory, receipt-item, status and ledger/GL statements, so pattern-based
   // result slicing can silently inspect the wrong result as the batch evolves.
   const guardedUpdateResultIndexes: number[] = [];
   for (const { item, receipt, totalQuantity, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise } of lineWithSplits) {
-    statements.push(db.prepare(`INSERT INTO pharmacy_inventory (vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
-        dosage, purchase_price_paise, sale_price_paise, mrp_paise, quantity, free_quantity, gst_percent, quarantine_status, active)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
-        ON CONFLICT(vendor_id, product_id, batch_number) DO UPDATE SET
-          quantity = pharmacy_inventory.quantity + excluded.quantity,
-          free_quantity = pharmacy_inventory.free_quantity + excluded.free_quantity,
-          manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, excluded.manufacturing_date),
-          purchase_price_paise = excluded.purchase_price_paise,
-          sale_price_paise = excluded.sale_price_paise, mrp_paise = excluded.mrp_paise,
-          gst_percent = excluded.gst_percent, updated_at = CURRENT_TIMESTAMP
-        WHERE COALESCE(pharmacy_inventory.expiry_date, '') = COALESCE(excluded.expiry_date, '')
-          AND (pharmacy_inventory.manufacturing_date IS NULL OR excluded.manufacturing_date IS NULL
-            OR pharmacy_inventory.manufacturing_date = excluded.manufacturing_date)
-          AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = excluded.purchase_price_paise)`)
-        .bind(vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
-          item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise, totalQuantity, receipt.freeQuantity, item.gstPercent));
+    statements.push(
+      hasInventoryBranch
+        ? db.prepare(`INSERT INTO pharmacy_inventory (vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
+            dosage, purchase_price_paise, sale_price_paise, mrp_paise, quantity, free_quantity, gst_percent, quarantine_status, active)
+            VALUES (?, COALESCE((SELECT branch_id FROM purchase_orders WHERE id = ?), (SELECT id FROM vendor_branches WHERE vendor_id = ? AND is_default = 1 LIMIT 1)),
+              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
+            ON CONFLICT(vendor_id, product_id, batch_number) DO UPDATE SET
+              branch_id = COALESCE(pharmacy_inventory.branch_id, excluded.branch_id),
+              quantity = pharmacy_inventory.quantity + excluded.quantity,
+              free_quantity = pharmacy_inventory.free_quantity + excluded.free_quantity,
+              manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, excluded.manufacturing_date),
+              purchase_price_paise = excluded.purchase_price_paise,
+              sale_price_paise = excluded.sale_price_paise, mrp_paise = excluded.mrp_paise,
+              gst_percent = excluded.gst_percent, updated_at = CURRENT_TIMESTAMP
+            WHERE COALESCE(pharmacy_inventory.expiry_date, '') = COALESCE(excluded.expiry_date, '')
+              AND (pharmacy_inventory.manufacturing_date IS NULL OR excluded.manufacturing_date IS NULL
+                OR pharmacy_inventory.manufacturing_date = excluded.manufacturing_date)
+              AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = excluded.purchase_price_paise)`)
+            .bind(vendorId, purchaseOrderId, vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
+              item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise, totalQuantity, receipt.freeQuantity, item.gstPercent)
+        : db.prepare(`INSERT INTO pharmacy_inventory (vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
+            dosage, purchase_price_paise, sale_price_paise, mrp_paise, quantity, free_quantity, gst_percent, quarantine_status, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
+            ON CONFLICT(vendor_id, product_id, batch_number) DO UPDATE SET
+              quantity = pharmacy_inventory.quantity + excluded.quantity,
+              free_quantity = pharmacy_inventory.free_quantity + excluded.free_quantity,
+              manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, excluded.manufacturing_date),
+              purchase_price_paise = excluded.purchase_price_paise,
+              sale_price_paise = excluded.sale_price_paise, mrp_paise = excluded.mrp_paise,
+              gst_percent = excluded.gst_percent, updated_at = CURRENT_TIMESTAMP
+            WHERE COALESCE(pharmacy_inventory.expiry_date, '') = COALESCE(excluded.expiry_date, '')
+              AND (pharmacy_inventory.manufacturing_date IS NULL OR excluded.manufacturing_date IS NULL
+                OR pharmacy_inventory.manufacturing_date = excluded.manufacturing_date)
+              AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = excluded.purchase_price_paise)`)
+            .bind(vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
+              item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise, totalQuantity, receipt.freeQuantity, item.gstPercent),
+    );
     guardedUpdateResultIndexes.push(statements.length);
     statements.push(db.prepare(`UPDATE purchase_order_items SET
         inventory_id = (SELECT id FROM pharmacy_inventory WHERE vendor_id = ? AND product_id = ? AND batch_number = ?),
@@ -1056,15 +1103,25 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
           item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise,
           item.id, receiptId, purchaseOrderId,
         ),
-      db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
-        balance_after, reference_type, reference_id, reason, actor_profile_id)
-        SELECT ?, item.inventory_id, 'purchase_received', ?, inventory.quantity,
-          'purchase_receipt', ?, ?, ?
-        FROM purchase_order_items item
-        JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
-        WHERE item.id = ? AND item.purchase_order_id = ?`)
-        .bind(vendorId, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
-          item.id, purchaseOrderId),
+      hasLedgerBranch
+        ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta,
+            balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
+            SELECT ?, inventory.branch_id, item.inventory_id, 'purchase_received', inventory.quantity - ?, ?, inventory.quantity,
+              inventory.batch_number, 'purchase_receipt', ?, ?, ?
+            FROM purchase_order_items item
+            JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
+            WHERE item.id = ? AND item.purchase_order_id = ?`)
+            .bind(vendorId, totalQuantity, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
+              item.id, purchaseOrderId)
+        : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
+            balance_after, reference_type, reference_id, reason, actor_profile_id)
+            SELECT ?, item.inventory_id, 'purchase_received', ?, inventory.quantity,
+              'purchase_receipt', ?, ?, ?
+            FROM purchase_order_items item
+            JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
+            WHERE item.id = ? AND item.purchase_order_id = ?`)
+            .bind(vendorId, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
+              item.id, purchaseOrderId),
     );
   }
   statements.push(

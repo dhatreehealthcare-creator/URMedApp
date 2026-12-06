@@ -209,7 +209,7 @@ test("rename, merge and create approvals commit canonical links, aliases and aud
 
 test("catalogue, inventory, procurement and product search use canonical manufacturer IDs and aliases", () => {
   const productHelper = read("../lib/product-master.ts");
-  const catalog = read("../app/api/catalog/route.ts");
+  const catalog = `${read("../app/api/catalog/route.ts")}\n${read("../lib/customer-catalog.ts")}`;
   const inventory = read("../app/api/inventory/route.ts");
   const masters = read("../app/api/vendor/masters/route.ts");
   for (const source of [productHelper, catalog, inventory, masters]) {

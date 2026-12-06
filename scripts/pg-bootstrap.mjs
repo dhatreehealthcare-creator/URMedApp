@@ -13,6 +13,7 @@ const migrations = [
   "db/pg/0003_views.sql",
   "db/pg/0004_search_indexes.sql",
   "db/pg/0005_adjustment_reasons.sql",
+  "db/pg/0006_medby_phase2_phase3_staging.sql",
 ];
 
 async function manifest() {

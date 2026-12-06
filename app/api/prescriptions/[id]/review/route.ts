@@ -10,7 +10,7 @@ import {
 } from "../../../../../lib/transactional-email-outbox";
 import { requireVendorPermission } from "../../../../../lib/vendor-access";
 
-type MedicineInput = { medicineText?: unknown; dosageText?: unknown; durationText?: unknown; quantityApproved?: unknown };
+type MedicineInput = { productId?: unknown; medicineText?: unknown; dosageText?: unknown; durationText?: unknown; quantityApproved?: unknown };
 
 function isPgClient(db: D1Database | DbClient): db is DbClient {
   return "engine" in db && db.engine === "postgres";
@@ -33,10 +33,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (decision !== "approved" && notes.length < 5) return Response.json({ error: "Add a clear reason for rejection or clarification" }, { status: 400 });
 
     const medicineInputs = Array.isArray(body.items) ? body.items.slice(0, 20) as MedicineInput[] : [];
-    const medicines = medicineInputs.map((item) => ({
-      medicineText: text(item.medicineText, 180), dosageText: text(item.dosageText, 120),
-      durationText: text(item.durationText, 120), quantityApproved: item.quantityApproved === "" || item.quantityApproved == null ? null : Number(item.quantityApproved),
-    })).filter((item) => item.medicineText);
+    const medicines = medicineInputs.map((item) => {
+      const parsedProductId = item.productId === "" || item.productId == null ? null : Number(item.productId);
+      return {
+        productId: Number.isInteger(parsedProductId) && parsedProductId! > 0 ? parsedProductId : null,
+        medicineText: text(item.medicineText, 180),
+        dosageText: text(item.dosageText, 120),
+        durationText: text(item.durationText, 120),
+        quantityApproved: item.quantityApproved === "" || item.quantityApproved == null ? null : Number(item.quantityApproved),
+      };
+    }).filter((item) => item.medicineText || item.productId !== null);
     if (medicines.some((item) => item.quantityApproved !== null && (!Number.isInteger(item.quantityApproved) || item.quantityApproved < 0 || item.quantityApproved > 1000))) {
       return Response.json({ error: "Approved medicine quantity is invalid" }, { status: 400 });
     }
@@ -100,12 +106,25 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             }
 
             for (const medicine of medicines) {
+              let resolvedName = medicine.medicineText;
+              let resolvedProductId: number | null = medicine.productId;
+              if (resolvedProductId !== null) {
+                const productRow = await tx.queryOne<{ id: number; name: string }>(
+                  `SELECT id, name FROM products WHERE id = $1 OR legacy_id = $1 LIMIT 1`,
+                  [resolvedProductId],
+                );
+                if (!productRow) {
+                  return Response.json({ error: "Referenced prescription medicine product was not found" }, { status: 400 });
+                }
+                resolvedProductId = Number(productRow.id);
+                if (!resolvedName) resolvedName = productRow.name;
+              }
               await tx.execute(
                 `
-                  INSERT INTO prescription_items (prescription_id, medicine_text, dosage_text, duration_text, quantity_approved)
-                  VALUES ($1, $2, $3, $4, $5)
+                  INSERT INTO prescription_items (prescription_id, product_id, medicine_text, dosage_text, duration_text, quantity_approved)
+                  VALUES ($1, $2, $3, $4, $5, $6)
                 `,
-                [prescriptionId, medicine.medicineText, medicine.dosageText, medicine.durationText, medicine.quantityApproved],
+                [prescriptionId, resolvedProductId, resolvedName, medicine.dosageText, medicine.durationText, medicine.quantityApproved],
               );
             }
 
@@ -215,14 +234,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
               );
 
               for (const row of restoreAgg.rows) {
-                const updatedInv = await tx.queryOne<{ quantity: number }>(
+                const updatedInv = await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
                   `
                     UPDATE pharmacy_inventory
                     SET quantity = quantity + $1,
                         free_quantity = free_quantity + $2,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = $3
-                    RETURNING quantity
+                    RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
                   `,
                   [row.restoreQty, row.restoreFreeQty, row.inventoryId],
                 );
@@ -230,12 +249,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                   await tx.execute(
                     `
                       INSERT INTO stock_ledger (
-                        vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                        reference_type, reference_id, reason, actor_profile_id
+                        vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                        batch_number, reference_type, reference_id, reason, actor_profile_id
                       )
-                      VALUES ($1, $2, 'prescription_reject_restore', $3, $4, 'order', $5, 'Stock restored after prescription rejection', $6)
+                      VALUES ($1, $2, $3, 'prescription_reject_restore', $4, $5, $6, $7, 'order', $8, 'Stock restored after prescription rejection', $9)
                     `,
-                    [row.vendorId, row.inventoryId, row.restoreQty, Number(updatedInv.quantity), row.orderId, profile.id],
+                    [row.vendorId, updatedInv.branchId, row.inventoryId, updatedInv.quantity - row.restoreQty, row.restoreQty, Number(updatedInv.quantity), updatedInv.batchNumber, row.orderId, profile.id],
                   );
                 }
               }
@@ -312,9 +331,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         db.prepare(`UPDATE prescriptions SET status = ?, rejection_reason = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'uploaded'`)
           .bind(decision, decision === "approved" ? "" : notes, prescriptionId),
       ];
-      for (const medicine of medicines) statements.push(db.prepare(`INSERT INTO prescription_items
-        (prescription_id, medicine_text, dosage_text, duration_text, quantity_approved) VALUES (?, ?, ?, ?, ?)`)
-        .bind(prescriptionId, medicine.medicineText, medicine.dosageText, medicine.durationText, medicine.quantityApproved));
+      for (const medicine of medicines) {
+        let resolvedName = medicine.medicineText;
+        let resolvedProductId: number | null = medicine.productId;
+        if (resolvedProductId !== null) {
+          const productRow = await db.prepare(`SELECT id, name FROM products WHERE id = ? OR legacy_id = ? LIMIT 1`)
+            .bind(resolvedProductId, resolvedProductId).first<{ id: number; name: string }>();
+          if (!productRow) {
+            return Response.json({ error: "Referenced prescription medicine product was not found" }, { status: 400 });
+          }
+          resolvedProductId = Number(productRow.id);
+          if (!resolvedName) resolvedName = productRow.name;
+        }
+        statements.push(db.prepare(`INSERT INTO prescription_items
+        (prescription_id, product_id, medicine_text, dosage_text, duration_text, quantity_approved) VALUES (?, ?, ?, ?, ?, ?)`)
+          .bind(prescriptionId, resolvedProductId, resolvedName, medicine.dosageText, medicine.durationText, medicine.quantityApproved));
+      }
 
       if (decision === "approved") {
         statements.push(
@@ -350,14 +382,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             updated_at = CURRENT_TIMESTAMP
             WHERE id IN (SELECT oi.inventory_id FROM order_items oi JOIN orders o ON o.id = oi.order_id
               WHERE o.prescription_id = ? AND o.inventory_status='committed' AND o.order_status <> 'cancelled')`).bind(prescriptionId, prescriptionId),
-          db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-            reference_type, reference_id, reason, actor_profile_id)
-            SELECT i.vendor_id, i.id, 'prescription_reject_restore', SUM(oi.quantity), i.quantity, 'order', o.id,
+          db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+            batch_number, reference_type, reference_id, reason, actor_profile_id)
+            SELECT i.vendor_id, i.branch_id, i.id, 'prescription_reject_restore', i.quantity - SUM(oi.quantity), SUM(oi.quantity), i.quantity, i.batch_number, 'order', o.id,
               'Stock restored after prescription rejection', ?
             FROM orders o JOIN order_items oi ON oi.order_id = o.id
             JOIN pharmacy_inventory i ON i.id = oi.inventory_id
             WHERE o.prescription_id = ? AND o.inventory_status='committed' AND o.order_status <> 'cancelled'
-            GROUP BY i.vendor_id, i.id, i.quantity, o.id`).bind(profile.id, prescriptionId),
+            GROUP BY i.vendor_id, i.branch_id, i.id, i.quantity, i.batch_number, o.id`).bind(profile.id, prescriptionId),
           db.prepare(`INSERT INTO delivery_events (order_id, status, actor_profile_id, note)
             SELECT id, 'prescription_rejected', ?, ? FROM orders WHERE prescription_id = ? AND order_status <> 'cancelled'`)
             .bind(profile.id, notes, prescriptionId),

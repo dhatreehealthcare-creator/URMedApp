@@ -528,12 +528,12 @@ export async function captureOnlineOrderPayment(input: {
           await tx.execute(
             `
               INSERT INTO stock_ledger (
-                vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                reference_type, reference_id, reason, actor_profile_id
+                vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                batch_number, reference_type, reference_id, reason, actor_profile_id
               )
-              SELECT reservation.vendor_id, reservation.inventory_id, 'online_sale',
-                     -reservation.quantity, inventory.quantity,
-                     'order', reservation.order_id, $1, $2
+              SELECT reservation.vendor_id, inventory.branch_id, reservation.inventory_id, 'online_sale',
+                     inventory.quantity + reservation.quantity, -reservation.quantity, inventory.quantity,
+                     inventory.batch_number, 'order', reservation.order_id, $1, $2
               FROM inventory_reservations reservation
               JOIN pharmacy_inventory inventory ON inventory.id = reservation.inventory_id
               WHERE reservation.id = $3 AND reservation.status = 'committed'
@@ -671,7 +671,10 @@ export async function captureOnlineOrderPayment(input: {
     ? (await db.prepare(`SELECT id,inventory_id AS inventoryId,quantity,status FROM inventory_reservations
         WHERE order_id=? AND status='active' ORDER BY id`).bind(orderId).all<ActiveReservation>()).results
     : [];
-  const hasReservationFreeSplit = await hasTableColumn(db, "inventory_reservations", "free_quantity");
+  const [hasReservationFreeSplit, hasLedgerBranch] = await Promise.all([
+    hasTableColumn(db, "inventory_reservations", "free_quantity"),
+    hasTableColumn(db, "stock_ledger", "branch_id"),
+  ]);
   const statements: D1PreparedStatement[] = [];
   for (const reservation of reservations) {
     statements.push(
@@ -689,16 +692,27 @@ export async function captureOnlineOrderPayment(input: {
                 AND EXISTS (SELECT 1 FROM inventory_reservations WHERE id = ? AND status = 'committed')`)
               .bind(reservation.quantity, reservation.quantity, reservation.inventoryId, reservation.id),
           ]),
-      db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
-        reference_type,reference_id,reason,actor_profile_id)
-        SELECT reservation.vendor_id,reservation.inventory_id,'online_sale',-reservation.quantity,inventory.quantity,
-          'order',reservation.order_id,?,?
-        FROM inventory_reservations reservation JOIN pharmacy_inventory inventory ON inventory.id=reservation.inventory_id
-        WHERE reservation.id=? AND reservation.status='committed'
-          AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.movement_type='online_sale'
-            AND existing.reference_type='order' AND existing.reference_id=reservation.order_id
-            AND existing.inventory_id=reservation.inventory_id)`)
-        .bind(reason, actorProfileId, reservation.id),
+      hasLedgerBranch
+        ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,
+          batch_number,reference_type,reference_id,reason,actor_profile_id)
+          SELECT reservation.vendor_id,inventory.branch_id,reservation.inventory_id,'online_sale',inventory.quantity+reservation.quantity,-reservation.quantity,inventory.quantity,
+            inventory.batch_number,'order',reservation.order_id,?,?
+          FROM inventory_reservations reservation JOIN pharmacy_inventory inventory ON inventory.id=reservation.inventory_id
+          WHERE reservation.id=? AND reservation.status='committed'
+            AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.movement_type='online_sale'
+              AND existing.reference_type='order' AND existing.reference_id=reservation.order_id
+              AND existing.inventory_id=reservation.inventory_id)`)
+          .bind(reason, actorProfileId, reservation.id)
+        : db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
+          reference_type,reference_id,reason,actor_profile_id)
+          SELECT reservation.vendor_id,reservation.inventory_id,'online_sale',-reservation.quantity,inventory.quantity,
+            'order',reservation.order_id,?,?
+          FROM inventory_reservations reservation JOIN pharmacy_inventory inventory ON inventory.id=reservation.inventory_id
+          WHERE reservation.id=? AND reservation.status='committed'
+            AND NOT EXISTS (SELECT 1 FROM stock_ledger existing WHERE existing.movement_type='online_sale'
+              AND existing.reference_type='order' AND existing.reference_id=reservation.order_id
+              AND existing.inventory_id=reservation.inventory_id)`)
+          .bind(reason, actorProfileId, reservation.id),
     );
   }
 

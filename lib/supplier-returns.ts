@@ -3,7 +3,7 @@ import { appendAuditEvent, appendAuditEventInTransaction } from "./audit.ts";
 import { istDateString } from "./date-controls.ts";
 import { resolveVendorAccountingMode } from "./gl-cutover.ts";
 import { mapPostingDbError } from "./gl-posting.ts";
-import { buildRequestFingerprint, GlDomainError, isUniqueConstraintError } from "./gl-shared.ts";
+import { buildRequestFingerprint, GlDomainError, hasTableColumn, isUniqueConstraintError } from "./gl-shared.ts";
 import { validateSupplierReturn } from "./operations-controls.ts";
 import { prepareSupplierReturnGlStatements } from "./procurement-gl.ts";
 import { resolveProcurementTaxContext, splitTaxPaiseBySupplyType } from "./procurement-gst.ts";
@@ -445,7 +445,7 @@ async function completeSupplierReturnPg(
         ],
       );
 
-      const updatedInv = await tx.queryOne<{ quantity: number }>(
+      const updatedInv = await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
         `
           UPDATE pharmacy_inventory
           SET quantity = quantity - $1,
@@ -455,7 +455,7 @@ async function completeSupplierReturnPg(
             AND vendor_id = $4
             AND quantity >= $1
             AND COALESCE(free_quantity, 0) >= $2
-          RETURNING quantity
+          RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
         `,
         [totalReturnQty, freeQuantity, item.inventoryId, vendorId],
       );
@@ -466,12 +466,12 @@ async function completeSupplierReturnPg(
       await tx.execute(
         `
           INSERT INTO stock_ledger (
-            vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-            reference_type, reference_id, reason, actor_profile_id
+            vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+            batch_number, reference_type, reference_id, reason, actor_profile_id
           )
-          VALUES ($1, $2, 'supplier_return', $3, $4, 'supplier_return', $5, $6, $7)
+          VALUES ($1, $2, $3, 'supplier_return', $4, $5, $6, $7, 'supplier_return', $8, $9, $10)
         `,
-        [vendorId, item.inventoryId, -totalReturnQty, updatedInv.quantity, returnId, reason, actorProfileId],
+        [vendorId, updatedInv.branchId, item.inventoryId, updatedInv.quantity + totalReturnQty, -totalReturnQty, updatedInv.quantity, updatedInv.batchNumber, returnId, reason, actorProfileId],
       );
 
       if (totalPaise > 0) {
@@ -734,6 +734,7 @@ export async function completeSupplierReturn(input: SupplierReturnInput) {
   }
   const gstSplit = splitTaxPaiseBySupplyType(taxPaise, taxContext.supplyType);
 
+  const hasLedgerBranch = await hasTableColumn(db, "stock_ledger", "branch_id");
   const returnId = await allocateEntityId(db, "supplier_returns");
   const nonce = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
   const returnNumber = `SRET-${nonce}`;
@@ -764,10 +765,15 @@ export async function completeSupplierReturn(input: SupplierReturnInput) {
           updated_at=CURRENT_TIMESTAMP
       WHERE id=? AND vendor_id=? AND quantity>=? AND COALESCE(free_quantity,0)>=?`)
       .bind(totalReturnQty, freeQuantity, item.inventoryId, vendorId, totalReturnQty, freeQuantity),
-    db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,reference_type,reference_id,reason,actor_profile_id)
-      SELECT ?,?,'supplier_return',-?,i.quantity,'supplier_return',?,?,?
-      FROM pharmacy_inventory i WHERE i.id=?`)
-      .bind(vendorId, item.inventoryId, totalReturnQty, returnId, reason, actorProfileId, item.inventoryId),
+    hasLedgerBranch
+      ? db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,batch_number,reference_type,reference_id,reason,actor_profile_id)
+        SELECT ?,i.branch_id,?,'supplier_return',i.quantity+?,-?,i.quantity,i.batch_number,'supplier_return',?,?,?
+        FROM pharmacy_inventory i WHERE i.id=?`)
+        .bind(vendorId, item.inventoryId, totalReturnQty, totalReturnQty, returnId, reason, actorProfileId, item.inventoryId)
+      : db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,reference_type,reference_id,reason,actor_profile_id)
+        SELECT ?,?,'supplier_return',-?,i.quantity,'supplier_return',?,?,?
+        FROM pharmacy_inventory i WHERE i.id=?`)
+        .bind(vendorId, item.inventoryId, totalReturnQty, returnId, reason, actorProfileId, item.inventoryId),
   ];
 
   if (accountingMode.mode === "gl") {

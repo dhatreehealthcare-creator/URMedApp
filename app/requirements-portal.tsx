@@ -43,22 +43,25 @@ import { AdminRazorpaySettlementCenter } from "./admin-razorpay-settlement-cente
 import { authenticatedFetch } from "./marketplace-client";
 import { ProductMaster } from "./product-master";
 import { CustomerOrderHistory } from "./customer-order-history";
+import { PrescriptionCenter } from "./prescription-center";
+import { VendorBranchManager } from "./vendor-branch-manager";
 import type { CustomerReorderRequest } from "../lib/customer-order-history";
-import { parseCustomerPortalIntent } from "../lib/storefront-navigation";
+import { parseCustomerPortalIntent, parseCustomerPrescriptionIntent } from "../lib/storefront-navigation";
 
 type PortalRole = "vendor" | "customer" | "admin";
-type VendorSection = "overview" | "registration" | "profile" | "orders" | "sales" | "purchase" | "products" | "masters" | "reports";
-type CustomerSection = "account" | "orders" | "history" | "reminders";
+type VendorSection = "overview" | "registration" | "profile" | "branches" | "orders" | "sales" | "purchase" | "products" | "masters" | "reports";
+type CustomerSection = "account" | "orders" | "prescriptions" | "history" | "reminders";
 type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "cod_custody" | "razorpay_settlements" | "reports";
 
 const portalNavigation = {
   vendor: [
     ["overview", "Overview", LayoutDashboard], ["registration", "Registration & login", MailCheck], ["profile", "Profile & bank", UserRound],
-    ["orders", "Online orders", ShoppingBag], ["sales", "Offline sales", ReceiptIndianRupee], ["purchase", "Purchase order", PackagePlus],
+    ["branches", "Branches & stock ledger", Store],
+    ["orders", "Online orders", ShoppingBag], ["sales", "Offline sales", ReceiptIndianRupee], ["purchase", "Add stock / PO upload", PackagePlus],
     ["products", "Product master", Pill], ["masters", "Suppliers & manufacturers", Building2], ["reports", "Reports & reminders", FileText],
   ],
   customer: [
-    ["account", "Registration & login", UserRound], ["orders", "Place an order", ShoppingBag], ["history", "Purchase history", History], ["reminders", "Refill reminders", BellRing],
+    ["account", "Registration & login", UserRound], ["orders", "Place an order", ShoppingBag], ["prescriptions", "Prescriptions & upload", FileText], ["history", "Purchase history", History], ["reminders", "Refill reminders", BellRing],
   ],
   admin: [
     ["overview", "Admin overview", LayoutDashboard], ["architecture", "Database foundation", Database], ["registrations", "Store registrations", Store], ["categories", "Product categories", Pill],
@@ -195,6 +198,8 @@ export function RequirementsPortal({ initialRole, onBack }: { initialRole: Porta
     if (intent.openOrders) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCustomerSection("orders");
+    } else if (parseCustomerPrescriptionIntent(window.location.search)) {
+      setCustomerSection("prescriptions");
     }
     if (intent.addInventoryId) {
       setInitialAddInventoryId(intent.addInventoryId);
@@ -205,9 +210,10 @@ export function RequirementsPortal({ initialRole, onBack }: { initialRole: Porta
   const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "Medby administration";
   let content: React.ReactNode;
   if (role === "vendor") {
-    content = vendorSection === "overview" ? <div className="portal-stack"><VendorOverview setSection={setVendorSection} /><NotificationPreferences /><LiveMarketplace role="vendor" /></div> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
+    content = vendorSection === "overview" ? <div className="portal-stack"><VendorOverview setSection={setVendorSection} /><NotificationPreferences /><LiveMarketplace role="vendor" /></div> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
   } else if (role === "customer") {
     if (customerSection === "orders") content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} reorderRequest={customerReorder} role="customer" />;
+    else if (customerSection === "prescriptions") content = <PrescriptionCenter role="customer" />;
     else if (customerSection === "history") content = <CustomerOrderHistory onReorder={(request) => { setCustomerReorder(request); setCustomerSection("orders"); }} />;
     else content = <CustomerPortal section={customerSection} />;
   }
