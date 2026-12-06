@@ -622,7 +622,7 @@ export async function POST(request: Request) {
                 });
               } else {
                 const updatedBatch = hasReservedFree
-                  ? await tx.queryOne<{ quantity: number }>(
+                  ? await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
                       `
                         UPDATE pharmacy_inventory
                         SET free_quantity = GREATEST(0, free_quantity - $1),
@@ -633,11 +633,11 @@ export async function POST(request: Request) {
                           AND (quantity - reserved_quantity) >= $2
                           AND (free_quantity - reserved_free_quantity) >= $1
                           AND ((quantity - free_quantity) - (reserved_quantity - reserved_free_quantity)) >= $4
-                        RETURNING quantity
+                        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
                       `,
                       [line.freeQuantityAllocated, line.allocatedQuantity, line.inventoryId, line.paidQuantity],
                     )
-                  : await tx.queryOne<{ quantity: number }>(
+                  : await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
                       `
                         UPDATE pharmacy_inventory
                         SET free_quantity = GREATEST(0, free_quantity - GREATEST(0, $1 - GREATEST(quantity - free_quantity, 0))),
@@ -646,7 +646,7 @@ export async function POST(request: Request) {
                         WHERE id = $2 AND active = TRUE AND quarantine_status = 'available'
                           AND expiry_date IS NOT NULL AND expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
                           AND (quantity - reserved_quantity) >= $1
-                        RETURNING quantity
+                        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
                       `,
                       [line.allocatedQuantity, line.inventoryId],
                     );
@@ -656,12 +656,12 @@ export async function POST(request: Request) {
                 await tx.execute(
                   `
                     INSERT INTO stock_ledger (
-                      vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                      reference_type, reference_id, reason, actor_profile_id
+                      vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                      batch_number, reference_type, reference_id, reason, actor_profile_id
                     )
-                    VALUES ($1, $2, 'online_sale', $3, $4, 'order', $5, 'Atomic FEFO allocation', $6)
+                    VALUES ($1, $2, $3, 'online_sale', $4, $5, $6, $7, 'order', $8, 'Atomic FEFO allocation', $9)
                   `,
-                  [vendorId, line.inventoryId, -line.allocatedQuantity, updatedBatch.quantity, savedOrder.id, profile.id],
+                  [vendorId, updatedBatch.branchId, line.inventoryId, updatedBatch.quantity + line.allocatedQuantity, -line.allocatedQuantity, updatedBatch.quantity, updatedBatch.batchNumber, savedOrder.id, profile.id],
                 );
               }
             }
@@ -991,11 +991,11 @@ export async function POST(request: Request) {
                   AND (quantity - reserved_quantity) >= ?
                   AND EXISTS (SELECT 1 FROM orders placed_order WHERE placed_order.order_number=?)`)
                     .bind(line.allocatedQuantity, line.allocatedQuantity, line.inventoryId, line.allocatedQuantity, number),
-              db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-            reference_type, reference_id, reason, actor_profile_id)
-            SELECT i.vendor_id, i.id, 'online_sale', ?, i.quantity, 'order', o.id, 'Atomic FEFO allocation', o.customer_profile_id
+              db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+            batch_number, reference_type, reference_id, reason, actor_profile_id)
+            SELECT i.vendor_id, i.branch_id, i.id, 'online_sale', i.quantity - ?, ?, i.quantity, i.batch_number, 'order', o.id, 'Atomic FEFO allocation', o.customer_profile_id
             FROM pharmacy_inventory i JOIN orders o ON o.order_number = ? WHERE i.id = ?`)
-                .bind(-line.allocatedQuantity, number, line.inventoryId),
+                .bind(-line.allocatedQuantity, -line.allocatedQuantity, number, line.inventoryId),
             );
           }
           return lineStatements;

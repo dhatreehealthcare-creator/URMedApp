@@ -818,7 +818,7 @@ async function completeOfflineSalePg(input: {
           ],
         );
 
-        const updatedInv = await tx.queryOne<{ quantity: number }>(
+        const updatedInv = await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
           `
             UPDATE pharmacy_inventory
             SET free_quantity = GREATEST(0, free_quantity - $1),
@@ -835,7 +835,7 @@ async function completeOfflineSalePg(input: {
               AND (quantity - reserved_quantity) >= $2
               AND (free_quantity - reserved_free_quantity) >= $1
               AND ((quantity - free_quantity) - (reserved_quantity - reserved_free_quantity)) >= $8
-            RETURNING quantity
+            RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
           `,
           [
             freeConsumed, line.quantity, line.inventoryId, vendorId, entryDate,
@@ -849,12 +849,12 @@ async function completeOfflineSalePg(input: {
         await tx.execute(
           `
             INSERT INTO stock_ledger (
-              vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-              reference_type, reference_id, reason, actor_profile_id
+              vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+              batch_number, reference_type, reference_id, reason, actor_profile_id
             )
-            VALUES ($1, $2, 'offline_sale', $3, $4, 'offline_sale', $5, 'Atomic counter FEFO allocation', $6)
+            VALUES ($1, $2, $3, 'offline_sale', $4, $5, $6, $7, 'offline_sale', $8, 'Atomic counter FEFO allocation', $9)
           `,
-          [vendorId, line.inventoryId, -line.quantity, updatedInv.quantity, saleId, actorProfileId],
+          [vendorId, updatedInv.branchId, line.inventoryId, line.expectedQuantity, -line.quantity, updatedInv.quantity, updatedInv.batchNumber, saleId, actorProfileId],
         );
       }
 
@@ -1048,9 +1048,10 @@ export async function completeOfflineSale(input: {
   if (!vendor) throw new OfflinePosError("This pharmacy cannot complete counter sales", 409);
   const sellerStateCode = /^\d{2}/.test(vendor.gstNumber) ? vendor.gstNumber.slice(0, 2) : "";
 
-  const [hasReservedFree, hasOfflineItemAlloc] = await Promise.all([
+  const [hasReservedFree, hasOfflineItemAlloc, hasLedgerBranch] = await Promise.all([
     hasTableColumn(database, "pharmacy_inventory", "reserved_free_quantity"),
     hasTableColumn(database, "offline_sale_items", "paid_quantity"),
+    hasTableColumn(database, "stock_ledger", "branch_id"),
   ]);
   const productIds = draft.items.map((item) => item.productId);
   const placeholders = productIds.map(() => "?").join(",");
@@ -1191,13 +1192,21 @@ export async function completeOfflineSale(input: {
             AND quantity = ? AND reserved_quantity = ?
             AND quantity - reserved_quantity >= ?`).bind(line.quantity, line.quantity, line.inventoryId, vendorId,
             entryDate, line.expectedQuantity, line.reservedQuantity, line.quantity),
-      database.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
-        reference_type,reference_id,reason,actor_profile_id)
-        SELECT ?,?,'offline_sale',-?,inventory.quantity,'offline_sale',sale.id,'Atomic counter FEFO allocation',?
-        FROM pharmacy_inventory inventory JOIN offline_sales sale ON sale.sale_number = ?
-        WHERE inventory.id = ? AND inventory.vendor_id = ?
-          AND inventory.quantity = ? AND inventory.reserved_quantity = ?`).bind(vendorId, line.inventoryId, line.quantity,
-          actorProfileId, number, line.inventoryId, vendorId, line.expectedQuantity - line.quantity, line.reservedQuantity),
+      hasLedgerBranch
+        ? database.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,
+          batch_number,reference_type,reference_id,reason,actor_profile_id)
+          SELECT ?,inventory.branch_id,?,'offline_sale',?,?,inventory.quantity,inventory.batch_number,'offline_sale',sale.id,'Atomic counter FEFO allocation',?
+          FROM pharmacy_inventory inventory JOIN offline_sales sale ON sale.sale_number = ?
+          WHERE inventory.id = ? AND inventory.vendor_id = ?
+            AND inventory.quantity = ? AND inventory.reserved_quantity = ?`).bind(vendorId, line.inventoryId, line.expectedQuantity, -line.quantity,
+            actorProfileId, number, line.inventoryId, vendorId, line.expectedQuantity - line.quantity, line.reservedQuantity)
+        : database.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,
+          reference_type,reference_id,reason,actor_profile_id)
+          SELECT ?,?,'offline_sale',-?,inventory.quantity,'offline_sale',sale.id,'Atomic counter FEFO allocation',?
+          FROM pharmacy_inventory inventory JOIN offline_sales sale ON sale.sale_number = ?
+          WHERE inventory.id = ? AND inventory.vendor_id = ?
+            AND inventory.quantity = ? AND inventory.reserved_quantity = ?`).bind(vendorId, line.inventoryId, line.quantity,
+            actorProfileId, number, line.inventoryId, vendorId, line.expectedQuantity - line.quantity, line.reservedQuantity),
     );
   }
   statements.push(prepareOfflineTaxInvoiceStatement(database, number, actorProfileId));

@@ -28,3 +28,13 @@ export function parseCustomerPortalIntent(search: string): CustomerPortalIntent 
   const openOrders = addInventoryId !== null || params.get("section") === "orders";
   return { openOrders, addInventoryId };
 }
+
+export function parseCustomerPrescriptionIntent(search: string): boolean {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  return params.get("section") === "prescriptions";
+}
+
+export function medicineDetailUrl(productId: number, pincode = ""): string {
+  const cleanPin = /^\d{6}$/.test(pincode.trim()) ? pincode.trim() : "";
+  return cleanPin ? `/medicines/${productId}?pincode=${cleanPin}` : `/medicines/${productId}`;
+}

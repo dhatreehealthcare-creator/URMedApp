@@ -16,6 +16,8 @@ const allowedPurposes = new Set([
   "cod_deposit_proof",
   "refund_payout_proof",
   "opening_balance_schedule",
+  "purchase_order_document",
+  "product_image",
 ]);
 const proofExtensions = new Set(["jpg", "jpeg", "png", "pdf"]);
 const mimeByExtension: Record<string, string[]> = {
@@ -164,6 +166,15 @@ export async function POST(request: Request) {
     } else if (purpose === "offline_prescription") {
       if (profile.role !== "vendor") return Response.json({ error: "Only an operational pharmacy may capture a counter prescription" }, { status: 403 });
       vendorId = (await requireVendorPermission(request, "sale.write", { profile })).vendorId;
+    } else if (purpose === "purchase_order_document") {
+      if (profile.role !== "vendor") return Response.json({ error: "Only an authorized pharmacy operator may upload purchase order documents" }, { status: 403 });
+      vendorId = (await requireVendorPermission(request, "purchase.write", { profile })).vendorId;
+    } else if (purpose === "product_image") {
+      if (profile.role === "vendor") {
+        vendorId = (await requireVendorPermission(request, "product.submit", { profile })).vendorId;
+      } else if (profile.role !== "admin") {
+        return Response.json({ error: "Only an administrator or authorized vendor may upload product images" }, { status: 403 });
+      }
     } else if (purpose === "prescription" && profile.role !== "customer") {
       return Response.json({ error: "Only a customer may upload a prescription" }, { status: 403 });
     }

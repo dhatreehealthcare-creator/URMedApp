@@ -10,6 +10,7 @@ import { redactPrivateVendorLocation } from "../../../lib/location-privacy";
 import { asPositiveInteger, rupeesToPaise } from "../../../lib/money";
 import { currentOperationalVendorPredicate } from "../../../lib/operational-vendor";
 import { requireVendorPermission } from "../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../lib/vendor-branches";
 import { attachPublishedVendorLocation } from "../../../lib/vendor-public-location";
 
 type InventoryRow = {
@@ -42,10 +43,18 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const mine = url.searchParams.get("scope") === "mine";
+    const requestedBranchId = url.searchParams.get("branchId") ? Number(url.searchParams.get("branchId")) : null;
     const query = (url.searchParams.get("q") ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const vendorAccess = mine ? await requireVendorPermission(request, "inventory.read") : null;
 
     const rows = await withDomainDb(async (conn) => {
+      const branchFilterId = vendorAccess
+        ? (await resolveVendorBranchContext(conn, {
+            vendorId: vendorAccess.vendorId,
+            actorProfileId: vendorAccess.profile.id,
+            requestedBranchId,
+          })).activeBranchId
+        : null;
       if (isPgQueryable(conn)) {
         const params: unknown[] = [];
         const push = (value: unknown) => {
@@ -75,6 +84,9 @@ export async function GET(request: Request) {
 
         if (vendorAccess) {
           where = `i.vendor_id = ${push(vendorAccess.vendorId)}`;
+          if (branchFilterId) {
+            where += ` AND COALESCE(i.branch_id, ${branchFilterId}) = ${push(branchFilterId)}`;
+          }
           purchaseColumn = `, i.purchase_price_paise AS "purchasePricePaise"`;
           quantityColumn = "i.quantity";
         }
@@ -88,7 +100,7 @@ export async function GET(request: Request) {
 
         const res = await conn.query<InventoryRow>(
           `
-            SELECT i.id, i.vendor_id AS "vendorId", i.product_id AS "productId", p.legacy_id AS "legacyId",
+            SELECT i.id, i.vendor_id AS "vendorId", i.branch_id AS "branchId", i.product_id AS "productId", p.legacy_id AS "legacyId",
               p.name AS "productName", COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
               p.prescription_required AS "prescriptionRequired",
               v.business_name AS "businessName", v.home_delivery AS "homeDelivery",
@@ -147,6 +159,10 @@ export async function GET(request: Request) {
       if (vendorAccess) {
         where = "i.vendor_id = ?";
         bindings.push(vendorAccess.vendorId);
+        if (branchFilterId) {
+          where += " AND COALESCE(i.branch_id, ?) = ?";
+          bindings.push(branchFilterId, branchFilterId);
+        }
         purchaseColumn = ", i.purchase_price_paise AS purchasePricePaise";
         quantityColumn = "i.quantity";
       }
@@ -158,7 +174,7 @@ export async function GET(request: Request) {
       }
       bindings.push(mine ? 200 : 60);
       const result = await db.prepare(`
-        SELECT i.id, i.vendor_id AS vendorId, i.product_id AS productId, p.legacy_id AS legacyId,
+        SELECT i.id, i.vendor_id AS vendorId, i.branch_id AS branchId, i.product_id AS productId, p.legacy_id AS legacyId,
           p.name AS productName, COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
           p.prescription_required AS prescriptionRequired,
           v.business_name AS businessName, v.home_delivery AS homeDelivery,
@@ -227,9 +243,16 @@ export async function POST(request: Request) {
     }
     const dosage = String(body.dosage ?? "").trim().slice(0, 80);
     const reorderLevel = Math.max(0, Math.min(Number(body.reorderLevel ?? 5) || 5, 100000));
+    const requestedBranchId = body.branchId ? Number(body.branchId) : null;
     const requestId = request.headers.get("cf-ray") ?? "";
 
     const outcome = await withDomainDb(async (conn) => {
+      const branchCtx = await resolveVendorBranchContext(conn, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
+      const branchId = branchCtx.activeBranchId;
       if (isPgQueryable(conn)) {
         try {
           return await (conn as DbClient).transaction(async (tx) => {
@@ -268,15 +291,16 @@ export async function POST(request: Request) {
             const inserted = await tx.queryOne<{ id: number }>(
               `
                 INSERT INTO pharmacy_inventory (
-                  vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
+                  vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
                   dosage, purchase_price_paise, sale_price_paise, quantity, gst_percent,
                   reorder_level, quarantine_status, active
                 )
-                VALUES ($1, $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, 'available', TRUE)
+                VALUES ($1, $2, $3, $4, $5::date, $6::date, $7, $8, $9, $10, $11, $12, 'available', TRUE)
                 RETURNING id
               `,
               [
                 vendorId,
+                branchId,
                 product.id,
                 batchNumber,
                 expiryDate,
@@ -295,11 +319,11 @@ export async function POST(request: Request) {
             await tx.execute(
               `
                 INSERT INTO stock_ledger
-                  (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                    reference_type, reference_id, reason, actor_profile_id)
-                VALUES ($1, $2, 'opening_stock', $3, $3, 'inventory', $2, 'Audited opening stock entry', $4)
+                  (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                    batch_number, reference_type, reference_id, reason, actor_profile_id)
+                VALUES ($1, $2, $3, 'opening_stock', 0, $4, $4, $5, 'inventory', $3, 'Audited opening stock entry', $6)
               `,
-              [vendorId, inserted.id, quantity, profile.id],
+              [vendorId, branchId, inserted.id, quantity, batchNumber, profile.id],
             );
             await appendAuditEventInTransaction(tx, {
               vendorId,
@@ -359,15 +383,15 @@ export async function POST(request: Request) {
       }
       const results = await db.batch([
         db.prepare(`
-          INSERT INTO pharmacy_inventory (vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
+          INSERT INTO pharmacy_inventory (vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
             dosage, purchase_price_paise, sale_price_paise, quantity, gst_percent, reorder_level, quarantine_status, active)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
         `).bind(
-          vendorId, product.id, batchNumber, expiryDate, manufacturingDate || null,
+          vendorId, branchId, product.id, batchNumber, expiryDate, manufacturingDate || null,
           dosage, purchasePricePaise, salePricePaise, quantity, gstPercent, reorderLevel,
         ),
-        db.prepare(`INSERT INTO stock_ledger (vendor_id,inventory_id,movement_type,quantity_delta,balance_after,reference_type,reference_id,reason,actor_profile_id)
-          SELECT vendor_id,id,'opening_stock',quantity,quantity,'inventory',id,'Audited opening stock entry',? FROM pharmacy_inventory
+        db.prepare(`INSERT INTO stock_ledger (vendor_id,branch_id,inventory_id,movement_type,quantity_before,quantity_delta,balance_after,batch_number,reference_type,reference_id,reason,actor_profile_id)
+          SELECT vendor_id,branch_id,id,'opening_stock',0,quantity,quantity,batch_number,'inventory',id,'Audited opening stock entry',? FROM pharmacy_inventory
           WHERE vendor_id=? AND product_id=? AND batch_number=?`).bind(profile.id, vendorId, product.id, batchNumber),
       ]);
       const inventoryId = Number(results[0]?.meta.last_row_id);

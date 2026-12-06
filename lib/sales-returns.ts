@@ -505,26 +505,27 @@ async function processVendorSalesReturnPg(input: {
         returnedCostPaise, calculated.refundPaise,
       ]);
 
-      const updatedInventory = await tx.queryOne<{ quantity: number }>(`
+      const updatedInventory = await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(`
         UPDATE pharmacy_inventory
         SET quantity = quantity + $1,
             free_quantity = COALESCE(free_quantity, 0) + $2,
             quarantine_status = CASE WHEN $3 THEN quarantine_status ELSE 'returned_quarantine' END,
             updated_at = NOW()
         WHERE id = $4 AND vendor_id = $5
-        RETURNING quantity
+        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
       `, [saleable ? quantity : 0, freeUnitsToRestore, saleable, inventoryId, vendorId]);
       if (!updatedInventory) {
         throw new SalesReturnError("Return inventory batch not found", 404);
       }
 
+      const ledgerDelta = saleable ? quantity : 0;
       await tx.execute(`
-        INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-          reference_type, reference_id, reason, actor_profile_id)
-        VALUES ($1, $2, $3, $4, $5, 'sales_return', $6, $7, $8)
+        INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+          batch_number, reference_type, reference_id, reason, actor_profile_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'sales_return', $9, $10, $11)
       `, [
-        vendorId, inventoryId, saleable ? "sale_return_restock" : "sale_return_quarantine",
-        saleable ? quantity : 0, updatedInventory.quantity, returnId, reason, actorProfileId,
+        vendorId, updatedInventory.branchId, inventoryId, saleable ? "sale_return_restock" : "sale_return_quarantine",
+        updatedInventory.quantity - ledgerDelta, ledgerDelta, updatedInventory.quantity, updatedInventory.batchNumber, returnId, reason, actorProfileId,
       ]);
 
       await tx.execute(`
@@ -710,10 +711,11 @@ export async function processVendorSalesReturn(input: {
     throw error;
   }
 
-  const [hasReturnExtensions, hasReturnItemAlloc, hasReceivableOffsetCol] = await Promise.all([
+  const [hasReturnExtensions, hasReturnItemAlloc, hasReceivableOffsetCol, hasLedgerBranch] = await Promise.all([
     hasTableColumn(db, "sales_returns", "return_category"),
     hasTableColumn(db, "sales_return_items", "paid_quantity"),
     hasTableColumn(db, "sales_returns", "receivable_offset_paise"),
+    hasTableColumn(db, "stock_ledger", "branch_id"),
   ]);
   const findExistingReturn = async () => {
     if (!normalizedKey || !hasReturnExtensions) return null;
@@ -1253,20 +1255,36 @@ export async function processVendorSalesReturn(input: {
       insertReturnStatement,
       insertReturnItemStmt,
       inventoryUpdateStatement,
-      db.prepare(
-        `INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-           reference_type, reference_id, reason, actor_profile_id)
-         SELECT i.vendor_id, i.id, ?, ?, i.quantity, 'sales_return', ?, ?, ?
-         FROM pharmacy_inventory i WHERE i.id = ? AND i.vendor_id = ?`,
-      ).bind(
-        saleable ? "sale_return_restock" : "sale_return_quarantine",
-        saleable ? quantity : 0,
-        returnId,
-        reason,
-        actorProfileId,
-        inventoryId,
-        vendorId,
-      ),
+      hasLedgerBranch
+        ? db.prepare(
+            `INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+               batch_number, reference_type, reference_id, reason, actor_profile_id)
+             SELECT i.vendor_id, i.branch_id, i.id, ?, i.quantity - ?, ?, i.quantity, i.batch_number, 'sales_return', ?, ?, ?
+             FROM pharmacy_inventory i WHERE i.id = ? AND i.vendor_id = ?`,
+          ).bind(
+            saleable ? "sale_return_restock" : "sale_return_quarantine",
+            saleable ? quantity : 0,
+            saleable ? quantity : 0,
+            returnId,
+            reason,
+            actorProfileId,
+            inventoryId,
+            vendorId,
+          )
+        : db.prepare(
+            `INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
+               reference_type, reference_id, reason, actor_profile_id)
+             SELECT i.vendor_id, i.id, ?, ?, i.quantity, 'sales_return', ?, ?, ?
+             FROM pharmacy_inventory i WHERE i.id = ? AND i.vendor_id = ?`,
+          ).bind(
+            saleable ? "sale_return_restock" : "sale_return_quarantine",
+            saleable ? quantity : 0,
+            returnId,
+            reason,
+            actorProfileId,
+            inventoryId,
+            vendorId,
+          ),
       ...ledgerStatements,
       audit,
     ]);

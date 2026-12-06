@@ -25,6 +25,182 @@ function prescriptionNumber() {
   return `RX-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
 }
 
+function prescriptionStatusLabel(status: string): string {
+  if (status === "uploaded") return "Under Review";
+  if (status === "clarification_required") return "Clearer Copy Required";
+  if (status === "approved" || status === "rejected") return "Reviewed";
+  return status.replaceAll("_", " ");
+}
+
+function prescriptionReviewDecision(status: string): string | null {
+  if (status === "approved" || status === "rejected" || status === "clarification_required") return status;
+  return null;
+}
+
+type EnrichedPrescriptionItem = {
+  id: number;
+  prescriptionId: number;
+  productId: number | null;
+  medicineText: string;
+  dosageText: string;
+  durationText: string;
+  quantityApproved: number | null;
+  productName: string | null;
+  composition: string | null;
+  dosageForm: string | null;
+  packaging: string | null;
+  unitsPerPack: number;
+  inventoryId: number | null;
+  salePricePaise: number | null;
+  mrpPaise: number | null;
+  unitPricePaise: number | null;
+  availableQuantity: number | null;
+  inStock: boolean;
+};
+
+async function attachPrescriptionItems(
+  conn: D1Database | DbClient | DbTransaction,
+  rows: Array<Record<string, unknown>>,
+) {
+  if (!rows.length) return rows;
+  const ids = rows.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
+  const itemsByPrescription = new Map<number, EnrichedPrescriptionItem[]>();
+
+  if (ids.length) {
+    if (isPgClient(conn)) {
+      const itemRes = await conn.query<Record<string, unknown>>(
+        `
+          SELECT pi.id, pi.prescription_id AS "prescriptionId", pi.product_id AS "productId",
+            pi.medicine_text AS "medicineText", pi.dosage_text AS "dosageText",
+            pi.duration_text AS "durationText", pi.quantity_approved AS "quantityApproved",
+            prod.name AS "productName", prod.composition, COALESCE(df.name, '') AS "dosageForm",
+            prod.packaging, GREATEST(COALESCE(prod.units_per_pack, 1), 1) AS "unitsPerPack",
+            inv.id AS "inventoryId", inv.sale_price_paise AS "salePricePaise",
+            COALESCE(NULLIF(inv.mrp_paise, 0), inv.sale_price_paise) AS "mrpPaise",
+            (inv.quantity - inv.reserved_quantity) AS "availableQuantity"
+          FROM prescription_items pi
+          JOIN prescriptions pr ON pr.id = pi.prescription_id
+          LEFT JOIN products prod ON prod.id = pi.product_id
+          LEFT JOIN dosage_forms df ON df.id = prod.dosage_form_id
+          LEFT JOIN pharmacy_inventory inv ON inv.id = (
+            SELECT offer.id FROM pharmacy_inventory offer
+            WHERE offer.product_id = pi.product_id AND offer.vendor_id = pr.vendor_id
+              AND offer.active = TRUE AND offer.quarantine_status = 'available'
+              AND offer.cold_chain_status IN ('not_applicable', 'within_range')
+              AND offer.expiry_date IS NOT NULL
+              AND offer.expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+              AND (offer.quantity - offer.reserved_quantity) > 0
+            ORDER BY offer.sale_price_paise ASC, offer.expiry_date ASC, offer.id ASC
+            LIMIT 1
+          )
+          WHERE pi.prescription_id = ANY($1::bigint[])
+          ORDER BY pi.id ASC
+        `,
+        [ids],
+      );
+      for (const item of itemRes.rows) {
+        const pid = Number(item.prescriptionId);
+        const unitsPerPack = Math.max(1, Number(item.unitsPerPack ?? 1));
+        const salePricePaise = item.salePricePaise === null || item.salePricePaise === undefined ? null : Number(item.salePricePaise);
+        const mrpPaise = item.mrpPaise === null || item.mrpPaise === undefined ? salePricePaise : Number(item.mrpPaise);
+        const availableQuantity = item.availableQuantity === null || item.availableQuantity === undefined ? null : Number(item.availableQuantity);
+        const list = itemsByPrescription.get(pid) ?? [];
+        list.push({
+          id: Number(item.id),
+          prescriptionId: pid,
+          productId: item.productId ? Number(item.productId) : null,
+          medicineText: String(item.medicineText ?? ""),
+          dosageText: String(item.dosageText ?? ""),
+          durationText: String(item.durationText ?? ""),
+          quantityApproved: item.quantityApproved === null || item.quantityApproved === undefined ? null : Number(item.quantityApproved),
+          productName: item.productName ? String(item.productName) : null,
+          composition: item.composition ? String(item.composition) : null,
+          dosageForm: item.dosageForm ? String(item.dosageForm) : null,
+          packaging: item.packaging ? String(item.packaging) : null,
+          unitsPerPack,
+          inventoryId: item.inventoryId ? Number(item.inventoryId) : null,
+          salePricePaise,
+          mrpPaise,
+          unitPricePaise: salePricePaise === null ? null : Math.round(salePricePaise / unitsPerPack),
+          availableQuantity,
+          inStock: Boolean(item.inventoryId && availableQuantity && availableQuantity > 0),
+        });
+        itemsByPrescription.set(pid, list);
+      }
+    } else {
+      const placeholders = ids.map(() => "?").join(",");
+      const itemRes = await conn.prepare(
+        `
+          SELECT pi.id, pi.prescription_id AS prescriptionId, pi.product_id AS productId,
+            pi.medicine_text AS medicineText, pi.dosage_text AS dosageText,
+            pi.duration_text AS durationText, pi.quantity_approved AS quantityApproved,
+            prod.name AS productName, prod.composition, COALESCE(df.name, '') AS dosageForm,
+            prod.packaging, CASE WHEN COALESCE(prod.units_per_pack, 1) > 1 THEN prod.units_per_pack ELSE 1 END AS unitsPerPack,
+            inv.id AS inventoryId, inv.sale_price_paise AS salePricePaise,
+            COALESCE(NULLIF(inv.mrp_paise, 0), inv.sale_price_paise) AS mrpPaise,
+            (inv.quantity - inv.reserved_quantity) AS availableQuantity
+          FROM prescription_items pi
+          JOIN prescriptions pr ON pr.id = pi.prescription_id
+          LEFT JOIN products prod ON prod.id = pi.product_id
+          LEFT JOIN dosage_forms df ON df.id = prod.dosage_form_id
+          LEFT JOIN pharmacy_inventory inv ON inv.id = (
+            SELECT offer.id FROM pharmacy_inventory offer
+            WHERE offer.product_id = pi.product_id AND offer.vendor_id = pr.vendor_id
+              AND offer.active = 1 AND offer.quarantine_status = 'available'
+              AND offer.cold_chain_status IN ('not_applicable', 'within_range')
+              AND offer.expiry_date IS NOT NULL AND date(offer.expiry_date) >= date('now')
+              AND (offer.quantity - offer.reserved_quantity) > 0
+            ORDER BY offer.sale_price_paise ASC, date(offer.expiry_date) ASC, offer.id ASC
+            LIMIT 1
+          )
+          WHERE pi.prescription_id IN (${placeholders})
+          ORDER BY pi.id ASC
+        `,
+      ).bind(...ids).all<Record<string, unknown>>();
+      for (const item of itemRes.results) {
+        const pid = Number(item.prescriptionId);
+        const unitsPerPack = Math.max(1, Number(item.unitsPerPack ?? 1));
+        const salePricePaise = item.salePricePaise === null || item.salePricePaise === undefined ? null : Number(item.salePricePaise);
+        const mrpPaise = item.mrpPaise === null || item.mrpPaise === undefined ? salePricePaise : Number(item.mrpPaise);
+        const availableQuantity = item.availableQuantity === null || item.availableQuantity === undefined ? null : Number(item.availableQuantity);
+        const list = itemsByPrescription.get(pid) ?? [];
+        list.push({
+          id: Number(item.id),
+          prescriptionId: pid,
+          productId: item.productId ? Number(item.productId) : null,
+          medicineText: String(item.medicineText ?? ""),
+          dosageText: String(item.dosageText ?? ""),
+          durationText: String(item.durationText ?? ""),
+          quantityApproved: item.quantityApproved === null || item.quantityApproved === undefined ? null : Number(item.quantityApproved),
+          productName: item.productName ? String(item.productName) : null,
+          composition: item.composition ? String(item.composition) : null,
+          dosageForm: item.dosageForm ? String(item.dosageForm) : null,
+          packaging: item.packaging ? String(item.packaging) : null,
+          unitsPerPack,
+          inventoryId: item.inventoryId ? Number(item.inventoryId) : null,
+          salePricePaise,
+          mrpPaise,
+          unitPricePaise: salePricePaise === null ? null : Math.round(salePricePaise / unitsPerPack),
+          availableQuantity,
+          inStock: Boolean(item.inventoryId && availableQuantity && availableQuantity > 0),
+        });
+        itemsByPrescription.set(pid, list);
+      }
+    }
+  }
+
+  return rows.map((row) => {
+    const status = String(row.status ?? "");
+    return {
+      ...row,
+      statusLabel: prescriptionStatusLabel(status),
+      reviewDecision: prescriptionReviewDecision(status),
+      canReplaceBeforeReview: status === "uploaded" || status === "clarification_required",
+      items: itemsByPrescription.get(Number(row.id)) ?? [],
+    };
+  });
+}
+
 async function listForCustomer(conn: D1Database | DbClient | DbTransaction, profileId: number) {
   if (isPgClient(conn)) {
     const res = await conn.query<Record<string, unknown>>(
@@ -47,12 +223,15 @@ async function listForCustomer(conn: D1Database | DbClient | DbTransaction, prof
       `,
       [profileId],
     );
-    return res.rows.map((row) => ({
-      ...row,
-      id: Number(row.id),
-      vendorId: row.vendorId === null ? null : Number(row.vendorId),
-      documentId: Number(row.documentId),
-    }));
+    return attachPrescriptionItems(
+      conn,
+      res.rows.map((row) => ({
+        ...row,
+        id: Number(row.id),
+        vendorId: row.vendorId === null ? null : Number(row.vendorId),
+        documentId: Number(row.documentId),
+      })),
+    );
   }
   const result = await conn.prepare(`
     SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
@@ -69,7 +248,7 @@ async function listForCustomer(conn: D1Database | DbClient | DbTransaction, prof
     JOIN stored_documents d ON d.id = p.document_id
     WHERE p.customer_profile_id = ? ORDER BY p.created_at DESC LIMIT 100
   `).bind(profileId).all();
-  return result.results;
+  return attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
 }
 
 async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendorId: number) {
@@ -96,12 +275,15 @@ async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendor
       `,
       [vendorId],
     );
-    return res.rows.map((row) => ({
-      ...row,
-      id: Number(row.id),
-      vendorId: Number(row.vendorId),
-      documentId: Number(row.documentId),
-    }));
+    return attachPrescriptionItems(
+      conn,
+      res.rows.map((row) => ({
+        ...row,
+        id: Number(row.id),
+        vendorId: Number(row.vendorId),
+        documentId: Number(row.documentId),
+      })),
+    );
   }
   const result = await conn.prepare(`
     SELECT p.id, p.prescription_number AS prescriptionNumber, p.vendor_id AS vendorId,
@@ -120,7 +302,7 @@ async function listForVendor(conn: D1Database | DbClient | DbTransaction, vendor
     JOIN stored_documents d ON d.id = p.document_id
     WHERE p.vendor_id = ? ORDER BY CASE p.status WHEN 'uploaded' THEN 0 WHEN 'clarification_required' THEN 1 ELSE 2 END, p.created_at DESC LIMIT 100
   `).bind(vendorId).all();
-  return result.results;
+  return attachPrescriptionItems(conn, result.results as Array<Record<string, unknown>>);
 }
 
 export async function GET(request: Request) {
@@ -183,14 +365,14 @@ export async function POST(request: Request) {
               `
                 SELECT id, prescription_number AS "prescriptionNumber", vendor_id AS "vendorId"
                 FROM prescriptions
-                WHERE id = $1 AND customer_profile_id = $2 AND status = 'clarification_required'
+                WHERE id = $1 AND customer_profile_id = $2 AND status IN ('uploaded', 'clarification_required')
                 LIMIT 1
                 FOR UPDATE
               `,
               [replacePrescriptionId, profile.id],
             );
             if (!existing || Number(existing.vendorId) !== vendorId) {
-              return Response.json({ error: "Only a prescription awaiting clarification can be replaced" }, { status: 409 });
+              return Response.json({ error: "Only an unreviewed prescription or one awaiting clarification can be replaced" }, { status: 409 });
             }
             prescriptionId = Number(existing.id);
             number = existing.prescriptionNumber;
@@ -264,7 +446,12 @@ export async function POST(request: Request) {
           }
           return Response.json(
             {
-              prescription: { id: prescriptionId, prescriptionNumber: number, status: "uploaded" },
+              prescription: {
+                id: prescriptionId,
+                prescriptionNumber: number,
+                status: "uploaded",
+                statusLabel: prescriptionStatusLabel("uploaded"),
+              },
               prescriptions: await listForCustomer(tx, profile.id),
             },
             { status: replacePrescriptionId ? 200 : 201 },
@@ -284,9 +471,9 @@ export async function POST(request: Request) {
       let number: string;
       if (replacePrescriptionId) {
         const existing = await db.prepare(`SELECT id, prescription_number AS prescriptionNumber, vendor_id AS vendorId
-          FROM prescriptions WHERE id = ? AND customer_profile_id = ? AND status = 'clarification_required' LIMIT 1`)
+          FROM prescriptions WHERE id = ? AND customer_profile_id = ? AND status IN ('uploaded', 'clarification_required') LIMIT 1`)
           .bind(replacePrescriptionId, profile.id).first<{ id: number; prescriptionNumber: string; vendorId: number }>();
-        if (!existing || existing.vendorId !== vendorId) return Response.json({ error: "Only a prescription awaiting clarification can be replaced" }, { status: 409 });
+        if (!existing || existing.vendorId !== vendorId) return Response.json({ error: "Only an unreviewed prescription or one awaiting clarification can be replaced" }, { status: 409 });
         prescriptionId = existing.id; number = existing.prescriptionNumber;
         const replacement = await db.batch([
           db.prepare(`UPDATE prescriptions SET document_id = ?, patient_name = ?, patient_address = ?, prescriber_name = ?,
@@ -316,7 +503,15 @@ export async function POST(request: Request) {
         await db.prepare("UPDATE stored_documents SET vendor_id = ? WHERE id = ?").bind(vendorId, documentId).run();
         await appendAuditEvent({ vendorId, actorProfileId: profile.id, action: "prescription.uploaded", entityType: "prescription", entityId: prescriptionId, after: { number, documentId, patientName, prescriberName, prescribedOn }, requestId: request.headers.get("cf-ray") ?? "" });
       }
-      return Response.json({ prescription: { id: prescriptionId, prescriptionNumber: number, status: "uploaded" }, prescriptions: await listForCustomer(db, profile.id) }, { status: replacePrescriptionId ? 200 : 201 });
+      return Response.json({
+        prescription: {
+          id: prescriptionId,
+          prescriptionNumber: number,
+          status: "uploaded",
+          statusLabel: prescriptionStatusLabel("uploaded"),
+        },
+        prescriptions: await listForCustomer(db, profile.id),
+      }, { status: replacePrescriptionId ? 200 : 201 });
     });
   } catch (error) {
     return errorResponse(error);

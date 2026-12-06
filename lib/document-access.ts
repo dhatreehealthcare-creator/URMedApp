@@ -185,6 +185,14 @@ export async function canDownloadStoredDocument(input: {
     const { vendorId } = await requireVendorPermission(request, "sale.write");
     return vendorId === document.vendorId;
   }
+  if (document.purpose === "purchase_order_document") {
+    if (profile.role !== "vendor" || !document.vendorId) return false;
+    const { vendorId } = await requireVendorPermission(request, "purchase.write");
+    return vendorId === document.vendorId;
+  }
+  if (document.purpose === "product_image") {
+    return Boolean(profile.id);
+  }
   if (document.purpose === "opening_balance_schedule") {
     return false;
   }

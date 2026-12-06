@@ -1161,3 +1161,158 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
   .status-milestone-hero, .status-milestone-grid > article { grid-template-columns: 1fr; }
   .auth-live-card.customer-onboarding-card, .customer-phone-verification { grid-template-columns: 1fr; }
 }
+
+
+/* Medby Phase 2 & Phase 3 UI Extensions */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
+.pin-checker-inline { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; }
+.pin-checker-inline input { border: 0; outline: 0; width: 150px; font-size: 13px; color: var(--ink); }
+.pin-checker-inline button { border: 0; background: var(--teal); color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.pin-checker-inline button.pin-clear { background: #e8efed; color: var(--ink); }
+.pin-popover { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block: 10px; }
+
+.search-mode-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.search-mode-tabs button { border: 1px solid #d5e3df; background: #fff; color: var(--ink); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.search-mode-tabs button.active { background: var(--teal); border-color: var(--teal); color: #fff; }
+.search-shell { position: relative; max-width: 650px; }
+.search-shell .search-panel { margin-top: 10px; }
+.search-suggestions { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; background: #fff; border: 1px solid #d4e2de; border-radius: 14px; box-shadow: 0 18px 36px rgba(15, 38, 34, 0.14); overflow: hidden; }
+.suggestion-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 15px; border-bottom: 1px solid #eef3f1; text-decoration: none; color: inherit; }
+.suggestion-row:last-child { border-bottom: 0; }
+.suggestion-row:hover { background: #f2faf7; }
+.suggestion-row strong { display: block; font-size: 14px; }
+.suggestion-row small { color: var(--muted); font-size: 12px; }
+.suggestion-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; white-space: nowrap; }
+.suggestion-right em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--teal); background: #e8f7f1; padding: 2px 7px; border-radius: 999px; }
+.suggestion-right b { font-size: 12px; color: var(--ink); }
+
+.hero-cta-row { margin-top: 16px; max-width: 650px; }
+.upload-rx-hero-cta { display: inline-flex; align-items: center; gap: 12px; padding: 11px 16px; border-radius: 14px; border: 1px solid #bae3d4; background: #f0fbf7; color: #09523c; text-decoration: none; font-size: 14px; }
+.upload-rx-hero-cta strong { display: block; font-size: 14px; }
+.upload-rx-hero-cta small { display: block; color: var(--muted); font-size: 12px; }
+.upload-rx-hero-cta:hover { border-color: var(--teal); background: #e3f7ef; }
+
+.product-pack-line { display: block; color: var(--muted); margin-top: 2px; }
+.pin-card-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--teal); margin-top: 4px; }
+.unit-price-mini { display: block; font-size: 11px; color: var(--teal); font-weight: 600; }
+.card-cta-pair { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.card-detail-link { font-size: 12px; padding: 6px 10px; border-radius: 8px; text-decoration: none; }
+
+.medicine-detail-wrap { width: min(1160px, calc(100% - 32px)); margin: 24px auto 60px; display: grid; gap: 22px; }
+.detail-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.detail-breadcrumb a { display: inline-flex; align-items: center; gap: 6px; color: var(--teal); text-decoration: none; font-weight: 600; font-size: 14px; }
+.pin-active-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: #e8f7f1; color: var(--teal); font-size: 12px; font-weight: 600; }
+
+.medicine-hero-card, .detail-panel { background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 22px; }
+.medicine-hero-card { display: grid; grid-template-columns: 280px 1fr; gap: 26px; }
+.medicine-hero-media { display: flex; flex-direction: column; gap: 12px; }
+.medicine-hero-media img { width: 100%; height: 240px; object-fit: contain; border-radius: 14px; background: #f8fbfa; border: 1px solid #e4ece9; }
+.medicine-placeholder-art { height: 240px; border-radius: 14px; background: linear-gradient(145deg, #ebf8f3, #f5faf8); display: grid; place-content: center; text-align: center; gap: 8px; color: var(--teal); border: 1px solid #d5ebe2; }
+.medicine-badge-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.rx-badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.rx-badge.rx { background: #fff3e6; color: #9c4a00; }
+.rx-badge.otc { background: #e8f7f1; color: #087f5b; }
+.schedule-pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #eef3f2; color: var(--ink); font-weight: 600; }
+
+.medicine-hero-info h1 { margin: 6px 0 8px; font-family: var(--font-jakarta), sans-serif; font-size: 28px; }
+.medicine-subline { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+.ingredients-box { background: #f7fbf9; border: 1px solid #dceae5; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.ingredients-box strong { display: block; font-size: 13px; margin-bottom: 6px; }
+.ingredients-box ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 5px; }
+.ingredients-box li { display: flex; justify-content: space-between; font-size: 13px; border-bottom: 1px dashed #dfece7; padding-bottom: 4px; }
+.ingredients-box li:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.spec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
+.spec-grid > div { background: #fafcfb; border: 1px solid #ebf1ef; border-radius: 10px; padding: 9px 12px; }
+.spec-grid dt { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.spec-grid dd { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.pin-status-inline.ok { color: var(--teal); }
+.pin-status-inline.miss { color: #b45309; }
+
+.medicine-price-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; border-top: 1px solid #e7efec; padding-top: 16px; }
+.price-stack { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.price-stack strong { font-size: 26px; color: var(--ink); }
+.price-stack del { color: var(--muted); font-size: 14px; }
+.unit-price-chip { background: #e8f7f1; color: var(--teal); padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+
+.detail-panel-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.detail-panel-head h2 { margin: 4px 0; font-family: var(--font-jakarta), sans-serif; font-size: 21px; }
+.detail-panel-head p { margin: 0; color: var(--muted); font-size: 13px; max-width: 700px; }
+.safety-policy-pill, .clinical-review-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.safety-policy-pill { background: #eef6ff; color: #1e429f; }
+.clinical-review-badge.reviewed { background: #e8f7f1; color: #087f5b; }
+.clinical-review-badge.needs-review { background: #fef3c7; color: #92400e; }
+
+.baseline-pinned-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 14px; background: #f2faf7; border: 1.5px solid var(--teal); margin-bottom: 14px; }
+.baseline-tag { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 800; color: var(--teal); }
+.baseline-pinned-card h3 { margin: 3px 0; font-size: 17px; }
+.baseline-metrics { display: flex; gap: 22px; }
+.baseline-metrics small { display: block; color: var(--muted); font-size: 11px; }
+.baseline-metrics strong { font-size: 16px; }
+
+.alternatives-table-wrap { overflow-x: auto; }
+.alternatives-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.alternatives-table th, .alternatives-table td { text-align: left; padding: 11px 10px; border-bottom: 1px solid #eaf0ee; vertical-align: top; }
+.alternatives-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.alternatives-table td small { display: block; color: var(--muted); font-size: 12px; }
+.verified-alt-tag { display: inline-flex; align-items: center; gap: 4px; color: var(--teal); font-size: 11px; font-weight: 600; margin-top: 3px; }
+.unit-price-highlight { color: var(--teal); }
+.diff-badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.diff-badge.cheaper { background: #e8f7f1; color: #087f5b; }
+.diff-badge.costlier { background: #fff3e6; color: #b45309; }
+.diff-badge.same { background: #eef3f2; color: var(--ink); }
+.alt-actions { display: flex; gap: 6px; }
+
+.clinical-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.clinical-grid article { background: #fafcfb; border: 1px solid #ebf1ef; border-radius: 12px; padding: 14px; }
+.clinical-grid article.warning-card { background: #fff9f2; border-color: #fde3c4; }
+.clinical-grid h3 { margin: 0 0 6px; font-size: 14px; }
+.clinical-grid p { margin: 0; font-size: 13px; color: #364945; line-height: 1.5; }
+.clinical-faqs { margin-top: 16px; display: grid; gap: 8px; }
+.clinical-faqs h3 { margin: 0 0 4px; font-size: 15px; }
+.clinical-faqs details { background: #fafcfb; border: 1px solid #e5eeeb; border-radius: 10px; padding: 10px 14px; }
+.clinical-faqs summary { font-weight: 600; font-size: 13px; cursor: pointer; }
+.clinical-faqs details p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Rx camera & preview & vendor structured mapping */
+.rx-capture-box { display: grid; gap: 10px; }
+.rx-capture-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rx-upload-btn { flex: 1; min-width: 230px; }
+.camera-fallback-note { color: #92400e; font-size: 12px; }
+.camera-preview-frame { background: #0d1d1a; padding: 12px; border-radius: 14px; display: grid; gap: 10px; }
+.camera-preview-frame video { width: 100%; max-height: 320px; border-radius: 10px; object-fit: cover; }
+.camera-frame-controls { display: flex; gap: 10px; flex-wrap: wrap; }
+.rx-pre-upload-preview, .rx-inline-viewer { background: #f8fbfa; border: 1px solid #dce9e4; border-radius: 12px; padding: 10px; display: grid; gap: 8px; }
+.rx-preview-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.rx-image-frame { max-width: 100%; max-height: 340px; object-fit: contain; border-radius: 8px; background: #fff; }
+.rx-pdf-frame { width: 100%; height: 360px; border: 1px solid #dce6e3; border-radius: 8px; background: #fff; }
+.rx-record-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rx-confirmed-items { margin-top: 12px; background: #f4faf7; border: 1px solid #d2e7df; border-radius: 12px; padding: 12px; }
+.rx-confirmed-items > strong { display: block; font-size: 13px; margin-bottom: 8px; }
+.rx-confirmed-items ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.rx-confirmed-items li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px dashed #d3e5de; }
+.rx-confirmed-items li:last-child { border-bottom: 0; padding-bottom: 0; }
+.rx-confirmed-items li small { display: block; color: var(--muted); font-size: 12px; }
+.rx-item-price-stock { display: flex; align-items: center; gap: 10px; }
+.structured-rx-items { display: grid; gap: 8px; margin-top: 8px; }
+.structured-rx-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+.structured-rx-row { display: grid; grid-template-columns: 120px 1.4fr 1fr 1fr 75px auto; gap: 6px; align-items: center; }
+.structured-rx-row input { padding: 7px 9px; border: 1px solid #cfddda; border-radius: 8px; font-size: 12px; }
+.review-decision-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* Vendor Branch & PO OCR Workflow */
+.branch-switcher-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #f4faf7; border: 1px solid #d0e5dd; border-radius: 14px; padding: 12px 16px; }
+.branch-switcher-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.branch-switcher-controls select { min-width: 220px; padding: 7px 10px; border-radius: 9px; border: 1px solid #c5dad3; background: #fff; font-weight: 600; }
+.po-upload-review-card { display: grid; gap: 14px; }
+.po-ocr-grid { overflow-x: auto; }
+.po-ocr-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.po-ocr-table th, .po-ocr-table td { padding: 8px 6px; border-bottom: 1px solid #e7efec; text-align: left; }
+.po-ocr-table input, .po-ocr-table select { width: 100%; padding: 6px 8px; border: 1px solid #d0dfda; border-radius: 7px; font-size: 12px; }
+.pack-math-pill { display: inline-block; background: #e8f7f1; color: var(--teal); padding: 3px 8px; border-radius: 8px; font-weight: 700; white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .medicine-hero-card { grid-template-columns: 1fr; }
+  .spec-grid, .clinical-grid { grid-template-columns: 1fr; }
+  .structured-rx-row { grid-template-columns: 1fr 1fr; }
+}
