@@ -50,9 +50,14 @@ test("free staging custom domain targets only staging.medby.in and retains worke
 
 test("free staging migration set omits legacy imports and fixed-password test identities", async () => {
   const { files, statements } = await prepareFreeStagingMigrations();
-  assert.equal(files.length, 39);
+  assert.equal(files.length, 44);
   assert.ok(files.includes("0001_synthetic_staging_catalog.sql"));
   assert.ok(files.includes("0059_medby_phase2_phase3_staging.sql"));
+  assert.ok(files.includes("0060_medby_group1_catalogue_matching.sql"));
+  assert.ok(files.includes("0061_medby_group2_inventory_stock.sql"));
+  assert.ok(files.includes("0062_medby_group3_vendor_portal.sql"));
+  assert.ok(files.includes("0063_medby_group4_customer_checkout_idempotency.sql"));
+  assert.ok(files.includes("0064_medby_group5_prescription_management.sql"));
   assert.match(statements, /Synthetic Test Tablet 100mg/);
   assert.doesNotMatch(statements, /test:customer|test:admin|@urmed\.test|legacy_backup'\s*,/);
 });

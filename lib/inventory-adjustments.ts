@@ -6,6 +6,10 @@ import { mapPostingDbError } from "./gl-posting.ts";
 import { GlDomainError, hasTableColumn } from "./gl-shared.ts";
 import { prepareInventoryAdjustmentGlStatements } from "./inventory-gl.ts";
 import { allocateEntityId } from "./sequence.ts";
+import {
+  detectStockLedgerCapabilities,
+  insertStockLedgerFromInventoryPg,
+} from "./stock-ledger.ts";
 
 export type InventoryAdjustmentDb = D1Database | DbClient | DbTransaction;
 
@@ -44,6 +48,8 @@ type AdjustmentReason = {
 
 type InventorySnapshot = {
   id: number;
+  productId?: number;
+  branchId?: number | null;
   productName: string;
   batchNumber: string;
   quantity: number;
@@ -57,6 +63,7 @@ type ManualAdjustmentInput = {
   db: InventoryAdjustmentDb;
   vendorId: number;
   actorProfileId: number;
+  branchId?: number | null;
   inventoryId: number;
   expectedQuantity: number;
   quantityDelta: number;
@@ -76,6 +83,7 @@ type CompleteCountInput = {
   db: InventoryAdjustmentDb;
   vendorId: number;
   actorProfileId: number;
+  branchId?: number | null;
   scopeLabel: string;
   notes?: string;
   idempotencyKey: string;
@@ -132,13 +140,15 @@ function adjustmentCostImpact(input: {
   };
 }
 
-async function inventoryForVendor(db: D1Database, vendorId: number, inventoryId: number) {
-  const [hasReservedFree, hasLedgerBranch] = await Promise.all([
+async function inventoryForVendor(db: D1Database, vendorId: number, inventoryId: number, branchId?: number | null) {
+  const [hasReservedFree, hasInvBranch] = await Promise.all([
     hasTableColumn(db, "pharmacy_inventory", "reserved_free_quantity"),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
   ]);
+  const branchSelect = hasInvBranch ? "inventory.branch_id AS branchId," : "NULL AS branchId,";
   const inventory = await db.prepare(`
-    SELECT inventory.id, product.name AS productName, inventory.batch_number AS batchNumber,
+    SELECT inventory.id, inventory.product_id AS productId, ${branchSelect}
+      product.name AS productName, inventory.batch_number AS batchNumber,
       inventory.quantity, COALESCE(inventory.free_quantity, 0) AS freeQuantity,
       ${hasReservedFree ? "COALESCE(inventory.reserved_free_quantity, 0)" : "0"} AS reservedFreeQuantity,
       COALESCE(inventory.purchase_price_paise, 0) AS purchasePricePaise,
@@ -147,6 +157,9 @@ async function inventoryForVendor(db: D1Database, vendorId: number, inventoryId:
     WHERE inventory.id = ? AND inventory.vendor_id = ? LIMIT 1
   `).bind(inventoryId, vendorId).first<InventorySnapshot>();
   if (!inventory) throw new InventoryAdjustmentError("Inventory batch not found", 404);
+  if (hasInvBranch && branchId && inventory.branchId && Number(inventory.branchId) !== Number(branchId)) {
+    throw new InventoryAdjustmentError("Inventory batch belongs to a different branch", 403);
+  }
   return inventory;
 }
 
@@ -219,10 +232,17 @@ async function applyPgInventoryAdjustment(
       return { ...existing, duplicate: true as const };
     }
 
+    const [hasInvBranch, hasAdjBranch] = await Promise.all([
+      hasTableColumn(tx, "pharmacy_inventory", "branch_id"),
+      hasTableColumn(tx, "inventory_adjustments", "branch_id"),
+    ]);
+
     // Tier B: lock pharmacy_inventory parent row FOR UPDATE before reading reason & inserting child adjustment
     const inventory = await tx.queryOne<InventorySnapshot>(
       `
-        SELECT inventory.id, product.name AS "productName", inventory.batch_number AS "batchNumber",
+        SELECT inventory.id, inventory.product_id AS "productId",
+          ${hasInvBranch ? 'inventory.branch_id AS "branchId",' : 'NULL::bigint AS "branchId",'}
+          product.name AS "productName", inventory.batch_number AS "batchNumber",
           inventory.quantity, COALESCE(inventory.free_quantity, 0) AS "freeQuantity",
           COALESCE(inventory.reserved_free_quantity, 0) AS "reservedFreeQuantity",
           COALESCE(inventory.purchase_price_paise, 0) AS "purchasePricePaise",
@@ -235,6 +255,9 @@ async function applyPgInventoryAdjustment(
       [inventoryId, vendorId],
     );
     if (!inventory) throw new InventoryAdjustmentError("Inventory batch not found", 404);
+    if (hasInvBranch && input.branchId && inventory.branchId && Number(inventory.branchId) !== Number(input.branchId)) {
+      throw new InventoryAdjustmentError("Inventory batch belongs to a different branch", 403);
+    }
 
     const reason = await tx.queryOne<AdjustmentReason>(
       `
@@ -290,34 +313,65 @@ async function applyPgInventoryAdjustment(
     let insertedAdj: NonNullable<Awaited<ReturnType<typeof adjustmentByKey>>> | null = null;
     try {
       insertedAdj = await tx.queryOne<NonNullable<Awaited<ReturnType<typeof adjustmentByKey>>>>(
-        `
-          INSERT INTO inventory_adjustments
-            (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
-              reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
-              reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-          VALUES ($1, $2, $3, $4, 'manual', NULL, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-          RETURNING id, adjustment_number AS "adjustmentNumber", inventory_id AS "inventoryId",
-            expected_quantity AS "expectedQuantity", quantity_delta AS "quantityDelta",
-            balance_after AS "balanceAfter", source_type AS "sourceType", reason_code AS "reasonCode", notes
-        `,
-        [
-          adjustmentNumber,
-          key,
-          vendorId,
-          inventoryId,
-          reason.code,
-          reason.label,
-          expectedQuantity,
-          expectedQuantity,
-          quantityDelta,
-          balanceAfter,
-          inventory.reservedQuantity,
-          costImpact.unitCostPaise,
-          costImpact.costPaise,
-          costImpact.freeQuantityDelta,
-          notes,
-          actorProfileId,
-        ],
+        hasAdjBranch
+          ? `
+              INSERT INTO inventory_adjustments
+                (adjustment_number, idempotency_key, vendor_id, branch_id, inventory_id, source_type, source_id,
+                  reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
+                  reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
+              VALUES ($1, $2, $3, $17, $4, 'manual', NULL, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+              RETURNING id, adjustment_number AS "adjustmentNumber", inventory_id AS "inventoryId",
+                expected_quantity AS "expectedQuantity", quantity_delta AS "quantityDelta",
+                balance_after AS "balanceAfter", source_type AS "sourceType", reason_code AS "reasonCode", notes
+            `
+          : `
+              INSERT INTO inventory_adjustments
+                (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+                  reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
+                  reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
+              VALUES ($1, $2, $3, $4, 'manual', NULL, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+              RETURNING id, adjustment_number AS "adjustmentNumber", inventory_id AS "inventoryId",
+                expected_quantity AS "expectedQuantity", quantity_delta AS "quantityDelta",
+                balance_after AS "balanceAfter", source_type AS "sourceType", reason_code AS "reasonCode", notes
+            `,
+        hasAdjBranch
+          ? [
+              adjustmentNumber,
+              key,
+              vendorId,
+              inventoryId,
+              reason.code,
+              reason.label,
+              expectedQuantity,
+              expectedQuantity,
+              quantityDelta,
+              balanceAfter,
+              inventory.reservedQuantity,
+              costImpact.unitCostPaise,
+              costImpact.costPaise,
+              costImpact.freeQuantityDelta,
+              notes,
+              actorProfileId,
+              inventory.branchId ?? input.branchId ?? null,
+            ]
+          : [
+              adjustmentNumber,
+              key,
+              vendorId,
+              inventoryId,
+              reason.code,
+              reason.label,
+              expectedQuantity,
+              expectedQuantity,
+              quantityDelta,
+              balanceAfter,
+              inventory.reservedQuantity,
+              costImpact.unitCostPaise,
+              costImpact.costPaise,
+              costImpact.freeQuantityDelta,
+              notes,
+              actorProfileId,
+            ],
       );
       if (!insertedAdj) {
         throw new Error("Inventory adjustment could not be created");
@@ -338,25 +392,22 @@ async function applyPgInventoryAdjustment(
         throw new InventoryAdjustmentError("Inventory adjustment could not be reconciled. Refresh before retrying.");
       }
 
-      await tx.execute(
-        `
-          INSERT INTO stock_ledger
-            (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-              batch_number, reference_type, reference_id, reason, actor_profile_id)
-          SELECT $1, i.branch_id, $2, 'inventory_adjustment', $3, $4, $5, i.batch_number, 'inventory_adjustment', $6, $7, $8
-          FROM pharmacy_inventory i WHERE i.id = $2
-        `,
-        [
-          vendorId,
-          inventoryId,
-          expectedQuantity,
-          quantityDelta,
-          balanceAfter,
-          insertedAdj.id,
-          `${reason.label}${notes === "" ? "" : ` · ${notes}`}`,
-          actorProfileId,
-        ],
-      );
+      await insertStockLedgerFromInventoryPg(tx, {
+        vendorId,
+        inventoryId,
+        branchId: inventory.branchId ?? input.branchId ?? null,
+        productId: inventory.productId ?? null,
+        batchNumber: inventory.batchNumber,
+        movementType: "inventory_adjustment",
+        physicalDelta: quantityDelta,
+        reservedDelta: 0,
+        physicalAfter: balanceAfter,
+        reservedAfter: inventory.reservedQuantity,
+        referenceType: "inventory_adjustment",
+        referenceId: insertedAdj.id,
+        reason: `${reason.label}${notes === "" ? "" : ` · ${notes}`}`,
+        actorProfileId,
+      });
 
       if (costImpact.costPaise !== 0) {
         const absCost = Math.abs(costImpact.costPaise);
@@ -413,11 +464,13 @@ export async function applyInventoryAdjustment(input: ManualAdjustmentInput) {
   }
   const reasonCode = input.reasonCode.trim().toLowerCase();
   const notes = input.notes.trim().slice(0, 300);
-  const [inventory, reason] = await Promise.all([
-    inventoryForVendor(db, vendorId, inventoryId),
+  const [inventory, reason, ledgerCaps, hasAdjBranch] = await Promise.all([
+    inventoryForVendor(db, vendorId, inventoryId, input.branchId),
     db.prepare(`SELECT code, label, direction, requires_notes AS requiresNotes
       FROM inventory_adjustment_reason_codes WHERE code = ? AND active = 1 LIMIT 1`)
       .bind(reasonCode).first<AdjustmentReason>(),
+    detectStockLedgerCapabilities(db),
+    hasTableColumn(db, "inventory_adjustments", "branch_id"),
   ]);
   if (!reason || reason.code === "cycle_count_variance") throw new InventoryAdjustmentError("Choose an active manual adjustment reason", 400);
   if ((quantityDelta > 0 && reason.direction === "decrease") || (quantityDelta < 0 && reason.direction === "increase")) {
@@ -449,26 +502,29 @@ export async function applyInventoryAdjustment(input: ManualAdjustmentInput) {
     purchasePricePaise: inventory.purchasePricePaise,
     quantityDelta,
   });
-  const [adjustmentId, hasLedgerBranch] = await Promise.all([
-    accountingMode.mode === "gl" ? allocateEntityId(db, "inventory_adjustments") : Promise.resolve(null),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
-  ]);
+  const adjustmentId = accountingMode.mode === "gl"
+    ? await allocateEntityId(db, "inventory_adjustments")
+    : null;
   const statements: D1PreparedStatement[] = [
     adjustmentId !== null
       ? db.prepare(`INSERT INTO inventory_adjustments
-        (id, adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+        (id, adjustment_number, idempotency_key, vendor_id, ${hasAdjBranch ? "branch_id, " : ""}inventory_id, source_type, source_id,
           reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
           reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-        VALUES (?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(adjustmentId, adjustmentNumber, key, vendorId, inventoryId, reason.code, reason.label, expectedQuantity,
+        VALUES (?, ?, ?, ?, ${hasAdjBranch ? "?, " : ""}?, 'manual', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(adjustmentId, adjustmentNumber, key, vendorId,
+          ...(hasAdjBranch ? [inventory.branchId ?? input.branchId ?? null] : []),
+          inventoryId, reason.code, reason.label, expectedQuantity,
           expectedQuantity, quantityDelta, balanceAfter, inventory.reservedQuantity,
           costImpact.unitCostPaise, costImpact.costPaise, costImpact.freeQuantityDelta, notes, actorProfileId)
       : db.prepare(`INSERT INTO inventory_adjustments
-        (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+        (adjustment_number, idempotency_key, vendor_id, ${hasAdjBranch ? "branch_id, " : ""}inventory_id, source_type, source_id,
           reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
           reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-        VALUES (?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(adjustmentNumber, key, vendorId, inventoryId, reason.code, reason.label, expectedQuantity,
+        VALUES (?, ?, ?, ${hasAdjBranch ? "?, " : ""}?, 'manual', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(adjustmentNumber, key, vendorId,
+          ...(hasAdjBranch ? [inventory.branchId ?? input.branchId ?? null] : []),
+          inventoryId, reason.code, reason.label, expectedQuantity,
           expectedQuantity, quantityDelta, balanceAfter, inventory.reservedQuantity,
           costImpact.unitCostPaise, costImpact.costPaise, costImpact.freeQuantityDelta, notes, actorProfileId),
     db.prepare(`UPDATE pharmacy_inventory
@@ -478,27 +534,43 @@ export async function applyInventoryAdjustment(input: ManualAdjustmentInput) {
       WHERE id = ? AND vendor_id = ? AND quantity = ?
         AND quantity + ? >= reserved_quantity AND quantity + ? >= 0`)
       .bind(quantityDelta, costImpact.freeQuantityDelta, inventoryId, vendorId, expectedQuantity, quantityDelta, quantityDelta),
-    hasLedgerBranch
-      ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta,
-          balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
-        SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, 'inventory_adjustment',
-          adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity, inventory.batch_number, 'inventory_adjustment', adjustment.id,
+    ledgerCaps.hasGroup2Snapshots
+      ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, product_id, movement_type,
+          quantity_before, quantity_delta, balance_after,
+          physical_before, physical_after, reserved_before, reserved_after, available_before, available_after,
+          batch_number, reference_type, reference_id, reason, actor_profile_id)
+        SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, inventory.product_id, 'inventory_adjustment',
+          adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity,
+          adjustment.expected_quantity, inventory.quantity, inventory.reserved_quantity, inventory.reserved_quantity,
+          adjustment.expected_quantity - inventory.reserved_quantity, inventory.quantity - inventory.reserved_quantity,
+          inventory.batch_number, 'inventory_adjustment', adjustment.id,
           adjustment.reason_label || CASE WHEN adjustment.notes = '' THEN '' ELSE ' · ' || adjustment.notes END,
           adjustment.created_by_profile_id
         FROM inventory_adjustments adjustment
         JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
         WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
         .bind(adjustmentNumber, vendorId)
-      : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
-          balance_after, reference_type, reference_id, reason, actor_profile_id)
-        SELECT adjustment.vendor_id, adjustment.inventory_id, 'inventory_adjustment',
-          adjustment.quantity_delta, inventory.quantity, 'inventory_adjustment', adjustment.id,
-          adjustment.reason_label || CASE WHEN adjustment.notes = '' THEN '' ELSE ' · ' || adjustment.notes END,
-          adjustment.created_by_profile_id
-        FROM inventory_adjustments adjustment
-        JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
-        WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
-        .bind(adjustmentNumber, vendorId),
+      : ledgerCaps.hasBranchColumns
+        ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta,
+            balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
+          SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, 'inventory_adjustment',
+            adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity, inventory.batch_number, 'inventory_adjustment', adjustment.id,
+            adjustment.reason_label || CASE WHEN adjustment.notes = '' THEN '' ELSE ' · ' || adjustment.notes END,
+            adjustment.created_by_profile_id
+          FROM inventory_adjustments adjustment
+          JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
+          WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
+          .bind(adjustmentNumber, vendorId)
+        : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
+            balance_after, reference_type, reference_id, reason, actor_profile_id)
+          SELECT adjustment.vendor_id, adjustment.inventory_id, 'inventory_adjustment',
+            adjustment.quantity_delta, inventory.quantity, 'inventory_adjustment', adjustment.id,
+            adjustment.reason_label || CASE WHEN adjustment.notes = '' THEN '' ELSE ' · ' || adjustment.notes END,
+            adjustment.created_by_profile_id
+          FROM inventory_adjustments adjustment
+          JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
+          WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
+          .bind(adjustmentNumber, vendorId),
   ];
   if (accountingMode.mode === "gl") {
     assertNoLegacyDualPosting(accountingMode.mode, "gl", "manual inventory adjustment");
@@ -662,11 +734,18 @@ async function completePgInventoryCount(db: DbClient | DbTransaction, input: Com
       });
     }
 
+    const [hasInvBranch, hasAdjBranch, hasSessionBranch] = await Promise.all([
+      hasTableColumn(tx, "pharmacy_inventory", "branch_id"),
+      hasTableColumn(tx, "inventory_adjustments", "branch_id"),
+      hasTableColumn(tx, "inventory_count_sessions", "branch_id"),
+    ]);
     const batchIds = [...normalized.keys()].sort((a, b) => a - b);
     // Tier B: lock all pharmacy_inventory rows strictly in ascending id order BEFORE creating count/adjustments
     const inventoryRes = await tx.query<InventorySnapshot>(
       `
-        SELECT inventory.id, product.name AS "productName",
+        SELECT inventory.id, inventory.product_id AS "productId",
+          ${hasInvBranch ? 'inventory.branch_id AS "branchId",' : 'NULL::bigint AS "branchId",'}
+          product.name AS "productName",
           inventory.batch_number AS "batchNumber", inventory.quantity,
           COALESCE(inventory.free_quantity, 0) AS "freeQuantity",
           COALESCE(inventory.reserved_free_quantity, 0) AS "reservedFreeQuantity",
@@ -684,6 +763,9 @@ async function completePgInventoryCount(db: DbClient | DbTransaction, input: Com
       throw new InventoryAdjustmentError("A selected inventory batch was not found", 404);
     }
     for (const inventory of inventoryRes.rows) {
+      if (hasInvBranch && input.branchId && inventory.branchId && Number(inventory.branchId) !== Number(input.branchId)) {
+        throw new InventoryAdjustmentError(`${inventory.productName}: batch belongs to a different branch`, 403);
+      }
       const line = normalized.get(inventory.id)!;
       if (inventory.quantity !== line.expectedQuantity) {
         throw new InventoryAdjustmentError(`${inventory.productName}: inventory changed before the count was submitted`);
@@ -719,16 +801,28 @@ async function completePgInventoryCount(db: DbClient | DbTransaction, input: Com
 
     try {
       const saved = await tx.queryOne<NonNullable<Awaited<ReturnType<typeof countSessionByKey>>>>(
-        `
-          INSERT INTO inventory_count_sessions
-            (session_number, idempotency_key, vendor_id, scope_label, notes, status,
-              line_count, variance_line_count, net_variance_quantity, completed_by_profile_id)
-          VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $8, $9)
-          RETURNING id, session_number AS "sessionNumber", line_count AS "lineCount",
-            variance_line_count AS "varianceLineCount", net_variance_quantity AS "netVarianceQuantity",
-            scope_label AS "scopeLabel", notes
-        `,
-        [sessionNumber, key, vendorId, scopeLabel, notes, variances.length, varianceLineCount, netVarianceQuantity, actorProfileId],
+        hasSessionBranch
+          ? `
+              INSERT INTO inventory_count_sessions
+                (session_number, idempotency_key, vendor_id, branch_id, scope_label, notes, status,
+                  line_count, variance_line_count, net_variance_quantity, completed_by_profile_id)
+              VALUES ($1, $2, $3, $10, $4, $5, 'completed', $6, $7, $8, $9)
+              RETURNING id, session_number AS "sessionNumber", line_count AS "lineCount",
+                variance_line_count AS "varianceLineCount", net_variance_quantity AS "netVarianceQuantity",
+                scope_label AS "scopeLabel", notes
+            `
+          : `
+              INSERT INTO inventory_count_sessions
+                (session_number, idempotency_key, vendor_id, scope_label, notes, status,
+                  line_count, variance_line_count, net_variance_quantity, completed_by_profile_id)
+              VALUES ($1, $2, $3, $4, $5, 'completed', $6, $7, $8, $9)
+              RETURNING id, session_number AS "sessionNumber", line_count AS "lineCount",
+                variance_line_count AS "varianceLineCount", net_variance_quantity AS "netVarianceQuantity",
+                scope_label AS "scopeLabel", notes
+            `,
+        hasSessionBranch
+          ? [sessionNumber, key, vendorId, scopeLabel, notes, variances.length, varianceLineCount, netVarianceQuantity, actorProfileId, input.branchId ?? inventoryRes.rows[0]?.branchId ?? null]
+          : [sessionNumber, key, vendorId, scopeLabel, notes, variances.length, varianceLineCount, netVarianceQuantity, actorProfileId],
       );
       if (!saved) throw new Error("Inventory count session could not be created");
 
@@ -755,32 +849,61 @@ async function completePgInventoryCount(db: DbClient | DbTransaction, input: Com
             quantityDelta: line.quantityDelta,
           });
           const adjRow = await tx.queryOne<{ id: number }>(
-            `
-              INSERT INTO inventory_adjustments
-                (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
-                  reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
-                  reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-              VALUES ($1, $2, $3, $4, 'cycle_count', $5, 'cycle_count_variance', 'Cycle-count variance',
-                $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-              RETURNING id
-            `,
-            [
-              adjustmentNumber,
-              lineKey,
-              vendorId,
-              line.inventory.id,
-              saved.id,
-              line.expectedQuantity,
-              line.expectedQuantity,
-              line.quantityDelta,
-              line.countedQuantity,
-              line.inventory.reservedQuantity,
-              costImpact.unitCostPaise,
-              costImpact.costPaise,
-              costImpact.freeQuantityDelta,
-              `Cycle count ${sessionNumber}`,
-              actorProfileId,
-            ],
+            hasAdjBranch
+              ? `
+                  INSERT INTO inventory_adjustments
+                    (adjustment_number, idempotency_key, vendor_id, branch_id, inventory_id, source_type, source_id,
+                      reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
+                      reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
+                  VALUES ($1, $2, $3, $16, $4, 'cycle_count', $5, 'cycle_count_variance', 'Cycle-count variance',
+                    $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                  RETURNING id
+                `
+              : `
+                  INSERT INTO inventory_adjustments
+                    (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+                      reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
+                      reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
+                  VALUES ($1, $2, $3, $4, 'cycle_count', $5, 'cycle_count_variance', 'Cycle-count variance',
+                    $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                  RETURNING id
+                `,
+            hasAdjBranch
+              ? [
+                  adjustmentNumber,
+                  lineKey,
+                  vendorId,
+                  line.inventory.id,
+                  saved.id,
+                  line.expectedQuantity,
+                  line.expectedQuantity,
+                  line.quantityDelta,
+                  line.countedQuantity,
+                  line.inventory.reservedQuantity,
+                  costImpact.unitCostPaise,
+                  costImpact.costPaise,
+                  costImpact.freeQuantityDelta,
+                  `Cycle count ${sessionNumber}`,
+                  actorProfileId,
+                  line.inventory.branchId ?? input.branchId ?? null,
+                ]
+              : [
+                  adjustmentNumber,
+                  lineKey,
+                  vendorId,
+                  line.inventory.id,
+                  saved.id,
+                  line.expectedQuantity,
+                  line.expectedQuantity,
+                  line.quantityDelta,
+                  line.countedQuantity,
+                  line.inventory.reservedQuantity,
+                  costImpact.unitCostPaise,
+                  costImpact.costPaise,
+                  costImpact.freeQuantityDelta,
+                  `Cycle count ${sessionNumber}`,
+                  actorProfileId,
+                ],
           );
           if (!adjRow) throw new Error("Cycle-count adjustment could not be created");
 
@@ -799,16 +922,22 @@ async function completePgInventoryCount(db: DbClient | DbTransaction, input: Com
             throw new InventoryAdjustmentError("Inventory changed while the count was being completed. Refresh and recount.");
           }
 
-          await tx.execute(
-            `
-              INSERT INTO stock_ledger
-                (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-                  batch_number, reference_type, reference_id, reason, actor_profile_id)
-              SELECT $1, i.branch_id, $2, 'cycle_count_adjustment', $3, $4, $5, i.batch_number, 'inventory_adjustment', $6, $7, $8
-              FROM pharmacy_inventory i WHERE i.id = $2
-            `,
-            [vendorId, line.inventory.id, line.expectedQuantity, line.quantityDelta, line.countedQuantity, adjRow.id, `Cycle count ${sessionNumber}`, actorProfileId],
-          );
+          await insertStockLedgerFromInventoryPg(tx, {
+            vendorId,
+            inventoryId: line.inventory.id,
+            branchId: line.inventory.branchId ?? input.branchId ?? null,
+            productId: line.inventory.productId ?? null,
+            batchNumber: line.inventory.batchNumber,
+            movementType: "cycle_count_adjustment",
+            physicalDelta: line.quantityDelta,
+            reservedDelta: 0,
+            physicalAfter: line.countedQuantity,
+            reservedAfter: line.inventory.reservedQuantity,
+            referenceType: "inventory_adjustment",
+            referenceId: adjRow.id,
+            reason: `Cycle count ${sessionNumber}`,
+            actorProfileId,
+          });
 
           if (costImpact.costPaise !== 0) {
             const absCost = Math.abs(costImpact.costPaise);
@@ -902,11 +1031,16 @@ export async function completeInventoryCount(input: CompleteCountInput) {
     });
   }
   const placeholders = [...normalized].map(() => "?").join(",");
-  const [hasReservedFree, hasLedgerBranch] = await Promise.all([
+  const [hasReservedFree, hasInvBranch, hasSessionBranch, hasAdjBranch, ledgerCaps] = await Promise.all([
     hasTableColumn(db, "pharmacy_inventory", "reserved_free_quantity"),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
+    hasTableColumn(db, "inventory_count_sessions", "branch_id"),
+    hasTableColumn(db, "inventory_adjustments", "branch_id"),
+    detectStockLedgerCapabilities(db),
   ]);
-  const inventoryResult = await db.prepare(`SELECT inventory.id, product.name AS productName,
+  const inventoryResult = await db.prepare(`SELECT inventory.id, inventory.product_id AS productId,
+      ${hasInvBranch ? "inventory.branch_id AS branchId," : "NULL AS branchId,"}
+      product.name AS productName,
       inventory.batch_number AS batchNumber, inventory.quantity,
       COALESCE(inventory.free_quantity, 0) AS freeQuantity,
       ${hasReservedFree ? "COALESCE(inventory.reserved_free_quantity, 0)" : "0"} AS reservedFreeQuantity,
@@ -917,6 +1051,9 @@ export async function completeInventoryCount(input: CompleteCountInput) {
     .bind(vendorId, ...normalized.keys()).all<InventorySnapshot>();
   if (inventoryResult.results.length !== normalized.size) throw new InventoryAdjustmentError("A selected inventory batch was not found", 404);
   for (const inventory of inventoryResult.results) {
+    if (hasInvBranch && input.branchId && inventory.branchId && Number(inventory.branchId) !== Number(input.branchId)) {
+      throw new InventoryAdjustmentError(`${inventory.productName}: batch belongs to a different branch`, 403);
+    }
     const line = normalized.get(inventory.id)!;
     if (inventory.quantity !== line.expectedQuantity) throw new InventoryAdjustmentError(`${inventory.productName}: inventory changed before the count was submitted`);
     if (line.countedQuantity < inventory.reservedQuantity) {
@@ -943,10 +1080,10 @@ export async function completeInventoryCount(input: CompleteCountInput) {
   const netVarianceQuantity = variances.reduce((sum, line) => sum + line.quantityDelta, 0);
   const statements: D1PreparedStatement[] = [
     db.prepare(`INSERT INTO inventory_count_sessions
-      (session_number, idempotency_key, vendor_id, scope_label, notes, status,
+      (session_number, idempotency_key, vendor_id, ${hasSessionBranch ? "branch_id, " : ""}scope_label, notes, status,
         line_count, variance_line_count, net_variance_quantity, completed_by_profile_id)
-      VALUES (?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)`)
-      .bind(sessionNumber, key, vendorId, scopeLabel, notes, variances.length,
+      VALUES (?, ?, ?, ${hasSessionBranch ? "?, " : ""}?, ?, 'completed', ?, ?, ?, ?)`)
+      .bind(sessionNumber, key, vendorId, ...(hasSessionBranch ? [input.branchId ?? inventoryResult.results[0]?.branchId ?? null] : []), scopeLabel, notes, variances.length,
         varianceLineCount, netVarianceQuantity, actorProfileId),
   ];
   const inventoryUpdateResultIndexes: number[] = [];
@@ -976,22 +1113,22 @@ export async function completeInventoryCount(input: CompleteCountInput) {
       statements.push(
         lineAdjustmentId !== null
           ? db.prepare(`INSERT INTO inventory_adjustments
-            (id, adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+            (id, adjustment_number, idempotency_key, vendor_id, ${hasAdjBranch ? "branch_id, " : ""}inventory_id, source_type, source_id,
               reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
               reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-            SELECT ?, ?, ?, ?, ?, 'cycle_count', session.id, 'cycle_count_variance', 'Cycle-count variance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ${hasAdjBranch ? "?, " : ""}?, 'cycle_count', session.id, 'cycle_count_variance', 'Cycle-count variance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             FROM inventory_count_sessions session WHERE session.session_number = ? AND session.vendor_id = ?`)
-            .bind(lineAdjustmentId, adjustmentNumber, lineKey, vendorId, line.inventory.id, line.expectedQuantity,
+            .bind(lineAdjustmentId, adjustmentNumber, lineKey, vendorId, ...(hasAdjBranch ? [line.inventory.branchId ?? input.branchId ?? null] : []), line.inventory.id, line.expectedQuantity,
               line.expectedQuantity, line.quantityDelta, line.countedQuantity, line.inventory.reservedQuantity,
               costImpact.unitCostPaise, costImpact.costPaise, costImpact.freeQuantityDelta,
               `Cycle count ${sessionNumber}`, actorProfileId, sessionNumber, vendorId)
           : db.prepare(`INSERT INTO inventory_adjustments
-            (adjustment_number, idempotency_key, vendor_id, inventory_id, source_type, source_id,
+            (adjustment_number, idempotency_key, vendor_id, ${hasAdjBranch ? "branch_id, " : ""}inventory_id, source_type, source_id,
               reason_code, reason_label, expected_quantity, quantity_before, quantity_delta, balance_after,
               reserved_quantity_snapshot, unit_cost_paise, cost_paise, free_quantity_delta, notes, created_by_profile_id)
-            SELECT ?, ?, ?, ?, 'cycle_count', session.id, 'cycle_count_variance', 'Cycle-count variance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ${hasAdjBranch ? "?, " : ""}?, 'cycle_count', session.id, 'cycle_count_variance', 'Cycle-count variance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             FROM inventory_count_sessions session WHERE session.session_number = ? AND session.vendor_id = ?`)
-            .bind(adjustmentNumber, lineKey, vendorId, line.inventory.id, line.expectedQuantity,
+            .bind(adjustmentNumber, lineKey, vendorId, ...(hasAdjBranch ? [line.inventory.branchId ?? input.branchId ?? null] : []), line.inventory.id, line.expectedQuantity,
               line.expectedQuantity, line.quantityDelta, line.countedQuantity, line.inventory.reservedQuantity,
               costImpact.unitCostPaise, costImpact.costPaise, costImpact.freeQuantityDelta,
               `Cycle count ${sessionNumber}`, actorProfileId, sessionNumber, vendorId),
@@ -1005,23 +1142,37 @@ export async function completeInventoryCount(input: CompleteCountInput) {
           WHERE id = ? AND vendor_id = ? AND quantity = ? AND ? >= reserved_quantity`)
         .bind(line.countedQuantity, costImpact.freeQuantityDelta, line.inventory.id, vendorId, line.expectedQuantity, line.countedQuantity));
       statements.push(
-        hasLedgerBranch
-          ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type,
-              quantity_before, quantity_delta, balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
-            SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, 'cycle_count_adjustment',
-              adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity, inventory.batch_number, 'inventory_adjustment', adjustment.id,
+        ledgerCaps.hasGroup2Snapshots
+          ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, product_id, movement_type,
+              quantity_before, quantity_delta, balance_after,
+              physical_before, physical_after, reserved_before, reserved_after, available_before, available_after,
+              batch_number, reference_type, reference_id, reason, actor_profile_id)
+            SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, inventory.product_id, 'cycle_count_adjustment',
+              adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity,
+              adjustment.expected_quantity, inventory.quantity, inventory.reserved_quantity, inventory.reserved_quantity,
+              adjustment.expected_quantity - inventory.reserved_quantity, inventory.quantity - inventory.reserved_quantity,
+              inventory.batch_number, 'inventory_adjustment', adjustment.id,
               'Cycle count ' || ?, adjustment.created_by_profile_id
             FROM inventory_adjustments adjustment JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
             WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
             .bind(sessionNumber, adjustmentNumber, vendorId)
-          : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type,
-              quantity_delta, balance_after, reference_type, reference_id, reason, actor_profile_id)
-            SELECT adjustment.vendor_id, adjustment.inventory_id, 'cycle_count_adjustment',
-              adjustment.quantity_delta, inventory.quantity, 'inventory_adjustment', adjustment.id,
-              'Cycle count ' || ?, adjustment.created_by_profile_id
-            FROM inventory_adjustments adjustment JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
-            WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
-            .bind(sessionNumber, adjustmentNumber, vendorId),
+          : ledgerCaps.hasBranchColumns
+            ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type,
+                quantity_before, quantity_delta, balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
+              SELECT adjustment.vendor_id, inventory.branch_id, adjustment.inventory_id, 'cycle_count_adjustment',
+                adjustment.expected_quantity, adjustment.quantity_delta, inventory.quantity, inventory.batch_number, 'inventory_adjustment', adjustment.id,
+                'Cycle count ' || ?, adjustment.created_by_profile_id
+              FROM inventory_adjustments adjustment JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
+              WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
+              .bind(sessionNumber, adjustmentNumber, vendorId)
+            : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type,
+                quantity_delta, balance_after, reference_type, reference_id, reason, actor_profile_id)
+              SELECT adjustment.vendor_id, adjustment.inventory_id, 'cycle_count_adjustment',
+                adjustment.quantity_delta, inventory.quantity, 'inventory_adjustment', adjustment.id,
+                'Cycle count ' || ?, adjustment.created_by_profile_id
+              FROM inventory_adjustments adjustment JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
+              WHERE adjustment.adjustment_number = ? AND adjustment.vendor_id = ?`)
+              .bind(sessionNumber, adjustmentNumber, vendorId),
       );
       if (accountingMode.mode === "gl") {
         assertNoLegacyDualPosting(accountingMode.mode, "gl", "cycle count inventory adjustment");

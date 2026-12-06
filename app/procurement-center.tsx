@@ -174,7 +174,12 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
         </div>
       </div>
     )}
-    <VendorPurchaseUpload branchId={activeBranchId} onCreated={() => { setPurchaseRefreshVersion((c) => c + 1); void load(); }} suppliers={suppliers} />
+    <VendorPurchaseUpload
+      branchId={activeBranchId}
+      onBranchMatched={(matchedId) => setActiveBranchId(matchedId)}
+      onCreated={() => { setPurchaseRefreshVersion((c) => c + 1); void load(); }}
+      suppliers={suppliers}
+    />
     <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">PURCHASE ORDER ENTRY</span><h2>Create supplier purchase order</h2><p>A draft records the supplier invoice and ordered quantities without changing physical stock or the accounting ledger.</p></div><button className="portal-outline" onClick={() => setRows((current) => [...current, blankRow(crypto.randomUUID())])} type="button"><Plus size={15} /> Add product row</button></div>
       <form onSubmit={savePurchase}><div className="portal-form-grid three"><label className="portal-field"><span>Stockist name *</span><select name="supplierId" required><option value="">Choose active supplier</option>{suppliers.filter((supplier) => supplier.status === "active").map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.businessName}</option>)}</select></label><label className="portal-field"><span>Supplier invoice number *</span><input name="invoiceNumber" required /></label><label className="portal-field"><span>Invoice date *</span><input defaultValue={new Date().toISOString().slice(0, 10)} name="invoiceDate" required type="date" /></label></div>
         <div className="portal-table-wrap"><div className="purchase-entry-table"><div className="purchase-entry-head"><span>Product</span><span>Batch</span><span>Expiry</span><span>Mfg.</span><span>Dosage</span><span>Purchase</span><span>Sale</span><span>MRP</span><span>Qty</span><span>Free</span><span>GST</span><span>Amount</span><span /></div>{rows.map((row) => {
@@ -185,7 +190,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
         <div className="purchase-footer"><div className="invoice-total horizontal"><span>Amount <strong>{money(totals.subtotal)}</strong></span><span>Tax <strong>{money(totals.tax)}</strong></span><span>Total amount <strong>{money(totals.total)}</strong></span></div><button className="portal-primary" disabled={Boolean(busy) || suppliers.filter((supplier) => supplier.status === "active").length === 0} type="submit">{busy === "purchase" ? "Creating purchase order…" : "Create draft purchase order"}</button></div>
       </form>
     </section>
-    <PurchaseLifecycleCenter refreshVersion={purchaseRefreshVersion} onChanged={() => void load()} />
+    <PurchaseLifecycleCenter branchId={activeBranchId || undefined} refreshVersion={purchaseRefreshVersion} onChanged={() => void load()} />
     <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">DOUBLE-ENTRY LEDGER</span><h2>Received purchase accounts</h2></div></div><div className="ledger-list live-ledger-list">{ledger.map((entry) => <article key={entry.id}><span>{entry.entryDate}</span><div><strong>{entry.accountCode.replaceAll("_", " ")}</strong><small>{entry.description}</small></div><em>{entry.debitPaise ? `Dr ${money(entry.debitPaise)}` : `Cr ${money(entry.creditPaise)}`}</em></article>)}{!ledger.length && <p className="procurement-empty">Ledger entries appear after the first goods receipt.</p>}</div></section>
   </div>;
 }

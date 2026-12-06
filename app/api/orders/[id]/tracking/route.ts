@@ -20,6 +20,7 @@ import {
 } from "../../../../../lib/transactional-email-outbox";
 import { canCustomerCancelOrder } from "../../../../../lib/customer-order-history";
 import { requireVendorPermission } from "../../../../../lib/vendor-access";
+import { detectStockLedgerCapabilities, insertStockLedgerFromInventoryPg } from "../../../../../lib/stock-ledger";
 import { issueOnlineTaxInvoice, prepareOnlineTaxInvoiceStatement, TaxInvoiceError } from "../../../../../lib/tax-invoice";
 import {
   DeliveryLocationProofError,
@@ -365,6 +366,54 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             ? `${pgNote || `Order ${workflowStatusLabels[status].toLowerCase()}`} · Browser GPS ${validatedProof.capturedAt}, accuracy ${validatedProof.accuracy}m`
             : pgNote || `Order ${workflowStatusLabels[status].toLowerCase()}`;
 
+          if (status === "delivered" && order.inventoryStatus === "reserved") {
+            const pgLedgerCaps = await detectStockLedgerCapabilities(tx);
+            await tx.query(
+              `SELECT id FROM pharmacy_inventory
+               WHERE id IN (SELECT inventory_id FROM inventory_reservations WHERE order_id = $1 AND status = 'active')
+               ORDER BY id FOR UPDATE`,
+              [orderId],
+            );
+            const activeReservations = (
+              await tx.query<{ id: number; vendorId: number; inventoryId: number; quantity: number }>(
+                `SELECT id, vendor_id AS "vendorId", inventory_id AS "inventoryId", quantity
+                 FROM inventory_reservations
+                 WHERE order_id = $1 AND status = 'active'
+                 ORDER BY id FOR UPDATE`,
+                [orderId],
+              )
+            ).rows;
+            for (const reservation of activeReservations) {
+              await tx.execute(
+                `UPDATE inventory_reservations
+                 SET status = 'committed', committed_at = CURRENT_TIMESTAMP,
+                     committed_by_profile_id = $1, status_reason = 'Committed on fulfilment delivery',
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = $2 AND status = 'active'`,
+                [profile.id, reservation.id],
+              );
+              if (pgLedgerCaps.hasGroup2Snapshots) {
+                await insertStockLedgerFromInventoryPg(tx, {
+                  vendorId: Number(reservation.vendorId),
+                  inventoryId: Number(reservation.inventoryId),
+                  movementType: "online_sale",
+                  physicalDelta: -Number(reservation.quantity),
+                  reservedDelta: -Number(reservation.quantity),
+                  referenceType: "order",
+                  referenceId: orderId,
+                  reason: pgNote || "Fulfilment deduction on order delivery",
+                  actorProfileId: profile.id,
+                  dedupeByMovementAndRef: true,
+                });
+              }
+            }
+            await tx.execute(
+              `UPDATE orders SET inventory_status = 'committed', updated_at = CURRENT_TIMESTAMP
+               WHERE id = $1 AND inventory_status = 'reserved'`,
+              [orderId],
+            );
+          }
+
           if (status === "cancelled") {
             if (order.inventoryStatus === "reserved") {
               await releaseOrderReservations({
@@ -372,8 +421,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                 orderId,
                 status: "released",
                 reason: pgNote,
+                actorProfileId: profile.id,
               });
             } else if (order.inventoryStatus === "committed") {
+              const pgLedgerCaps = await detectStockLedgerCapabilities(tx);
               // Tier A canonical ascending id lock on pharmacy_inventory before stock restoration
               await tx.query(
                 `
@@ -397,28 +448,48 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
                 [orderId],
               );
               for (const item of aggregates.rows) {
-                const restored = await tx.queryOne<{ vendorId: number; quantity: number }>(
+                const restored = await tx.queryOne<{ vendorId: number; branchId: number | null; productId: number; batchNumber: string; quantity: number; reservedQuantity: number }>(
                   `
                     UPDATE pharmacy_inventory
                     SET quantity = quantity + $1,
                         free_quantity = free_quantity + $2,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = $3
-                    RETURNING vendor_id AS "vendorId", quantity
+                    RETURNING vendor_id AS "vendorId", branch_id AS "branchId", product_id AS "productId",
+                              batch_number AS "batchNumber", quantity, reserved_quantity AS "reservedQuantity"
                   `,
                   [item.restoreQty, item.restoreFreeQty, item.inventoryId],
                 );
                 if (restored) {
-                  await tx.execute(
-                    `
-                      INSERT INTO stock_ledger (
-                        vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-                        reference_type, reference_id, reason, actor_profile_id
-                      )
-                      VALUES ($1, $2, 'order_cancel_restore', $3, $4, 'order', $5, $6, $7)
-                    `,
-                    [restored.vendorId, item.inventoryId, item.restoreQty, restored.quantity, orderId, pgNote, profile.id],
-                  );
+                  if (pgLedgerCaps.hasGroup2Snapshots) {
+                    await insertStockLedgerFromInventoryPg(tx, {
+                      vendorId: restored.vendorId,
+                      inventoryId: item.inventoryId,
+                      branchId: restored.branchId,
+                      productId: restored.productId,
+                      batchNumber: restored.batchNumber,
+                      movementType: "order_cancel_restore",
+                      physicalDelta: Number(item.restoreQty),
+                      reservedDelta: 0,
+                      referenceType: "order",
+                      referenceId: orderId,
+                      reason: pgNote,
+                      actorProfileId: profile.id,
+                      physicalAfter: restored.quantity,
+                      reservedAfter: restored.reservedQuantity,
+                    });
+                  } else {
+                    await tx.execute(
+                      `
+                        INSERT INTO stock_ledger (
+                          vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                          batch_number, reference_type, reference_id, reason, actor_profile_id
+                        )
+                        VALUES ($1, $2, $3, 'order_cancel_restore', $4, $5, $6, $7, 'order', $8, $9, $10)
+                      `,
+                      [restored.vendorId, restored.branchId, item.inventoryId, restored.quantity - Number(item.restoreQty), item.restoreQty, restored.quantity, restored.batchNumber, orderId, pgNote, profile.id],
+                    );
+                  }
                 }
               }
               await tx.execute(
@@ -1109,13 +1180,91 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }
     }
 
+    const ledgerCaps = await detectStockLedgerCapabilities(db);
     const statements = [];
+    if (status === "delivered" && order.inventoryStatus === "reserved") {
+      const activeReservations = (
+        await db
+          .prepare(
+            `SELECT id, vendor_id AS vendorId, inventory_id AS inventoryId, quantity
+             FROM inventory_reservations
+             WHERE order_id = ? AND status = 'active'
+             ORDER BY id`,
+          )
+          .bind(orderId)
+          .all<{ id: number; vendorId: number; inventoryId: number; quantity: number }>()
+      ).results;
+      for (const reservation of activeReservations) {
+        statements.push(
+          db
+            .prepare(
+              `UPDATE inventory_reservations
+               SET status = 'committed', committed_at = CURRENT_TIMESTAMP,
+                   committed_by_profile_id = ?, status_reason = 'Committed on fulfilment delivery',
+                   updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND status = 'active'`,
+            )
+            .bind(profile.id, reservation.id),
+        );
+        if (ledgerCaps.hasGroup2Snapshots) {
+          statements.push(
+            db
+              .prepare(
+                `INSERT INTO stock_ledger (
+                   vendor_id, branch_id, inventory_id, product_id, movement_type,
+                   quantity_before, quantity_delta, balance_after,
+                   physical_before, physical_after, reserved_before, reserved_after,
+                   available_before, available_after, batch_number,
+                   reference_type, reference_id, reason, actor_profile_id
+                 )
+                 SELECT r.vendor_id, i.branch_id, r.inventory_id, i.product_id, 'online_sale',
+                   i.quantity + r.quantity, -r.quantity, i.quantity,
+                   i.quantity + r.quantity, i.quantity,
+                   i.reserved_quantity + r.quantity, i.reserved_quantity,
+                   i.quantity - i.reserved_quantity, i.quantity - i.reserved_quantity,
+                   i.batch_number, 'order', r.order_id, ?, ?
+                 FROM inventory_reservations r
+                 JOIN pharmacy_inventory i ON i.id = r.inventory_id
+                 WHERE r.id = ? AND r.status = 'committed'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM stock_ledger existing
+                     WHERE existing.movement_type = 'online_sale' AND existing.reference_type = 'order'
+                       AND existing.reference_id = r.order_id AND existing.inventory_id = r.inventory_id
+                   )`,
+              )
+              .bind(note || "Fulfilment deduction on order delivery", profile.id, reservation.id),
+          );
+        }
+      }
+      statements.push(
+        db
+          .prepare(
+            `UPDATE orders SET inventory_status = 'committed', updated_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND inventory_status = 'reserved'`,
+          )
+          .bind(orderId),
+      );
+    }
     if (status === "cancelled") {
       const [hasFreeQuantity, hasPurchasePrice, hasOrderItemFree] = await Promise.all([
         hasTableColumn(db, "pharmacy_inventory", "free_quantity"),
         hasTableColumn(db, "pharmacy_inventory", "purchase_price_paise"),
         hasTableColumn(db, "order_items", "free_quantity"),
       ]);
+      const reservedRows = ledgerCaps.hasGroup2Snapshots && order.inventoryStatus === "reserved"
+        ? (
+            await db
+              .prepare(
+                `SELECT vendor_id AS vendorId, inventory_id AS inventoryId, SUM(quantity) AS qty
+                 FROM inventory_reservations
+                 WHERE order_id = ? AND status = 'active'
+                 GROUP BY vendor_id, inventory_id
+                 ORDER BY inventory_id`,
+              )
+              .bind(orderId)
+              .all<{ vendorId: number; inventoryId: number; qty: number }>()
+          ).results
+        : [];
       const freeQuantitySet = hasFreeQuantity && hasOrderItemFree
         ? `free_quantity = free_quantity + COALESCE((
           SELECT SUM(item.free_quantity)
@@ -1153,15 +1302,60 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
       statements.push(
         ...prepareOrderReservationReleaseStatements(db, { orderId, status: "released", reason: note }),
+        ...reservedRows.map((row) =>
+          db
+            .prepare(
+              `INSERT INTO stock_ledger (
+                 vendor_id, branch_id, inventory_id, product_id, movement_type,
+                 quantity_before, quantity_delta, balance_after,
+                 physical_before, physical_after, reserved_before, reserved_after,
+                 available_before, available_after, batch_number,
+                 reference_type, reference_id, reason, actor_profile_id
+               )
+               SELECT i.vendor_id, i.branch_id, i.id, i.product_id, 'order_release',
+                 i.quantity, 0, i.quantity,
+                 i.quantity, i.quantity,
+                 i.reserved_quantity + ?, i.reserved_quantity,
+                 i.quantity - (i.reserved_quantity + ?), i.quantity - i.reserved_quantity,
+                 i.batch_number, 'order', ?, ?, ?
+               FROM pharmacy_inventory i
+               WHERE i.id = ? AND i.vendor_id = ?
+                 AND EXISTS (SELECT 1 FROM inventory_reservations ir WHERE ir.order_id = ? AND ir.inventory_id = i.id AND ir.status = 'released')
+                 AND NOT EXISTS (
+                   SELECT 1 FROM stock_ledger existing
+                   WHERE existing.movement_type = 'order_release' AND existing.reference_type = 'order'
+                     AND existing.reference_id = ? AND existing.inventory_id = i.id
+                 )`,
+            )
+            .bind(row.qty, row.qty, orderId, note, profile.id, row.inventoryId, row.vendorId, orderId, orderId),
+        ),
         cancelUpdateStmt,
-        db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
-          reference_type, reference_id, reason, actor_profile_id)
-          SELECT i.vendor_id, i.id, 'order_cancel_restore', SUM(item.quantity), i.quantity, 'order', o.id, ?, ?
-          FROM orders o JOIN order_items item ON item.order_id = o.id
-          JOIN pharmacy_inventory i ON i.id = item.inventory_id
-          WHERE o.id = ? AND o.delivery_status = ? AND o.inventory_status='committed'
-            AND o.order_status NOT IN ('completed', 'cancelled')
-          GROUP BY i.vendor_id, i.id, i.quantity, o.id`).bind(note, profile.id, orderId, order.deliveryStatus),
+        ledgerCaps.hasGroup2Snapshots
+          ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, product_id, movement_type,
+              quantity_before, quantity_delta, balance_after,
+              physical_before, physical_after, reserved_before, reserved_after, available_before, available_after,
+              batch_number, reference_type, reference_id, reason, actor_profile_id)
+              SELECT i.vendor_id, i.branch_id, i.id, i.product_id, 'order_cancel_restore',
+                i.quantity - SUM(item.quantity), SUM(item.quantity), i.quantity,
+                i.quantity - SUM(item.quantity), i.quantity,
+                i.reserved_quantity, i.reserved_quantity,
+                (i.quantity - SUM(item.quantity)) - i.reserved_quantity, i.quantity - i.reserved_quantity,
+                i.batch_number, 'order', o.id, ?, ?
+              FROM orders o JOIN order_items item ON item.order_id = o.id
+              JOIN pharmacy_inventory i ON i.id = item.inventory_id
+              WHERE o.id = ? AND o.delivery_status = ? AND o.inventory_status='committed'
+                AND o.order_status NOT IN ('completed', 'cancelled')
+              GROUP BY i.vendor_id, i.branch_id, i.id, i.product_id, i.quantity, i.reserved_quantity, i.batch_number, o.id`)
+              .bind(note, profile.id, orderId, order.deliveryStatus)
+          : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta, balance_after,
+              reference_type, reference_id, reason, actor_profile_id)
+              SELECT i.vendor_id, i.id, 'order_cancel_restore', SUM(item.quantity), i.quantity, 'order', o.id, ?, ?
+              FROM orders o JOIN order_items item ON item.order_id = o.id
+              JOIN pharmacy_inventory i ON i.id = item.inventory_id
+              WHERE o.id = ? AND o.delivery_status = ? AND o.inventory_status='committed'
+                AND o.order_status NOT IN ('completed', 'cancelled')
+              GROUP BY i.vendor_id, i.id, i.quantity, o.id`)
+              .bind(note, profile.id, orderId, order.deliveryStatus),
         db.prepare(`UPDATE orders SET inventory_status='released', updated_at=CURRENT_TIMESTAMP
           WHERE id=? AND delivery_status=? AND inventory_status='committed'
             AND order_status NOT IN ('completed','cancelled')`).bind(orderId, order.deliveryStatus),

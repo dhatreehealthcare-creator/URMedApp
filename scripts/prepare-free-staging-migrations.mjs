@@ -43,15 +43,15 @@ function removePublicTestAccounts(name, sql) {
 
 export async function prepareFreeStagingMigrations({ write = false } = {}) {
   const names = (await readdir(sourceDir)).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
-  assert.equal(names.length, 60, "Unexpected D1 source migration count");
-  assert.deepEqual(names.map((name) => Number(name.slice(0, 4))), Array.from({ length: 60 }, (_, i) => i));
+  assert.equal(names.length, 65, "Unexpected D1 source migration count");
+  assert.deepEqual(names.map((name) => Number(name.slice(0, 4))), Array.from({ length: 65 }, (_, i) => i));
   const selected = names.filter((name) => name.startsWith("0000_") || Number(name.slice(0, 4)) >= 23);
   const files = new Map([["0001_synthetic_staging_catalog.sql", seed]]);
   for (const name of selected) {
     const source = await readFile(path.join(sourceDir, name), "utf8");
     files.set(name, removePublicTestAccounts(name, source));
   }
-  assert.equal(files.size, 39);
+  assert.equal(files.size, 44);
   const serialized = [...files.values()].join("\n");
   for (const forbidden of ["test:customer", "test:vendor", "test:admin", "test:delivery", "@urmed.test", "legacy_backup',", "82653beae118d41e23e29c582a86f50675468ed1b588c284704a7a3491e32184"]) {
     assert.ok(!serialized.includes(forbidden), `Public staging migration contains disallowed seed: ${forbidden}`);

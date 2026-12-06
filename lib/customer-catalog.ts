@@ -1,14 +1,27 @@
 import type { DbQueryable } from "../db/client.ts";
+import {
+  buildIngredientSignature,
+  evaluateMedicineEquivalence,
+  normalizeMedicineToken,
+  normalizeReleaseClassification,
+  normalizeRouteOfAdministration,
+  parseStructuredIngredients,
+  type AlternateLinkState,
+  type EquivalenceMismatchReason,
+  type MedicineMatchProfile,
+} from "./medicine-matching.ts";
 import { currentOperationalVendorPredicate } from "./operational-vendor.ts";
 import { attachPublishedVendorLocation } from "./vendor-public-location.ts";
 
-export type CatalogSearchMode = "all" | "brand" | "composition";
+export type CatalogSearchMode = "all" | "brand" | "generic" | "composition";
 
 export type CatalogIngredient = {
+  id?: number;
   name: string;
   normalizedName: string;
   strengthValue: string;
   strengthUnit: string;
+  sortOrder?: number;
 };
 
 export type CatalogClinicalFaq = {
@@ -55,6 +68,7 @@ export type CatalogItemDto = {
   dosageForm: string;
   routeOfAdministration: string;
   releaseType: string;
+  isExtendedRelease: boolean;
   manufacturer: string;
   marketer: string;
   prescriptionRequired: boolean;
@@ -63,11 +77,17 @@ export type CatalogItemDto = {
   gstPercent: number;
   hsnCode: string;
   packaging: string;
+  packDescription: string;
   packType: string;
   packSizeValue: string;
   packSizeUnit: string;
   unitsPerPack: number;
   imageUrl: string;
+  referenceMrpPaise: number | null;
+  referenceSalePricePaise: number | null;
+  referenceUnitPricePaise: number | null;
+  governanceStatus: string;
+  active: boolean;
   inventoryId: number | null;
   branchId: number | null;
   branchName: string | null;
@@ -82,20 +102,39 @@ export type CatalogItemDto = {
 
 export type CatalogAlternativeEntry = CatalogItemDto & {
   governanceVerified: boolean;
+  verificationStatus: "clinical_verified" | "pharmacist_verified" | "unverified";
+  alternateGovernanceStatus: string;
+  alternateSource: string | null;
+  reviewedByProfileId: number | null;
+  reviewedAt: string | null;
+  reviewReason: string | null;
+  requiresClinicalVerification: boolean;
+  matchingEvidence: Record<string, unknown>;
   percentVsBaseline: number | null;
   savingsBadge: string | null;
+};
+
+export type CatalogSimilarNonEquivalentEntry = CatalogItemDto & {
+  classification: "similar_non_equivalent";
+  mismatchReasons: EquivalenceMismatchReason[];
+  matchedIngredientCount: number;
+  totalBaselineIngredients: number;
 };
 
 export type CatalogSuggestion = {
   id: number;
   legacyId: number;
   name: string;
+  genericName: string;
   composition: string;
   dosageForm: string;
   manufacturer: string;
+  packDescription: string;
+  unitsPerPack: number;
+  prescriptionRequired: boolean;
   salePricePaise: number | null;
   unitPricePaise: number | null;
-  matchType: "exact_brand" | "brand" | "composition";
+  matchType: "exact_brand" | "brand" | "generic" | "composition";
 };
 
 function isPgQueryable(db: D1Database | DbQueryable): db is DbQueryable {
@@ -103,12 +142,7 @@ function isPgQueryable(db: D1Database | DbQueryable): db is DbQueryable {
 }
 
 export function normalizeCatalogQuery(value: string | null | undefined): string {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9.+]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return normalizeMedicineToken(value);
 }
 
 export function normalizePincode(value: string | null | undefined): string {
@@ -122,58 +156,11 @@ export function parseIngredientsFromComposition(
   fallbackStrengthValue = "",
   fallbackStrengthUnit = "",
 ): CatalogIngredient[] {
-  const cleaned = String(composition ?? "").trim();
-  const parsed: CatalogIngredient[] = [];
-  if (cleaned) {
-    const parts = cleaned.split(/\s*(?:\+|,|\/(?=\s*[A-Za-z]))\s*/).filter(Boolean);
-    for (const part of parts) {
-      const parenMatch = part.match(/^(.+?)\(([^)]+)\)\s*$/);
-      if (parenMatch) {
-        const name = parenMatch[1].trim();
-        const spec = parenMatch[2].trim();
-        const strengthMatch = spec.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z/%]+)$/);
-        parsed.push({
-          name,
-          normalizedName: normalizeCatalogQuery(name),
-          strengthValue: strengthMatch ? strengthMatch[1].trim() : spec,
-          strengthUnit: strengthMatch ? strengthMatch[2].trim().toLowerCase() : "",
-        });
-      } else {
-        const inlineMatch = part.match(/^([A-Za-z][A-Za-z0-9\s-]{1,80}?)\s+(\d+(?:\.\d+)?)\s*(mg|mcg|ug|g|ml|iu|l|%)(?:\b|$)/i);
-        if (inlineMatch) {
-          parsed.push({
-            name: inlineMatch[1].trim(),
-            normalizedName: normalizeCatalogQuery(inlineMatch[1]),
-            strengthValue: inlineMatch[2].trim(),
-            strengthUnit: inlineMatch[3].trim().toLowerCase(),
-          });
-        }
-      }
-    }
-  }
-  if (!parsed.length && fallbackGenericName.trim()) {
-    parsed.push({
-      name: fallbackGenericName.trim(),
-      normalizedName: normalizeCatalogQuery(fallbackGenericName),
-      strengthValue: String(fallbackStrengthValue ?? "").trim(),
-      strengthUnit: String(fallbackStrengthUnit ?? "").trim().toLowerCase(),
-    });
-  }
-  return parsed;
+  return parseStructuredIngredients(composition, fallbackGenericName, fallbackStrengthValue, fallbackStrengthUnit);
 }
 
 export function buildExactIngredientSignature(ingredients: CatalogIngredient[]): string {
-  if (!ingredients.length) return "";
-  const normalized = ingredients
-    .map((item) => {
-      const name = normalizeCatalogQuery(item.normalizedName || item.name);
-      const val = String(item.strengthValue ?? "").trim().toLowerCase();
-      const unit = String(item.strengthUnit ?? "").trim().toLowerCase();
-      if (!name || !val) return "";
-      return `${name}::${val}::${unit}`;
-    });
-  if (normalized.some((part) => !part)) return "";
-  return normalized.sort().join("|");
+  return buildIngredientSignature(ingredients);
 }
 
 export function normalizePackUnits(
@@ -267,16 +254,19 @@ async function loadIngredientsMap(
 
   if (isPgQueryable(conn)) {
     const res = await conn.query<{
+      id: number;
       productId: number;
       ingredientName: string;
       normalizedIngredientName: string;
       strengthValue: string;
       strengthUnit: string;
+      sortOrder: number;
     }>(
       `
-        SELECT product_id AS "productId", ingredient_name AS "ingredientName",
+        SELECT id, product_id AS "productId", ingredient_name AS "ingredientName",
           normalized_ingredient_name AS "normalizedIngredientName",
-          strength_value AS "strengthValue", strength_unit AS "strengthUnit"
+          strength_value AS "strengthValue", strength_unit AS "strengthUnit",
+          sort_order AS "sortOrder"
         FROM product_ingredients
         WHERE product_id = ANY($1::bigint[])
         ORDER BY product_id ASC, sort_order ASC, id ASC
@@ -287,10 +277,12 @@ async function loadIngredientsMap(
       const pid = Number(row.productId);
       const list = map.get(pid) ?? [];
       list.push({
+        id: Number(row.id),
         name: row.ingredientName,
         normalizedName: row.normalizedIngredientName,
         strengthValue: row.strengthValue,
         strengthUnit: row.strengthUnit,
+        sortOrder: Number(row.sortOrder ?? list.length),
       });
       map.set(pid, list);
     }
@@ -302,9 +294,10 @@ async function loadIngredientsMap(
   const res = await db
     .prepare(
       `
-        SELECT product_id AS productId, ingredient_name AS ingredientName,
+        SELECT id, product_id AS productId, ingredient_name AS ingredientName,
           normalized_ingredient_name AS normalizedIngredientName,
-          strength_value AS strengthValue, strength_unit AS strengthUnit
+          strength_value AS strengthValue, strength_unit AS strengthUnit,
+          sort_order AS sortOrder
         FROM product_ingredients
         WHERE product_id IN (${placeholders})
         ORDER BY product_id ASC, sort_order ASC, id ASC
@@ -312,20 +305,24 @@ async function loadIngredientsMap(
     )
     .bind(...uniqueIds)
     .all<{
+      id: number;
       productId: number;
       ingredientName: string;
       normalizedIngredientName: string;
       strengthValue: string;
       strengthUnit: string;
+      sortOrder: number;
     }>();
   for (const row of res.results) {
     const pid = Number(row.productId);
     const list = map.get(pid) ?? [];
     list.push({
+      id: Number(row.id),
       name: row.ingredientName,
       normalizedName: row.normalizedIngredientName,
       strengthValue: row.strengthValue,
       strengthUnit: row.strengthUnit,
+      sortOrder: Number(row.sortOrder ?? list.length),
     });
     map.set(pid, list);
   }
@@ -373,6 +370,16 @@ export function mapRawCatalogRow(
       }
     : null;
 
+  const referenceMrpPaiseRaw =
+    raw.referenceMrpPaise === null || raw.referenceMrpPaise === undefined ? null : Number(raw.referenceMrpPaise);
+  const referenceSalePricePaiseRaw =
+    raw.referenceSalePricePaise === null || raw.referenceSalePricePaise === undefined ? null : Number(raw.referenceSalePricePaise);
+  const referenceMrpPaise = referenceMrpPaiseRaw && referenceMrpPaiseRaw > 0 ? referenceMrpPaiseRaw : null;
+  const referenceSalePricePaise = referenceSalePricePaiseRaw && referenceSalePricePaiseRaw > 0 ? referenceSalePricePaiseRaw : null;
+  const isExtendedRelease =
+    Boolean(raw.isExtendedRelease)
+    || normalizeReleaseClassification(raw.releaseType, Boolean(raw.isExtendedRelease), String(raw.tradeName ?? raw.name ?? "")) === "extended_release";
+
   return {
     id,
     legacyId: Number(raw.legacyId),
@@ -384,8 +391,9 @@ export function mapRawCatalogRow(
     ingredients,
     dosageFormId: raw.dosageFormId ? Number(raw.dosageFormId) : null,
     dosageForm: String(raw.dosageForm ?? ""),
-    routeOfAdministration: String(raw.routeOfAdministration ?? ""),
+    routeOfAdministration: normalizeRouteOfAdministration(raw.routeOfAdministration) || String(raw.routeOfAdministration ?? ""),
     releaseType: String(raw.releaseType ?? ""),
+    isExtendedRelease,
     manufacturer: String(raw.manufacturer ?? ""),
     marketer: String(raw.marketer ?? "").trim() || String(raw.manufacturer ?? "").trim(),
     prescriptionRequired: Boolean(raw.prescriptionRequired),
@@ -394,11 +402,17 @@ export function mapRawCatalogRow(
     gstPercent: Number(raw.gstPercent ?? 0),
     hsnCode: String(raw.hsnCode ?? ""),
     packaging: String(raw.packaging ?? ""),
+    packDescription: String(raw.packDescription ?? "").trim() || String(raw.packaging ?? "").trim(),
     packType: String(raw.packType ?? ""),
     packSizeValue: String(raw.packSizeValue ?? ""),
     packSizeUnit: String(raw.packSizeUnit ?? ""),
     unitsPerPack,
     imageUrl,
+    referenceMrpPaise,
+    referenceSalePricePaise,
+    referenceUnitPricePaise: computeUnitPricePaise(referenceSalePricePaise ?? referenceMrpPaise, unitsPerPack),
+    governanceStatus: String(raw.governanceStatus ?? "approved"),
+    active: raw.active === undefined ? true : Boolean(raw.active),
     inventoryId: raw.inventoryId ? Number(raw.inventoryId) : null,
     branchId,
     branchName,
@@ -412,19 +426,32 @@ export function mapRawCatalogRow(
   };
 }
 
-export async function searchCatalogOffers(
+export async function searchCatalogPaginated(
   conn: D1Database | DbQueryable,
   options: {
     query: string;
     pincode: string;
     searchMode?: CatalogSearchMode;
-    limit: number;
+    page?: number;
+    pageSize?: number;
+    limit?: number;
   },
-): Promise<CatalogItemDto[]> {
+): Promise<{
+  items: CatalogItemDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}> {
   const query = normalizeCatalogQuery(options.query);
   const pincode = normalizePincode(options.pincode);
-  const searchMode = options.searchMode ?? "all";
-  const limit = Math.min(Math.max(options.limit || 20, 1), 50);
+  const searchMode: CatalogSearchMode =
+    options.searchMode === "brand" || options.searchMode === "generic" || options.searchMode === "composition"
+      ? options.searchMode
+      : "all";
+  const pageSize = Math.min(Math.max(Number(options.pageSize ?? options.limit ?? 20) || 20, 1), 50);
+  const page = Math.min(Math.max(Number(options.page ?? 1) || 1, 1), 100_000);
+  const offset = (page - 1) * pageSize;
 
   if (isPgQueryable(conn)) {
     const operationalOffer = currentOperationalVendorPredicate("offer_vendor", { dialect: "postgres" });
@@ -433,74 +460,109 @@ export async function searchCatalogOffers(
       ? searchMode === "brand"
         ? `(
             p.normalized_name = $1 OR p.normalized_trade_name = $1
-            OR p.normalized_name LIKE $2 OR p.normalized_trade_name LIKE $2
+            OR p.normalized_name LIKE $3 OR p.normalized_trade_name LIKE $3
           )`
-        : searchMode === "composition"
+        : searchMode === "generic"
           ? `(
-              lower(p.composition) LIKE $3 OR p.normalized_generic_name LIKE $3
-              OR EXISTS (
-                SELECT 1 FROM product_ingredients pi
-                WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE $3
-              )
+              p.normalized_generic_name = $1
+              OR p.normalized_generic_name LIKE $3
             )`
-          : `(
-              p.normalized_name LIKE $2 OR p.normalized_trade_name LIKE $2
-              OR lower(p.composition) LIKE $3 OR p.normalized_generic_name LIKE $3
-              OR EXISTS (
-                SELECT 1 FROM product_ingredients pi
-                WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE $3
-              )
-              OR (manufacturer_state.manufacturer_id IS NOT NULL AND (
-                canonical_manufacturer.normalized_name LIKE $3
-                OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
-                  WHERE alias.manufacturer_id = canonical_manufacturer.id AND alias.normalized_alias LIKE $3)
-              ))
-            )`
+          : searchMode === "composition"
+            ? `(
+                lower(p.composition) LIKE $3 OR p.normalized_generic_name LIKE $3
+                OR EXISTS (
+                  SELECT 1 FROM product_ingredients pi
+                  WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE $3
+                )
+              )`
+            : `(
+                p.normalized_name LIKE $3 OR p.normalized_trade_name LIKE $3
+                OR lower(p.composition) LIKE $3 OR p.normalized_generic_name LIKE $3
+                OR EXISTS (
+                  SELECT 1 FROM product_ingredients pi
+                  WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE $3
+                )
+                OR (manufacturer_state.manufacturer_id IS NOT NULL AND (
+                  canonical_manufacturer.normalized_name LIKE $3
+                  OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
+                    WHERE alias.manufacturer_id = canonical_manufacturer.id AND alias.normalized_alias LIKE $3)
+                ))
+              )`
       : "TRUE";
 
     const rankSql = query
-      ? `
-        CASE WHEN p.normalized_name = $1 OR p.normalized_trade_name = $1 THEN 0
-             WHEN p.normalized_name LIKE $2 OR p.normalized_trade_name LIKE $2 THEN 1
-             WHEN p.normalized_generic_name LIKE $2 THEN 2
-             ELSE 3 END,
-        CASE WHEN $4 <> '__NONE__' AND EXISTS (
-          SELECT 1 FROM vendor_branches vb
-          LEFT JOIN vendor_branch_pincodes vbp ON vbp.branch_id = vb.id AND vbp.pincode = $4 AND vbp.active = TRUE
-          WHERE vb.vendor_id = v.id AND vb.status = 'active'
-            AND (vb.id = i.branch_id OR i.branch_id IS NULL)
-            AND (vb.pincode = $4 OR vbp.id IS NOT NULL)
-        ) THEN 0 ELSE 1 END,
-        CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
-        p.name ASC
-      `
+      ? searchMode === "composition"
+        ? `
+          CASE WHEN $4 <> '__NONE__' AND EXISTS (
+            SELECT 1 FROM vendor_branches vb
+            LEFT JOIN vendor_branch_pincodes vbp ON vbp.branch_id = vb.id AND vbp.pincode = $4 AND vbp.active = TRUE
+            WHERE vb.vendor_id = v.id AND vb.status = 'active'
+              AND (vb.id = i.branch_id OR i.branch_id IS NULL)
+              AND (vb.pincode = $4 OR vbp.id IS NOT NULL)
+          ) THEN 0 ELSE 1 END,
+          CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
+          CASE WHEN p.normalized_generic_name = $1 THEN 0
+               WHEN EXISTS (SELECT 1 FROM product_ingredients pi WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = $1) THEN 1
+               ELSE 2 END,
+          p.name ASC
+        `
+        : `
+          CASE WHEN p.normalized_name = $1 OR p.normalized_trade_name = $1 THEN 0
+               WHEN p.normalized_name LIKE $2 OR p.normalized_trade_name LIKE $2 THEN 1
+               WHEN p.normalized_name LIKE $3 OR p.normalized_trade_name LIKE $3 THEN 2
+               WHEN p.normalized_generic_name = $1 OR p.normalized_generic_name LIKE $2 THEN 3
+               WHEN p.normalized_generic_name LIKE $3 THEN 4
+               ELSE 5 END,
+          CASE WHEN $4 <> '__NONE__' AND EXISTS (
+            SELECT 1 FROM vendor_branches vb
+            LEFT JOIN vendor_branch_pincodes vbp ON vbp.branch_id = vb.id AND vbp.pincode = $4 AND vbp.active = TRUE
+            WHERE vb.vendor_id = v.id AND vb.status = 'active'
+              AND (vb.id = i.branch_id OR i.branch_id IS NULL)
+              AND (vb.pincode = $4 OR vbp.id IS NOT NULL)
+          ) THEN 0 ELSE 1 END,
+          CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
+          p.name ASC
+        `
       : `
-        CASE WHEN $4 <> '__NONE__' AND EXISTS (
+        CASE WHEN $1 <> '__NONE__' AND EXISTS (
           SELECT 1 FROM vendor_branches vb
-          LEFT JOIN vendor_branch_pincodes vbp ON vbp.branch_id = vb.id AND vbp.pincode = $4 AND vbp.active = TRUE
+          LEFT JOIN vendor_branch_pincodes vbp ON vbp.branch_id = vb.id AND vbp.pincode = $1 AND vbp.active = TRUE
           WHERE vb.vendor_id = v.id AND vb.status = 'active'
             AND (vb.id = i.branch_id OR i.branch_id IS NULL)
-            AND (vb.pincode = $4 OR vbp.id IS NOT NULL)
+            AND (vb.pincode = $1 OR vbp.id IS NOT NULL)
         ) THEN 0 ELSE 1 END,
         CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
         p.legacy_id ASC
       `;
 
+    const countParams = query ? [query, `${query}%`, `%${query}%`] : [];
     const params = query
-      ? [query, `${query}%`, `%${query}%`, pinParam, limit]
-      : [pinParam, limit];
+      ? [query, `${query}%`, `%${query}%`, pinParam, pageSize, offset]
+      : [pinParam, pageSize, offset];
+
+    const countSql = `
+      SELECT COUNT(*) AS count
+      FROM products p
+      LEFT JOIN manufacturers canonical_manufacturer ON canonical_manufacturer.id = p.manufacturer_id
+      LEFT JOIN manufacturer_canonical_state manufacturer_state
+        ON manufacturer_state.manufacturer_id = canonical_manufacturer.id AND manufacturer_state.status = 'active'
+      WHERE p.active = TRUE AND ${whereQuery}
+    `;
 
     const sqlText = `
       SELECT p.id, p.legacy_id AS "legacyId", p.category_id AS "categoryId",
         p.name, p.trade_name AS "tradeName", p.generic_name AS "genericName", p.composition,
         p.dosage_form_id AS "dosageFormId", COALESCE(df.name, '') AS "dosageForm",
         p.route_of_administration AS "routeOfAdministration", p.release_type AS "releaseType",
+        p.is_extended_release AS "isExtendedRelease",
         COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
         p.marketer, p.prescription_required AS "prescriptionRequired", p.drug_schedule AS "drugSchedule",
         p.cold_chain_required AS "coldChainRequired", p.gst_percent AS "gstPercent",
-        p.hsn_code AS "hsnCode", p.packaging, p.pack_type AS "packType",
+        p.hsn_code AS "hsnCode", p.packaging, p.pack_description AS "packDescription", p.pack_type AS "packType",
         p.pack_size_value AS "packSizeValue", p.pack_size_unit AS "packSizeUnit",
         p.units_per_pack AS "unitsPerPack", p.image_url AS "imageUrl", p.image_document_id AS "imageDocumentId",
+        p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
+        p.governance_status AS "governanceStatus", p.active,
         p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
         i.id AS "inventoryId", i.branch_id AS "branchId",
         COALESCE(offer_branch.name, v.business_name) AS "branchName",
@@ -574,12 +636,22 @@ export async function searchCatalogOffers(
         ON public_location.vendor_id = v.id AND public_location.publication_status = 'published'
       WHERE p.active = TRUE AND ${whereQuery}
       ORDER BY ${rankSql}
-      LIMIT $${query ? 5 : 2}
+      LIMIT $${query ? 5 : 2} OFFSET $${query ? 6 : 3}
     `;
 
-    const res = await conn.query<RawCatalogRow>(sqlText, params);
+    const [countRes, res] = await Promise.all([
+      conn.queryOne<{ count: number }>(countSql, countParams),
+      conn.query<RawCatalogRow>(sqlText, params),
+    ]);
+    const total = Number(countRes?.count ?? 0);
     const ingredientsMap = await loadIngredientsMap(conn, res.rows.map((row) => Number(row.id)));
-    return res.rows.map((row) => mapRawCatalogRow(row, ingredientsMap, pincode));
+    return {
+      items: res.rows.map((row) => mapRawCatalogRow(row, ingredientsMap, pincode)),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
   }
 
   const db = conn as D1Database;
@@ -591,40 +663,57 @@ export async function searchCatalogOffers(
           p.normalized_name = ? OR p.normalized_trade_name = ?
           OR p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ?
         )`
-      : searchMode === "composition"
+      : searchMode === "generic"
         ? `(
-            lower(p.composition) LIKE ? OR p.normalized_generic_name LIKE ?
-            OR EXISTS (
-              SELECT 1 FROM product_ingredients pi
-              WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE ?
-            )
+            p.normalized_generic_name = ?
+            OR p.normalized_generic_name LIKE ?
           )`
-        : `(
-            p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ?
-            OR lower(p.composition) LIKE ? OR p.normalized_generic_name LIKE ?
-            OR EXISTS (
-              SELECT 1 FROM product_ingredients pi
-              WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE ?
-            )
-            OR (manufacturer_state.manufacturer_id IS NOT NULL AND (
-              canonical_manufacturer.normalized_name LIKE ?
-              OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
-                WHERE alias.manufacturer_id = canonical_manufacturer.id AND alias.normalized_alias LIKE ?)
-            ))
-          )`
+        : searchMode === "composition"
+          ? `(
+              lower(p.composition) LIKE ? OR p.normalized_generic_name LIKE ?
+              OR EXISTS (
+                SELECT 1 FROM product_ingredients pi
+                WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE ?
+              )
+            )`
+          : `(
+              p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ?
+              OR lower(p.composition) LIKE ? OR p.normalized_generic_name LIKE ?
+              OR EXISTS (
+                SELECT 1 FROM product_ingredients pi
+                WHERE pi.product_id = p.id AND pi.normalized_ingredient_name LIKE ?
+              )
+              OR (manufacturer_state.manufacturer_id IS NOT NULL AND (
+                canonical_manufacturer.normalized_name LIKE ?
+                OR EXISTS (SELECT 1 FROM manufacturer_aliases alias
+                  WHERE alias.manufacturer_id = canonical_manufacturer.id AND alias.normalized_alias LIKE ?)
+              ))
+            )`
     : "1 = 1";
+
+  const countSql = `
+    SELECT COUNT(*) AS count
+    FROM products p
+    LEFT JOIN manufacturers canonical_manufacturer ON canonical_manufacturer.id = p.manufacturer_id
+    LEFT JOIN manufacturer_canonical_state manufacturer_state
+      ON manufacturer_state.manufacturer_id = canonical_manufacturer.id AND manufacturer_state.status = 'active'
+    WHERE p.active = 1 AND ${whereQuery}
+  `;
 
   const sqlText = `
     SELECT p.id, p.legacy_id AS legacyId, p.category_id AS categoryId,
       p.name, p.trade_name AS tradeName, p.generic_name AS genericName, p.composition,
       p.dosage_form_id AS dosageFormId, COALESCE(df.name, '') AS dosageForm,
       p.route_of_administration AS routeOfAdministration, p.release_type AS releaseType,
+      p.is_extended_release AS isExtendedRelease,
       COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
       p.marketer, p.prescription_required AS prescriptionRequired, p.drug_schedule AS drugSchedule,
       p.cold_chain_required AS coldChainRequired, p.gst_percent AS gstPercent,
-      p.hsn_code AS hsnCode, p.packaging, p.pack_type AS packType,
+      p.hsn_code AS hsnCode, p.packaging, p.pack_description AS packDescription, p.pack_type AS packType,
       p.pack_size_value AS packSizeValue, p.pack_size_unit AS packSizeUnit,
       p.units_per_pack AS unitsPerPack, p.image_url AS imageUrl, p.image_document_id AS imageDocumentId,
+      p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
+      p.governance_status AS governanceStatus, p.active,
       p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
       i.id AS inventoryId, i.branch_id AS branchId,
       COALESCE(offer_branch.name, v.business_name) AS branchName,
@@ -696,12 +785,26 @@ export async function searchCatalogOffers(
       ON public_location.vendor_id = v.id AND public_location.publication_status = 'published'
     WHERE p.active = 1 AND ${whereQuery}
     ORDER BY
-      ${query ? `CASE WHEN p.normalized_name = ? OR p.normalized_trade_name = ? THEN 0 WHEN p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ? THEN 1 WHEN p.normalized_generic_name LIKE ? THEN 2 ELSE 3 END,` : ""}
+      ${query && searchMode !== "composition" ? `CASE WHEN p.normalized_name = ? OR p.normalized_trade_name = ? THEN 0 WHEN p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ? THEN 1 WHEN p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ? THEN 2 WHEN p.normalized_generic_name = ? OR p.normalized_generic_name LIKE ? THEN 3 WHEN p.normalized_generic_name LIKE ? THEN 4 ELSE 5 END,` : ""}
       CASE WHEN pincodeServiceable = 1 THEN 0 ELSE 1 END,
       CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
+      ${query && searchMode === "composition" ? `CASE WHEN p.normalized_generic_name = ? THEN 0 WHEN EXISTS (SELECT 1 FROM product_ingredients pi WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = ?) THEN 1 ELSE 2 END,` : ""}
       ${query ? "p.name ASC" : "p.legacy_id ASC"}
-    LIMIT ?
+    LIMIT ? OFFSET ?
   `;
+
+  const queryWhereBindings: unknown[] = [];
+  if (query) {
+    if (searchMode === "brand") {
+      queryWhereBindings.push(query, query, `%${query}%`, `%${query}%`);
+    } else if (searchMode === "generic") {
+      queryWhereBindings.push(query, `%${query}%`);
+    } else if (searchMode === "composition") {
+      queryWhereBindings.push(`%${query}%`, `%${query}%`, `%${query}%`);
+    } else {
+      queryWhereBindings.push(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`);
+    }
+  }
 
   const bindArgs: unknown[] = [
     pinParam, pinParam,
@@ -709,22 +812,49 @@ export async function searchCatalogOffers(
     pinParam, pinParam,
     pinParam, pinParam, pinParam,
     pinParam,
+    ...queryWhereBindings,
   ];
   if (query) {
-    if (searchMode === "brand") {
-      bindArgs.push(query, query, `${query}%`, `${query}%`);
-    } else if (searchMode === "composition") {
-      bindArgs.push(`%${query}%`, `%${query}%`, `%${query}%`);
+    if (searchMode === "composition") {
+      bindArgs.push(query, query);
     } else {
-      bindArgs.push(`${query}%`, `${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`);
+      bindArgs.push(query, query, `${query}%`, `${query}%`, `%${query}%`, `%${query}%`, query, `${query}%`, `%${query}%`);
     }
-    bindArgs.push(query, query, `${query}%`, `${query}%`, `${query}%`);
   }
-  bindArgs.push(limit);
+  bindArgs.push(pageSize, offset);
 
-  const res = await db.prepare(sqlText).bind(...bindArgs).all<RawCatalogRow>();
+  const [countRes, res] = await Promise.all([
+    db.prepare(countSql).bind(...queryWhereBindings).first<{ count: number }>(),
+    db.prepare(sqlText).bind(...bindArgs).all<RawCatalogRow>(),
+  ]);
+  const total = Number(countRes?.count ?? 0);
   const ingredientsMap = await loadIngredientsMap(db, res.results.map((row) => Number(row.id)));
-  return res.results.map((row) => mapRawCatalogRow(row, ingredientsMap, pincode));
+  return {
+    items: res.results.map((row) => mapRawCatalogRow(row, ingredientsMap, pincode)),
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+  };
+}
+
+export async function searchCatalogOffers(
+  conn: D1Database | DbQueryable,
+  options: {
+    query: string;
+    pincode: string;
+    searchMode?: CatalogSearchMode;
+    limit: number;
+  },
+): Promise<CatalogItemDto[]> {
+  const result = await searchCatalogPaginated(conn, {
+    query: options.query,
+    pincode: options.pincode,
+    searchMode: options.searchMode,
+    page: 1,
+    pageSize: options.limit,
+  });
+  return result.items;
 }
 
 export async function suggestCatalogMedicines(
@@ -732,35 +862,68 @@ export async function suggestCatalogMedicines(
   queryRaw: string,
   pincodeRaw = "",
   limitRaw = 8,
+  searchMode: CatalogSearchMode = "all",
 ): Promise<{ query: string; pincode: string; suggestions: CatalogSuggestion[] }> {
   const query = normalizeCatalogQuery(queryRaw);
   const pincode = normalizePincode(pincodeRaw);
   const limit = Math.min(Math.max(limitRaw || 8, 1), 12);
   if (!query) return { query: "", pincode, suggestions: [] };
 
-  const items = await searchCatalogOffers(conn, { query, pincode, searchMode: "all", limit });
+  const items = await searchCatalogOffers(conn, { query, pincode, searchMode, limit });
   const suggestions: CatalogSuggestion[] = items.map((item) => {
     const normName = normalizeCatalogQuery(item.name);
     const normTrade = normalizeCatalogQuery(item.tradeName);
+    const normGen = normalizeCatalogQuery(item.genericName);
     const matchType: CatalogSuggestion["matchType"] =
       normName === query || normTrade === query
         ? "exact_brand"
-        : normName.startsWith(query) || normTrade.startsWith(query)
+        : normName.includes(query) || normTrade.includes(query)
           ? "brand"
-          : "composition";
+          : normGen.includes(query)
+            ? "generic"
+            : "composition";
     return {
       id: item.id,
       legacyId: item.legacyId,
       name: item.name,
+      genericName: item.genericName,
       composition: item.composition,
       dosageForm: item.dosageForm,
       manufacturer: item.manufacturer,
+      packDescription: item.packDescription,
+      unitsPerPack: item.unitsPerPack,
+      prescriptionRequired: item.prescriptionRequired,
       salePricePaise: item.salePricePaise,
       unitPricePaise: item.unitPricePaise,
       matchType,
     };
   });
   return { query, pincode, suggestions };
+}
+
+function toMatchProfile(item: CatalogItemDto): MedicineMatchProfile {
+  return {
+    id: item.id,
+    name: item.name,
+    tradeName: item.tradeName,
+    genericName: item.genericName,
+    composition: item.composition,
+    dosageFormId: item.dosageFormId,
+    dosageForm: item.dosageForm,
+    routeOfAdministration: item.routeOfAdministration,
+    releaseType: item.releaseType,
+    isExtendedRelease: item.isExtendedRelease,
+    governanceStatus: item.governanceStatus,
+    active: item.active,
+    ingredients: item.ingredients.map((ing, index) => ({
+      id: ing.id,
+      name: ing.name,
+      normalizedName: ing.normalizedName,
+      strengthValue: ing.strengthValue,
+      strengthUnit: ing.strengthUnit,
+      sortOrder: ing.sortOrder ?? index,
+    })),
+  };
 }
 
 export async function getProductCatalogDetail(
@@ -770,8 +933,39 @@ export async function getProductCatalogDetail(
 ): Promise<{
   product: CatalogItemDto;
   clinicalInfo: CatalogClinicalInfo;
+  composition: {
+    genericName: string;
+    composition: string;
+    ingredients: CatalogIngredient[];
+    ingredientSignature: string;
+    formulation: {
+      dosageFormId: number | null;
+      dosageForm: string;
+      routeOfAdministration: string;
+      releaseType: string;
+      isExtendedRelease: boolean;
+    };
+  };
+  packInfo: {
+    packaging: string;
+    packDescription: string;
+    packType: string;
+    packSizeValue: string;
+    packSizeUnit: string;
+    unitsPerPack: number;
+    referenceMrpPaise: number | null;
+    referenceSalePricePaise: number | null;
+    referenceUnitPricePaise: number | null;
+    mrpPaise: number | null;
+    salePricePaise: number | null;
+    unitPricePaise: number | null;
+  };
   alternatives: CatalogAlternativeEntry[];
+  verifiedAlternatives: CatalogAlternativeEntry[];
+  unverifiedAlternatives: CatalogAlternativeEntry[];
+  similarNonEquivalent: CatalogSimilarNonEquivalentEntry[];
   emptyMessage: string | null;
+  verifiedEmptyMessage: string | null;
   policy: { automaticSubstitution: false; clinicalNotice: string };
   pincodeBranches: CatalogBranchAvailability[];
 } | null> {
@@ -790,14 +984,16 @@ export async function getProductCatalogDetail(
           p.name, p.trade_name AS "tradeName", p.generic_name AS "genericName", p.composition,
           p.dosage_form_id AS "dosageFormId", COALESCE(df.name, '') AS "dosageForm",
           p.route_of_administration AS "routeOfAdministration", p.release_type AS "releaseType",
+          p.is_extended_release AS "isExtendedRelease",
           COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
           p.marketer, p.prescription_required AS "prescriptionRequired", p.drug_schedule AS "drugSchedule",
           p.cold_chain_required AS "coldChainRequired", p.gst_percent AS "gstPercent",
-          p.hsn_code AS "hsnCode", p.packaging, p.pack_type AS "packType",
+          p.hsn_code AS "hsnCode", p.packaging, p.pack_description AS "packDescription", p.pack_type AS "packType",
           p.pack_size_value AS "packSizeValue", p.pack_size_unit AS "packSizeUnit",
           p.units_per_pack AS "unitsPerPack", p.image_url AS "imageUrl", p.image_document_id AS "imageDocumentId",
+          p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
           p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
-          p.product_information AS "productInformation", p.governance_status AS "governanceStatus",
+          p.product_information AS "productInformation", p.governance_status AS "governanceStatus", p.active,
           i.id AS "inventoryId", i.branch_id AS "branchId",
           COALESCE(offer_branch.name, v.business_name) AS "branchName",
           COALESCE(offer_branch.pincode, '') AS "branchPincode",
@@ -837,12 +1033,20 @@ export async function getProductCatalogDetail(
           SELECT offer.id
           FROM pharmacy_inventory offer
           JOIN vendors offer_vendor ON offer_vendor.id = offer.vendor_id
+          LEFT JOIN vendor_branches ob ON ob.id = offer.branch_id
           WHERE offer.product_id = p.id AND offer.active = TRUE AND offer.quarantine_status = 'available'
             AND offer.cold_chain_status IN ('not_applicable','within_range')
             AND ${operationalOffer}
             AND offer.expiry_date IS NOT NULL AND offer.expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
             AND (offer.quantity - offer.reserved_quantity) > 0
-          ORDER BY offer.sale_price_paise ASC, offer.expiry_date ASC, offer.id ASC
+          ORDER BY
+            CASE WHEN $2 <> '__NONE__' AND ob.id IS NOT NULL AND ob.status = 'active' AND (
+              ob.pincode = $2 OR EXISTS (
+                SELECT 1 FROM vendor_branch_pincodes vbp2
+                WHERE vbp2.branch_id = ob.id AND vbp2.pincode = $2 AND vbp2.active = TRUE
+              )
+            ) THEN 0 ELSE 1 END,
+            offer.sale_price_paise ASC, offer.expiry_date ASC, offer.id ASC
           LIMIT 1
         )
         LEFT JOIN vendors v ON v.id = i.vendor_id
@@ -885,14 +1089,16 @@ export async function getProductCatalogDetail(
             p.name, p.trade_name AS tradeName, p.generic_name AS genericName, p.composition,
             p.dosage_form_id AS dosageFormId, COALESCE(df.name, '') AS dosageForm,
             p.route_of_administration AS routeOfAdministration, p.release_type AS releaseType,
+            p.is_extended_release AS isExtendedRelease,
             COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
             p.marketer, p.prescription_required AS prescriptionRequired, p.drug_schedule AS drugSchedule,
             p.cold_chain_required AS coldChainRequired, p.gst_percent AS gstPercent,
-            p.hsn_code AS hsnCode, p.packaging, p.pack_type AS packType,
+            p.hsn_code AS hsnCode, p.packaging, p.pack_description AS packDescription, p.pack_type AS packType,
             p.pack_size_value AS packSizeValue, p.pack_size_unit AS packSizeUnit,
             p.units_per_pack AS unitsPerPack, p.image_url AS imageUrl, p.image_document_id AS imageDocumentId,
+            p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
             p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
-            p.product_information AS productInformation, p.governance_status AS governanceStatus,
+            p.product_information AS productInformation, p.governance_status AS governanceStatus, p.active,
             i.id AS inventoryId, i.branch_id AS branchId,
             COALESCE(offer_branch.name, v.business_name) AS branchName,
             COALESCE(offer_branch.pincode, '') AS branchPincode,
@@ -931,12 +1137,20 @@ export async function getProductCatalogDetail(
             SELECT offer.id
             FROM pharmacy_inventory offer
             JOIN vendors offer_vendor ON offer_vendor.id = offer.vendor_id
+            LEFT JOIN vendor_branches ob ON ob.id = offer.branch_id
             WHERE offer.product_id = p.id AND offer.active = 1 AND offer.quarantine_status = 'available'
               AND offer.cold_chain_status IN ('not_applicable','within_range')
               AND ${operationalOffer}
               AND offer.expiry_date IS NOT NULL AND date(offer.expiry_date) >= date('now')
               AND (offer.quantity - offer.reserved_quantity) > 0
-            ORDER BY offer.sale_price_paise ASC, date(offer.expiry_date) ASC, offer.id ASC
+            ORDER BY
+              CASE WHEN ? <> '__NONE__' AND ob.id IS NOT NULL AND ob.status = 'active' AND (
+                ob.pincode = ? OR EXISTS (
+                  SELECT 1 FROM vendor_branch_pincodes vbp2
+                  WHERE vbp2.branch_id = ob.id AND vbp2.pincode = ? AND vbp2.active = 1
+                )
+              ) THEN 0 ELSE 1 END,
+              offer.sale_price_paise ASC, date(offer.expiry_date) ASC, offer.id ASC
             LIMIT 1
           )
           LEFT JOIN vendors v ON v.id = i.vendor_id
@@ -953,7 +1167,7 @@ export async function getProductCatalogDetail(
           LIMIT 1
         `,
       )
-      .bind(pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, productLookupId, productLookupId, productLookupId)
+      .bind(pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, productLookupId, productLookupId, productLookupId)
       .first<RawCatalogRow>();
     if (!rawProduct) return null;
     rawClinical = await db
@@ -979,23 +1193,34 @@ export async function getProductCatalogDetail(
   const product = mapRawCatalogRow(rawProduct, ingredientsMap, pincode);
   const clinicalInfo = normalizeClinicalInfo(rawClinical, String(rawProduct.productInformation ?? ""));
 
-  // Strict exact-match verified alternatives comparison:
-  // Identical non-empty ingredient signature + strengths + dosage_form_id + route + release_type + active approved catalog status
   const baselineSig = buildExactIngredientSignature(product.ingredients);
-  const baselineRoute = product.routeOfAdministration.trim().toLowerCase();
-  const baselineRelease = product.releaseType.trim().toLowerCase();
-  let candidateRows: RawCatalogRow[] = [];
-  const governanceVerifiedIds = new Set<number>();
+  const baselineProfile = toMatchProfile(product);
+  const ingredientTokens = [...new Set(product.ingredients.map((i) => i.normalizedName).filter(Boolean))];
+  const primaryIngredient = ingredientTokens[0] ?? normalizeCatalogQuery(product.genericName);
+  const brandFirstWord = normalizeCatalogQuery(product.tradeName || product.name).split(" ")[0] ?? "";
+  const brandStem = brandFirstWord.length >= 3 ? `${brandFirstWord}%` : "__NO_BRAND_STEM__";
+  const genericNorm = normalizeCatalogQuery(product.genericName);
 
-  if (baselineSig && product.dosageFormId) {
-    const primaryIngredient = product.ingredients[0]?.normalizedName ?? "";
+  type AltLinkRow = AlternateLinkState & {
+    productId: number;
+    alternateProductId: number;
+    matchingEvidenceJson?: string;
+  };
+  const linkByCandidate = new Map<number, AltLinkRow>();
+  let candidateRows: RawCatalogRow[] = [];
+
+  if (baselineSig || brandStem !== "__NO_BRAND_STEM__") {
     if (isPgQueryable(conn)) {
       const operationalOffer = currentOperationalVendorPredicate("offer_vendor", { dialect: "postgres" });
+      const ingFilter = ingredientTokens.length ? ingredientTokens : ["__NO_ING__"];
       const [altLinks, candRes] = await Promise.all([
-        conn.query<{ productId: number; alternateProductId: number; governanceStatus: string }>(
+        conn.query<AltLinkRow>(
           `
             SELECT product_id AS "productId", alternate_product_id AS "alternateProductId",
-              governance_status AS "governanceStatus"
+              governance_status AS "governanceStatus", verification_status AS "verificationStatus",
+              alternate_source AS "alternateSource", reviewed_by_profile_id AS "reviewedByProfileId",
+              reviewed_at::text AS "reviewedAt", review_reason AS "reviewReason",
+              matching_evidence_json AS "matchingEvidenceJson", active
             FROM product_alternates
             WHERE (product_id = $1 OR alternate_product_id = $1)
           `,
@@ -1007,12 +1232,15 @@ export async function getProductCatalogDetail(
               p.name, p.trade_name AS "tradeName", p.generic_name AS "genericName", p.composition,
               p.dosage_form_id AS "dosageFormId", COALESCE(df.name, '') AS "dosageForm",
               p.route_of_administration AS "routeOfAdministration", p.release_type AS "releaseType",
+              p.is_extended_release AS "isExtendedRelease",
               COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
               p.marketer, p.prescription_required AS "prescriptionRequired", p.drug_schedule AS "drugSchedule",
               p.cold_chain_required AS "coldChainRequired", p.gst_percent AS "gstPercent",
-              p.hsn_code AS "hsnCode", p.packaging, p.pack_type AS "packType",
+              p.hsn_code AS "hsnCode", p.packaging, p.pack_description AS "packDescription", p.pack_type AS "packType",
               p.pack_size_value AS "packSizeValue", p.pack_size_unit AS "packSizeUnit",
               p.units_per_pack AS "unitsPerPack", p.image_url AS "imageUrl", p.image_document_id AS "imageDocumentId",
+              p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
+              p.governance_status AS "governanceStatus", p.active,
               p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
               i.id AS "inventoryId", i.branch_id AS "branchId",
               COALESCE(offer_branch.name, v.business_name) AS "branchName",
@@ -1027,11 +1255,11 @@ export async function getProductCatalogDetail(
                   AND (stock.quantity - stock.reserved_quantity) > 0
               ) AS "availableQuantity",
               v.business_name AS "pharmacyName",
-              CASE WHEN $3 <> '__NONE__' AND offer_branch.id IS NOT NULL AND offer_branch.status = 'active'
-                AND (offer_branch.pincode = $3 OR pin_map.id IS NOT NULL) THEN 1 ELSE 0 END AS "pincodeServiceable",
-              CASE WHEN $3 <> '__NONE__' AND offer_branch.id IS NOT NULL AND offer_branch.status = 'active'
+              CASE WHEN $2 <> '__NONE__' AND offer_branch.id IS NOT NULL AND offer_branch.status = 'active'
+                AND (offer_branch.pincode = $2 OR pin_map.id IS NOT NULL) THEN 1 ELSE 0 END AS "pincodeServiceable",
+              CASE WHEN $2 <> '__NONE__' AND offer_branch.id IS NOT NULL AND offer_branch.status = 'active'
                 AND offer_branch.service_enabled = TRUE
-                AND ((pin_map.id IS NOT NULL AND pin_map.delivery_enabled = TRUE) OR (pin_map.id IS NULL AND offer_branch.pincode = $3))
+                AND ((pin_map.id IS NOT NULL AND pin_map.delivery_enabled = TRUE) OR (pin_map.id IS NULL AND offer_branch.pincode = $2))
                 THEN 1 ELSE 0 END AS "pincodeDeliveryEnabled",
               CASE WHEN offer_branch.id IS NOT NULL AND offer_branch.status = 'active'
                 AND offer_branch.pickup_enabled = TRUE THEN 1 ELSE 0 END AS "pincodePickupEnabled",
@@ -1050,12 +1278,20 @@ export async function getProductCatalogDetail(
               SELECT offer.id
               FROM pharmacy_inventory offer
               JOIN vendors offer_vendor ON offer_vendor.id = offer.vendor_id
+              LEFT JOIN vendor_branches ob ON ob.id = offer.branch_id
               WHERE offer.product_id = p.id AND offer.active = TRUE AND offer.quarantine_status = 'available'
                 AND offer.cold_chain_status IN ('not_applicable','within_range')
                 AND ${operationalOffer}
                 AND offer.expiry_date IS NOT NULL AND offer.expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
                 AND (offer.quantity - offer.reserved_quantity) > 0
-              ORDER BY offer.sale_price_paise ASC, offer.id ASC
+              ORDER BY
+                CASE WHEN $2 <> '__NONE__' AND ob.id IS NOT NULL AND ob.status = 'active' AND (
+                  ob.pincode = $2 OR EXISTS (
+                    SELECT 1 FROM vendor_branch_pincodes vbp2
+                    WHERE vbp2.branch_id = ob.id AND vbp2.pincode = $2 AND vbp2.active = TRUE
+                  )
+                ) THEN 0 ELSE 1 END,
+                offer.sale_price_paise ASC, offer.id ASC
               LIMIT 1
             )
             LEFT JOIN vendors v ON v.id = i.vendor_id
@@ -1064,49 +1300,56 @@ export async function getProductCatalogDetail(
               (SELECT vb0.id FROM vendor_branches vb0 WHERE vb0.vendor_id = v.id AND vb0.is_default = TRUE AND vb0.status = 'active' LIMIT 1)
             )
             LEFT JOIN vendor_branch_pincodes pin_map
-              ON pin_map.branch_id = offer_branch.id AND pin_map.pincode = $3 AND pin_map.active = TRUE
+              ON pin_map.branch_id = offer_branch.id AND pin_map.pincode = $2 AND pin_map.active = TRUE
             LEFT JOIN vendor_public_locations public_location
               ON public_location.vendor_id = v.id AND public_location.publication_status = 'published'
             WHERE p.id <> $1
               AND p.active = TRUE
               AND p.governance_status = 'approved'
-              AND p.dosage_form_id = $2
-              AND lower(trim(COALESCE(p.route_of_administration, ''))) = $5
-              AND lower(trim(COALESCE(p.release_type, ''))) = $6
               AND (
-                p.normalized_generic_name = $4
+                p.normalized_generic_name = $3
+                OR p.normalized_name LIKE $4
+                OR p.normalized_trade_name LIKE $4
                 OR EXISTS (
                   SELECT 1 FROM product_ingredients pi
-                  WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = $4
+                  WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = ANY($5::text[])
                 )
               )
-            ORDER BY CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END, p.id ASC
-            LIMIT 40
+            ORDER BY
+              (SELECT COUNT(*) FROM product_ingredients pi WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = ANY($5::text[])) DESC,
+              CASE WHEN p.normalized_generic_name = $3 THEN 0 WHEN p.normalized_name LIKE $4 OR p.normalized_trade_name LIKE $4 THEN 1 ELSE 2 END,
+              CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
+              p.id ASC
+            LIMIT 60
           `,
-          [productId, product.dosageFormId, pinParam, primaryIngredient, baselineRoute, baselineRelease],
+          [productId, pinParam, genericNorm, brandStem, ingFilter],
         ),
       ]);
-      const rejectedIds = new Set<number>();
       for (const link of altLinks.rows) {
         const otherId = Number(link.productId) === productId ? Number(link.alternateProductId) : Number(link.productId);
-        if (link.governanceStatus === "approved") governanceVerifiedIds.add(otherId);
-        if (link.governanceStatus === "rejected") rejectedIds.add(otherId);
+        linkByCandidate.set(otherId, link);
       }
-      candidateRows = candRes.rows.filter((r) => !rejectedIds.has(Number(r.id)));
+      candidateRows = candRes.rows;
     } else {
       const db = conn as D1Database;
       const operationalOffer = currentOperationalVendorPredicate("offer_vendor");
+      const ingTokens = ingredientTokens.length ? ingredientTokens : [primaryIngredient || "__NO_ING__"];
+      const ingPlaceholders = ingTokens.map(() => "?").join(",");
       const [altLinksRes, candRes] = await Promise.all([
         db
           .prepare(
             `
-              SELECT product_id AS productId, alternate_product_id AS alternateProductId, governance_status AS governanceStatus
+              SELECT product_id AS productId, alternate_product_id AS alternateProductId,
+                governance_status AS governanceStatus, verification_status AS verificationStatus,
+                alternate_source AS alternateSource, reviewed_by_profile_id AS reviewedByProfileId,
+                reviewed_at AS reviewedAt, review_reason AS reviewReason,
+                matching_evidence_json AS matchingEvidenceJson, active
               FROM product_alternates
               WHERE product_id = ? OR alternate_product_id = ?
             `,
           )
           .bind(productId, productId)
-          .all<{ productId: number; alternateProductId: number; governanceStatus: string }>(),
+          .all<AltLinkRow>(),
         db
           .prepare(
             `
@@ -1114,12 +1357,15 @@ export async function getProductCatalogDetail(
                 p.name, p.trade_name AS tradeName, p.generic_name AS genericName, p.composition,
                 p.dosage_form_id AS dosageFormId, COALESCE(df.name, '') AS dosageForm,
                 p.route_of_administration AS routeOfAdministration, p.release_type AS releaseType,
+                p.is_extended_release AS isExtendedRelease,
                 COALESCE(canonical_manufacturer.name, p.manufacturer) AS manufacturer,
                 p.marketer, p.prescription_required AS prescriptionRequired, p.drug_schedule AS drugSchedule,
                 p.cold_chain_required AS coldChainRequired, p.gst_percent AS gstPercent,
-                p.hsn_code AS hsnCode, p.packaging, p.pack_type AS packType,
+                p.hsn_code AS hsnCode, p.packaging, p.pack_description AS packDescription, p.pack_type AS packType,
                 p.pack_size_value AS packSizeValue, p.pack_size_unit AS packSizeUnit,
                 p.units_per_pack AS unitsPerPack, p.image_url AS imageUrl, p.image_document_id AS imageDocumentId,
+                p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
+                p.governance_status AS governanceStatus, p.active,
                 p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
                 i.id AS inventoryId, i.branch_id AS branchId,
                 COALESCE(offer_branch.name, v.business_name) AS branchName,
@@ -1156,12 +1402,20 @@ export async function getProductCatalogDetail(
                 SELECT offer.id
                 FROM pharmacy_inventory offer
                 JOIN vendors offer_vendor ON offer_vendor.id = offer.vendor_id
+                LEFT JOIN vendor_branches ob ON ob.id = offer.branch_id
                 WHERE offer.product_id = p.id AND offer.active = 1 AND offer.quarantine_status = 'available'
                   AND offer.cold_chain_status IN ('not_applicable','within_range')
                   AND ${operationalOffer}
                   AND offer.expiry_date IS NOT NULL AND date(offer.expiry_date) >= date('now')
                   AND (offer.quantity - offer.reserved_quantity) > 0
-                ORDER BY offer.sale_price_paise ASC, offer.id ASC
+                ORDER BY
+                  CASE WHEN ? <> '__NONE__' AND ob.id IS NOT NULL AND ob.status = 'active' AND (
+                    ob.pincode = ? OR EXISTS (
+                      SELECT 1 FROM vendor_branch_pincodes vbp2
+                      WHERE vbp2.branch_id = ob.id AND vbp2.pincode = ? AND vbp2.active = 1
+                    )
+                  ) THEN 0 ELSE 1 END,
+                  offer.sale_price_paise ASC, offer.id ASC
                 LIMIT 1
               )
               LEFT JOIN vendors v ON v.id = i.vendor_id
@@ -1176,53 +1430,93 @@ export async function getProductCatalogDetail(
               WHERE p.id <> ?
                 AND p.active = 1
                 AND p.governance_status = 'approved'
-                AND p.dosage_form_id = ?
-                AND lower(trim(COALESCE(p.route_of_administration, ''))) = ?
-                AND lower(trim(COALESCE(p.release_type, ''))) = ?
                 AND (
                   p.normalized_generic_name = ?
+                  OR p.normalized_name LIKE ?
+                  OR p.normalized_trade_name LIKE ?
                   OR EXISTS (
                     SELECT 1 FROM product_ingredients pi
-                    WHERE pi.product_id = p.id AND pi.normalized_ingredient_name = ?
+                    WHERE pi.product_id = p.id AND pi.normalized_ingredient_name IN (${ingPlaceholders})
                   )
                 )
-              ORDER BY CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END, p.id ASC
-              LIMIT 40
+              ORDER BY
+                (SELECT COUNT(*) FROM product_ingredients pi WHERE pi.product_id = p.id AND pi.normalized_ingredient_name IN (${ingPlaceholders})) DESC,
+                CASE WHEN p.normalized_generic_name = ? THEN 0 WHEN p.normalized_name LIKE ? OR p.normalized_trade_name LIKE ? THEN 1 ELSE 2 END,
+                CASE WHEN i.id IS NOT NULL THEN 0 ELSE 1 END,
+                p.id ASC
+              LIMIT 60
             `,
           )
-          .bind(pinParam, pinParam, pinParam, pinParam, pinParam, productId, product.dosageFormId, baselineRoute, baselineRelease, primaryIngredient, primaryIngredient)
+          .bind(
+            pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam, pinParam,
+            productId, genericNorm, brandStem, brandStem, ...ingTokens,
+            ...ingTokens, genericNorm, brandStem, brandStem,
+          )
           .all<RawCatalogRow>(),
       ]);
-      const rejectedIds = new Set<number>();
       for (const link of altLinksRes.results) {
         const otherId = Number(link.productId) === productId ? Number(link.alternateProductId) : Number(link.productId);
-        if (link.governanceStatus === "approved") governanceVerifiedIds.add(otherId);
-        if (link.governanceStatus === "rejected") rejectedIds.add(otherId);
+        linkByCandidate.set(otherId, link);
       }
-      candidateRows = candRes.results.filter((r) => !rejectedIds.has(Number(r.id)));
+      candidateRows = candRes.results;
     }
   }
 
   const candIngredientsMap = await loadIngredientsMap(conn, candidateRows.map((r) => Number(r.id)));
   const alternatives: CatalogAlternativeEntry[] = [];
+  const similarNonEquivalent: CatalogSimilarNonEquivalentEntry[] = [];
+
   for (const row of candidateRows) {
     const mapped = mapRawCatalogRow(row, candIngredientsMap, pincode);
-    const candSig = buildExactIngredientSignature(mapped.ingredients);
-    if (!candSig || candSig !== baselineSig) continue;
-    if (mapped.dosageFormId !== product.dosageFormId) continue;
-    if (mapped.routeOfAdministration.trim().toLowerCase() !== baselineRoute) continue;
-    if (mapped.releaseType.trim().toLowerCase() !== baselineRelease) continue;
+    const link = linkByCandidate.get(mapped.id) ?? null;
+    if (link?.governanceStatus === "rejected") continue;
 
-    const { percentVsBaseline, savingsBadge } = computePercentVsBaseline(
-      product.unitPricePaise,
-      mapped.unitPricePaise,
-    );
-    alternatives.push({
-      ...mapped,
-      governanceVerified: governanceVerifiedIds.has(mapped.id),
-      percentVsBaseline,
-      savingsBadge,
-    });
+    const evalResult = evaluateMedicineEquivalence(baselineProfile, toMatchProfile(mapped), link);
+
+    if (evalResult.equivalent) {
+      const { percentVsBaseline, savingsBadge } = computePercentVsBaseline(
+        product.unitPricePaise,
+        mapped.unitPricePaise,
+      );
+      let storedEvidence: Record<string, unknown> = evalResult.matchingEvidence;
+      if (link?.matchingEvidenceJson) {
+        try {
+          const parsedEvidence = JSON.parse(link.matchingEvidenceJson);
+          if (parsedEvidence && typeof parsedEvidence === "object" && Object.keys(parsedEvidence).length > 0) {
+            storedEvidence = { ...evalResult.matchingEvidence, ...parsedEvidence };
+          }
+        } catch {
+          // Keep freshly evaluated evidence when stored JSON is empty or non-object.
+        }
+      }
+      const verificationStatus: CatalogAlternativeEntry["verificationStatus"] = evalResult.verified
+        ? link?.verificationStatus === "pharmacist_verified"
+          ? "pharmacist_verified"
+          : "clinical_verified"
+        : "unverified";
+      alternatives.push({
+        ...mapped,
+        governanceVerified: evalResult.verified,
+        verificationStatus,
+        alternateGovernanceStatus: link?.governanceStatus ?? "unlinked",
+        alternateSource: link?.alternateSource ?? null,
+        reviewedByProfileId: link?.reviewedByProfileId ? Number(link.reviewedByProfileId) : null,
+        reviewedAt: link?.reviewedAt ?? null,
+        reviewReason: link?.reviewReason ?? null,
+        requiresClinicalVerification: !evalResult.verified,
+        matchingEvidence: storedEvidence,
+        percentVsBaseline,
+        savingsBadge,
+      });
+    } else if (evalResult.classification === "similar_non_equivalent") {
+      similarNonEquivalent.push({
+        ...mapped,
+        classification: "similar_non_equivalent",
+        mismatchReasons: evalResult.mismatchReasons,
+        matchedIngredientCount: evalResult.matchedIngredientCount,
+        totalBaselineIngredients: evalResult.totalBaselineIngredients,
+      });
+    }
   }
 
   alternatives.sort((a, b) => {
@@ -1232,11 +1526,52 @@ export async function getProductCatalogDetail(
     return a.name.localeCompare(b.name);
   });
 
+  similarNonEquivalent.sort((a, b) => {
+    if (b.matchedIngredientCount !== a.matchedIngredientCount) {
+      return b.matchedIngredientCount - a.matchedIngredientCount;
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  const verifiedAlternatives = alternatives.filter((entry) => entry.governanceVerified);
+  const unverifiedAlternatives = alternatives.filter((entry) => !entry.governanceVerified);
+
   return {
     product,
     clinicalInfo,
+    composition: {
+      genericName: product.genericName,
+      composition: product.composition,
+      ingredients: product.ingredients,
+      ingredientSignature: baselineSig,
+      formulation: {
+        dosageFormId: product.dosageFormId,
+        dosageForm: product.dosageForm,
+        routeOfAdministration: normalizeRouteOfAdministration(product.routeOfAdministration) || product.routeOfAdministration,
+        releaseType: product.releaseType,
+        isExtendedRelease: product.isExtendedRelease,
+      },
+    },
+    packInfo: {
+      packaging: product.packaging,
+      packDescription: product.packDescription,
+      packType: product.packType,
+      packSizeValue: product.packSizeValue,
+      packSizeUnit: product.packSizeUnit,
+      unitsPerPack: product.unitsPerPack,
+      referenceMrpPaise: product.referenceMrpPaise,
+      referenceSalePricePaise: product.referenceSalePricePaise,
+      referenceUnitPricePaise: product.referenceUnitPricePaise,
+      mrpPaise: product.mrpPaise,
+      salePricePaise: product.salePricePaise,
+      unitPricePaise: product.unitPricePaise,
+    },
     alternatives,
+    verifiedAlternatives,
+    unverifiedAlternatives,
+    similarNonEquivalent,
     emptyMessage: alternatives.length === 0 ? "No verified alternatives found." : null,
+    verifiedEmptyMessage: verifiedAlternatives.length === 0 ? "No verified alternatives found." : null,
     policy: {
       automaticSubstitution: false,
       clinicalNotice: "Medby never automatically replaces your selected or prescribed brand. Identical salt, strength, dosage form, route, and release type matches only.",

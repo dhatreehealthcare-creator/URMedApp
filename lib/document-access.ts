@@ -1,6 +1,8 @@
 import type { DbClient, DbTransaction } from "../db/client.ts";
 import type { LocalProfile } from "./auth-server.ts";
+import { hasTableColumn } from "./gl-shared.ts";
 import { requireVendorOnboardingAccess, requireVendorPermission } from "./vendor-access.ts";
+import { queryStaffAssignedBranchId } from "./vendor-branches.ts";
 
 export type DocumentAccessDb = D1Database | DbClient | DbTransaction;
 
@@ -29,17 +31,35 @@ async function linkedPrescriptionAccess(
   if (profile.role !== "vendor") return false;
   const { vendorId } = await requireVendorPermission(request, "prescription.review");
   if (document.vendorId !== vendorId) return false;
+  const [staffBranchId, hasPrescriptionBranch] = await Promise.all([
+    queryStaffAssignedBranchId(database, vendorId, profile.id),
+    hasTableColumn(database, "prescriptions", "branch_id"),
+  ]);
   if (isPgQueryable(database)) {
     return Boolean(
       await database.queryOne(
-        `
-          SELECT 1 AS "found" FROM prescriptions
-          WHERE document_id = $1 AND vendor_id = $2
-          LIMIT 1
-        `,
-        [document.id, vendorId],
+        staffBranchId !== null && hasPrescriptionBranch
+          ? `
+              SELECT 1 AS "found" FROM prescriptions
+              WHERE document_id = $1 AND vendor_id = $2 AND branch_id = $3
+              LIMIT 1
+            `
+          : `
+              SELECT 1 AS "found" FROM prescriptions
+              WHERE document_id = $1 AND vendor_id = $2
+              LIMIT 1
+            `,
+        staffBranchId !== null && hasPrescriptionBranch
+          ? [document.id, vendorId, staffBranchId]
+          : [document.id, vendorId],
       ),
     );
+  }
+  if (staffBranchId !== null && hasPrescriptionBranch) {
+    return Boolean(await database.prepare(`
+      SELECT 1 FROM prescriptions
+      WHERE document_id = ? AND vendor_id = ? AND branch_id = ? LIMIT 1
+    `).bind(document.id, vendorId, staffBranchId).first());
   }
   return Boolean(await database.prepare(`
     SELECT 1 FROM prescriptions

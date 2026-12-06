@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { BrandLogo } from "./brand-logo";
 import {
   STOREFRONT_CATEGORY_QUERIES,
@@ -9,6 +10,11 @@ import {
   medicineDetailUrl,
   storefrontAddToCartUrl,
 } from "../lib/storefront-navigation";
+import {
+  loadStoredCustomerCart,
+  loadStoredCustomerPincode,
+  saveStoredCustomerPincode,
+} from "../lib/customer-cart";
 import type { CatalogItemDto, CatalogSearchMode, CatalogSuggestion } from "../lib/customer-catalog";
 import {
   ArrowRight,
@@ -52,7 +58,22 @@ type StorefrontProduct = {
   unitPriceLabel: string;
   discount: string;
   pharmacy: string;
+  branchId?: number | null;
+  branchName?: string | null;
+  branchPincode?: string;
+  pincodeServiceable?: boolean;
+  pincodeDeliveryAvailable?: boolean;
+  pincodePickupAvailable?: boolean;
   pincodeBadge: string;
+  matchBadge: string;
+  vendorId: number | null;
+  gstPercent: number;
+  salePricePaise: number | null;
+  mrpPaise: number | null;
+  unitPricePaise: number | null;
+  unitsPerPack: number;
+  availableQuantity: number;
+  publicLocation: CatalogItemDto["publicLocation"];
   tone: string;
   rx: boolean;
   migrated?: boolean;
@@ -65,20 +86,50 @@ function formatRupees(paise: number | null): string {
   return `₹${(paise / 100).toFixed(2)}`;
 }
 
+function classifyResultMatch(product: CatalogItemDto, cleanQuery: string, mode: CatalogSearchMode): string {
+  if (!cleanQuery || cleanQuery.length < 2) return "";
+  const normQ = cleanQuery.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normName = product.name.toLowerCase();
+  const normTrade = (product.tradeName || "").toLowerCase();
+  const normGeneric = (product.genericName || "").toLowerCase();
+  if (normName === normQ || normTrade === normQ) return "Exact brand match";
+  if (mode === "brand" || normName.includes(normQ) || normTrade.includes(normQ)) return "Brand match";
+  if (mode === "generic" || normGeneric.includes(normQ)) return "Generic match";
+  return "Composition match";
+}
+
 export default function Home() {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [searchMode, setSearchMode] = useState<CatalogSearchMode>("all");
   const [pincodeInput, setPincodeInput] = useState("");
   const [activePincode, setActivePincode] = useState("");
+  const [serviceableOnly, setServiceableOnly] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
+  const [settledSuggestQuery, setSettledSuggestQuery] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [catalogResults, setCatalogResults] = useState<StorefrontProduct[]>([]);
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogTotalPages, setCatalogTotalPages] = useState(1);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
+  const [cartCount, setCartCount] = useState(0);
+
+  useEffect(() => {
+    const savedPin = loadStoredCustomerPincode();
+    if (savedPin) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPincodeInput(savedPin);
+      setActivePincode(savedPin);
+    }
+    setCartCount(loadStoredCustomerCart().reduce((sum, item) => sum + item.quantity, 0));
+  }, []);
 
   const selectMedicineSearch = (nextQuery: string) => {
     setQuery(nextQuery);
+    setCatalogPage(1);
     setShowSuggestions(false);
     document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
   };
@@ -86,12 +137,14 @@ export default function Home() {
   useEffect(() => {
     const clean = query.trim();
     if (clean.length < 2) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSettledSuggestQuery("");
       return;
     }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const params = new URLSearchParams({ q: clean, limit: "7" });
+        const params = new URLSearchParams({ q: clean, limit: "7", searchMode });
         if (activePincode) params.set("pincode", activePincode);
         const response = await fetch(`/api/catalog/suggest?${params}`, { signal: controller.signal });
         if (!response.ok) return;
@@ -99,13 +152,15 @@ export default function Home() {
         setSuggestions(payload.suggestions ?? []);
       } catch {
         // Silent suggestion abort/network recovery
+      } finally {
+        if (!controller.signal.aborted) setSettledSuggestQuery(clean);
       }
     }, 180);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, activePincode]);
+  }, [query, activePincode, searchMode]);
 
   useEffect(() => {
     const value = query.trim();
@@ -114,13 +169,27 @@ export default function Home() {
       setCatalogLoading(true);
       setCatalogError("");
       try {
-        const params = new URLSearchParams({ limit: "24", searchMode });
+        const params = new URLSearchParams({
+          limit: "24",
+          pageSize: "24",
+          page: String(catalogPage),
+          searchMode,
+        });
         if (value.length >= 2) params.set("q", value);
-        if (activePincode) params.set("pincode", activePincode);
+        if (activePincode) {
+          params.set("pincode", activePincode);
+          if (serviceableOnly) params.set("serviceableOnly", "1");
+        }
         const response = await fetch(`/api/catalog?${params}`, { signal: controller.signal });
         if (!response.ok) throw new Error("Recovered catalogue is temporarily unavailable");
-        const payload = (await response.json()) as { products: CatalogItemDto[] };
+        const payload = (await response.json()) as {
+          products: CatalogItemDto[];
+          total?: number;
+          totalPages?: number;
+        };
         const tones = ["mint", "peach", "sky", "lilac"];
+        setCatalogTotal(Number(payload.total ?? payload.products.length));
+        setCatalogTotalPages(Math.max(1, Number(payload.totalPages ?? 1)));
         setCatalogResults(
           payload.products.map((product, index) => {
             const mrpStr =
@@ -129,9 +198,11 @@ export default function Home() {
                 : "";
             const pinAvail = product.pincodeAvailability;
             const pincodeBadge = activePincode
-              ? pinAvail?.serviceable
-                ? `Available in ${activePincode}${pinAvail.estimatedEtaMinutes ? ` (~${pinAvail.estimatedEtaMinutes} min)` : ""}`
-                : `Check PIN ${activePincode}`
+              ? product.inventoryId
+                ? pinAvail?.serviceable
+                  ? `${pinAvail.deliveryAvailable ? "Delivers" : "Pickup"} to ${activePincode}${pinAvail.estimatedEtaMinutes ? ` (~${pinAvail.estimatedEtaMinutes} min)` : ""}`
+                  : `Unavailable for PIN ${activePincode}`
+                : `Out of stock for PIN ${activePincode}`
               : "";
             return {
               id: product.inventoryId ? 1_000_000_000 + product.inventoryId : product.id,
@@ -143,15 +214,38 @@ export default function Home() {
               releaseType: product.releaseType,
               marketer: product.marketer || product.manufacturer,
               pack: product.packaging || `${product.unitsPerPack} unit(s)`,
-              price: product.salePricePaise !== null ? formatRupees(product.salePricePaise) : "Price on stock check",
+              price: product.salePricePaise !== null
+                ? formatRupees(product.salePricePaise)
+                : product.referenceSalePricePaise !== null
+                  ? `Ref ${formatRupees(product.referenceSalePricePaise)}`
+                  : "Price on stock check",
               mrp: mrpStr,
               unitPriceLabel:
-                product.unitPricePaise !== null ? `${formatRupees(product.unitPricePaise)} / unit` : "",
+                product.unitPricePaise !== null
+                  ? `${formatRupees(product.unitPricePaise)} / unit`
+                  : product.referenceUnitPricePaise !== null
+                    ? `Ref ${formatRupees(product.referenceUnitPricePaise)} / unit`
+                    : "",
               discount: product.inventoryId ? "Live stock" : "Catalogue",
               pharmacy: product.pharmacyName
                 ? `${product.pharmacyName}${product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""} · ${product.availableQuantity} available`
                 : `Shared catalogue · Product #${product.legacyId}`,
+              branchId: product.branchId,
+              branchName: product.branchName,
+              branchPincode: product.pincodeAvailability?.branchPincode ?? "",
+              pincodeServiceable: activePincode ? Boolean(product.pincodeAvailability?.serviceable) : true,
+              pincodeDeliveryAvailable: Boolean(product.pincodeAvailability?.deliveryAvailable),
+              pincodePickupAvailable: Boolean(product.pincodeAvailability?.pickupAvailable),
               pincodeBadge,
+              matchBadge: classifyResultMatch(product, value, searchMode),
+              vendorId: product.publicLocation ? null : null,
+              gstPercent: product.gstPercent,
+              salePricePaise: product.salePricePaise,
+              mrpPaise: product.mrpPaise,
+              unitPricePaise: product.unitPricePaise,
+              unitsPerPack: product.unitsPerPack,
+              availableQuantity: Number(product.availableQuantity ?? 0),
+              publicLocation: product.publicLocation,
               tone: tones[index % tones.length],
               rx: Boolean(product.prescriptionRequired),
               migrated: true,
@@ -172,13 +266,22 @@ export default function Home() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, searchMode, activePincode]);
+  }, [query, searchMode, activePincode, serviceableOnly, catalogPage]);
 
   const applyPincode = () => {
     const cleaned = pincodeInput.replace(/\D/g, "").slice(0, 6);
     setPincodeInput(cleaned);
-    setActivePincode(cleaned.length === 6 ? cleaned : "");
+    const next = cleaned.length === 6 ? cleaned : "";
+    setActivePincode(next);
+    saveStoredCustomerPincode(next);
+    if (!next) setServiceableOnly(false);
+    setCatalogPage(1);
     setLocationOpen(false);
+  };
+
+  const handleAddToCart = (product: StorefrontProduct) => {
+    if (!product.inventoryId) return;
+    router.push(storefrontAddToCartUrl(product.inventoryId));
   };
 
   const visibleSuggestions = query.trim().length >= 2 ? suggestions : [];
@@ -216,9 +319,9 @@ export default function Home() {
             <Link className="icon-button" href="/customer" aria-label="Customer account">
               <UserRound size={20} />
             </Link>
-            <Link className="cart-button" href="/customer?section=orders">
+            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart">
               <ShoppingCart size={20} />
-              <span>Live cart</span>
+              <span>Live cart{cartCount > 0 ? ` (${cartCount})` : ""}</span>
             </Link>
           </div>
         </div>
@@ -236,21 +339,37 @@ export default function Home() {
               />
               <button onClick={applyPincode} type="button">Apply PIN</button>
               {activePincode && (
-                <button
-                  className="pin-clear"
-                  onClick={() => {
-                    setPincodeInput("");
-                    setActivePincode("");
-                  }}
-                  type="button"
-                >
-                  Clear
-                </button>
+                <>
+                  <label className="pin-serviceable-toggle">
+                    <input
+                      checked={serviceableOnly}
+                      onChange={(event) => {
+                        setServiceableOnly(event.target.checked);
+                        setCatalogPage(1);
+                      }}
+                      type="checkbox"
+                    />
+                    Deliverable to PIN {activePincode} only
+                  </label>
+                  <button
+                    className="pin-clear"
+                    onClick={() => {
+                      setPincodeInput("");
+                      setActivePincode("");
+                      saveStoredCustomerPincode("");
+                      setServiceableOnly(false);
+                      setCatalogPage(1);
+                    }}
+                    type="button"
+                  >
+                    Clear
+                  </button>
+                </>
               )}
             </div>
             <p>
               Delivery eligibility &amp; pharmacy branch serviceability check against active PIN mappings.{" "}
-              <Link href="/customer?section=orders">Open saved addresses &amp; checkout</Link>
+              <Link className="pin-popover-link" href="/customer?section=orders">Open saved addresses &amp; checkout</Link>
             </p>
           </div>
         )}
@@ -267,12 +386,16 @@ export default function Home() {
               {([
                 ["all", "All matches"],
                 ["brand", "Brand name"],
+                ["generic", "Generic"],
                 ["composition", "Composition / salt"],
               ] as const).map(([modeValue, label]) => (
                 <button
                   className={searchMode === modeValue ? "active" : ""}
                   key={modeValue}
-                  onClick={() => setSearchMode(modeValue)}
+                  onClick={() => {
+                    setSearchMode(modeValue);
+                    setCatalogPage(1);
+                  }}
                   type="button"
                 >
                   {label}
@@ -284,16 +407,21 @@ export default function Home() {
               <div className="search-panel" role="search">
                 <Search size={22} />
                 <input
-                  aria-label="Search medicines by brand name or composition"
+                  aria-autocomplete="list"
+                  aria-controls="catalog-suggestions-listbox"
+                  aria-expanded={showSuggestions && visibleSuggestions.length > 0}
+                  aria-label="Search medicines by brand name, generic, or composition"
                   onBlur={() => window.setTimeout(() => setShowSuggestions(false), 180)}
                   onChange={(event) => {
                     const next = event.target.value;
                     setQuery(next);
+                    setCatalogPage(1);
                     if (next.trim().length < 2) setSuggestions([]);
                     setShowSuggestions(true);
                   }}
                   onFocus={() => setShowSuggestions(true)}
                   placeholder={searchMode === "composition" ? "Search active ingredient e.g. Paracetamol 650mg" : "Search brand name or salt composition"}
+                  role="combobox"
                   value={query}
                 />
                 <button
@@ -306,26 +434,44 @@ export default function Home() {
                   Search
                 </button>
               </div>
-              {showSuggestions && visibleSuggestions.length > 0 && (
-                <div className="search-suggestions" role="listbox" aria-label="Medicine suggestions">
-                  {visibleSuggestions.map((item) => (
-                    <Link
-                      className="suggestion-row"
-                      href={medicineDetailUrl(item.id, activePincode)}
-                      key={item.id}
-                      onMouseDown={(event) => event.preventDefault()}
-                      role="option"
-                    >
-                      <div>
-                        <strong>{item.name}</strong>
-                        <small>{item.composition}{item.dosageForm ? ` · ${item.dosageForm}` : ""}</small>
-                      </div>
-                      <span className="suggestion-right">
-                        {item.matchType === "exact_brand" && <em>Exact brand</em>}
-                        {item.unitPricePaise !== null && <b>{formatRupees(item.unitPricePaise)} / unit</b>}
-                      </span>
-                    </Link>
-                  ))}
+              {showSuggestions && query.trim().length >= 2 && (
+                <div className="search-suggestions" id="catalog-suggestions-listbox" role="listbox" aria-label="Medicine suggestions">
+                  {settledSuggestQuery !== query.trim() && visibleSuggestions.length === 0 ? (
+                    <div className="suggestion-empty-row">Finding matching brands and salt compositions…</div>
+                  ) : visibleSuggestions.length === 0 ? (
+                    <div className="suggestion-empty-row">No instant suggestions — press Search to query full catalogue.</div>
+                  ) : (
+                    visibleSuggestions.map((item) => (
+                      <Link
+                        className="suggestion-row"
+                        href={medicineDetailUrl(item.id, activePincode)}
+                        key={item.id}
+                        onMouseDown={(event) => event.preventDefault()}
+                        role="option"
+                      >
+                        <div>
+                          <strong>{item.name}</strong>
+                          <small>
+                            {item.composition}
+                            {item.dosageForm ? ` · ${item.dosageForm}` : ""}
+                            {item.packDescription ? ` · ${item.packDescription}` : ""}
+                          </small>
+                        </div>
+                        <span className="suggestion-right">
+                          <em className={item.matchType === "exact_brand" || item.matchType === "brand" ? "match-brand" : "match-comp"}>
+                            {item.matchType === "exact_brand"
+                              ? "Exact brand"
+                              : item.matchType === "brand"
+                                ? "Brand match"
+                                : item.matchType === "generic"
+                                  ? "Generic"
+                                  : "Composition"}
+                          </em>
+                          {item.unitPricePaise !== null && <b>{formatRupees(item.unitPricePaise)} / unit</b>}
+                        </span>
+                      </Link>
+                    ))
+                  )}
                 </div>
               )}
             </div>
@@ -419,14 +565,24 @@ export default function Home() {
         <div className="section-heading">
           <div>
             <span className="section-kicker">{searchingRecoveredCatalogue ? "LIVE MEDICINE SEARCH" : "POPULAR NEAR YOU"}</span>
-            <h2 id="product-title">{searchingRecoveredCatalogue ? `Catalogue results for “${query.trim()}”` : "Everyday health essentials"}</h2>
+            <h2 id="product-title">
+              {searchingRecoveredCatalogue ? `Catalogue results for “${query.trim()}”` : "Everyday health essentials"}
+              {catalogTotal > 0 ? <small className="results-count-pill">{catalogTotal.toLocaleString("en-IN")} matches</small> : null}
+            </h2>
           </div>
           <Link href="/customer?section=prescriptions"><FileUp size={16} /> Upload a prescription instead</Link>
         </div>
-        {catalogLoading && <div className="catalogue-state"><span className="catalogue-loader" /> Searching the live medicine catalogue…</div>}
-        {catalogError && <div className="catalogue-state error">{catalogError}</div>}
+        {catalogLoading && <div className="catalogue-state" role="status"><span className="catalogue-loader" /> Searching the live medicine catalogue…</div>}
+        {catalogError && <div className="catalogue-state error" role="alert">{catalogError}</div>}
         {!catalogLoading && searchingRecoveredCatalogue && !catalogError && !displayedProducts.length && (
-          <div className="catalogue-state">No medicine matched this search.</div>
+          <div className="catalogue-state">
+            No medicine matched this search{activePincode && serviceableOnly ? ` for deliverable PIN ${activePincode}` : ""}.
+          </div>
+        )}
+        {!catalogLoading && !searchingRecoveredCatalogue && !catalogError && !displayedProducts.length && activePincode && serviceableOnly && (
+          <div className="catalogue-state">
+            No stocked medicine delivers to PIN {activePincode} yet. Clear the deliverable filter or try a nearby PIN code.
+          </div>
         )}
         <div className="product-grid">
           {displayedProducts.map((product) => (
@@ -437,6 +593,11 @@ export default function Home() {
                 {product.rx && <b>Rx</b>}
               </div>
               <div className="product-body">
+                {product.matchBadge && (
+                  <span className={`result-match-pill ${product.matchBadge.includes("Brand") ? "brand" : "composition"}`}>
+                    {product.matchBadge}
+                  </span>
+                )}
                 <h3>
                   <Link href={medicineDetailUrl(product.productId, activePincode)}>{product.name}</Link>
                 </h3>
@@ -448,7 +609,11 @@ export default function Home() {
                 </small>
                 <small className="product-pack-line">{product.pack}</small>
                 <div className="availability"><span /> {product.pharmacy}</div>
-                {product.pincodeBadge && <div className="pin-card-note"><MapPin size={13} /> {product.pincodeBadge}</div>}
+                {product.pincodeBadge && (
+                  <div className={`pin-card-note ${product.pincodeServiceable ? "ok" : "unavailable"}`}>
+                    <MapPin size={13} /> {product.pincodeBadge}
+                  </div>
+                )}
                 <div className="product-footer">
                   <div>
                     <strong className={product.migrated ? "catalogue-price" : ""}>{product.price}</strong>
@@ -460,11 +625,15 @@ export default function Home() {
                       Compare &amp; details
                     </Link>
                     <button
-                      disabled={!product.inventoryId}
-                      onClick={() => product.inventoryId && window.location.assign(storefrontAddToCartUrl(product.inventoryId))}
+                      disabled={!product.inventoryId || (Boolean(activePincode) && !product.pincodeServiceable)}
+                      onClick={() => handleAddToCart(product)}
                       type="button"
                     >
-                      {product.inventoryId ? "Add in live cart" : "Stock unavailable"}
+                      {!product.inventoryId
+                        ? "Stock unavailable"
+                        : activePincode && !product.pincodeServiceable
+                          ? `PIN ${activePincode} unavailable`
+                          : "Add in live cart"}
                     </button>
                   </div>
                 </div>
@@ -472,6 +641,33 @@ export default function Home() {
             </article>
           ))}
         </div>
+        {catalogTotalPages > 1 && (
+          <div className="catalog-pagination-bar">
+            <button
+              className="portal-outline"
+              disabled={catalogLoading || catalogPage <= 1}
+              onClick={() => {
+                setCatalogPage((prev) => Math.max(1, prev - 1));
+                document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              type="button"
+            >
+              Previous page
+            </button>
+            <span>Page {catalogPage} of {catalogTotalPages}</span>
+            <button
+              className="portal-outline"
+              disabled={catalogLoading || catalogPage >= catalogTotalPages}
+              onClick={() => {
+                setCatalogPage((prev) => Math.min(catalogTotalPages, prev + 1));
+                document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              type="button"
+            >
+              Next page
+            </button>
+          </div>
+        )}
       </section>
 
       <section className="content-section pharmacy-section" id="pharmacies" aria-labelledby="pharmacy-title">

@@ -224,6 +224,24 @@ export function CustomerOrderHistory({ onReorder }: { onReorder: (request: Custo
         }} type="button"><Download size={14} /> Download proof</button></div>}
         {detail.refund && <div className={`${styles.refundStatus} ${styles[detail.refund.status]}`}><RotateCcw size={18} /><span><strong>Refund {detail.refund.status}</strong><small>{detail.refund.status === "processed" ? `${money(detail.refund.amountPaise)} was reconciled. Credit note ${detail.refund.creditNoteNumber ?? "recorded"}.` : detail.refund.status === "failed" ? `${detail.refund.failureReason || "Razorpay could not initiate the refund."} Stock remains restored and the owed refund remains visible.` : `${money(detail.refund.amountPaise)} is awaiting Razorpay's final signed webhook.`}</small></span>{detail.refund.status === "failed" && <button disabled={busy} onClick={() => void requestRefund(true)} type="button">{busy ? "Retrying…" : "Retry refund"}</button>}</div>}
         <div className={styles.timeline}><h3>Delivery timeline</h3>{detail.trackingEvents.map((event) => <article key={event.id}><span /><div><strong>{label(event.status)}</strong><small>{event.note || "Status updated"}</small><em>{dateTime(event.createdAt)} · {event.actorName}</em></div></article>)}</div>
+        {detail.orderStatus === "awaiting_prescription_review" && (
+          <div className={styles.warning} role="status">
+            <AlertTriangle size={17} />
+            <span>Order is delayed awaiting pharmacist prescription review ({detail.prescriptionStatus.replaceAll("_", " ")}). Stock remains held until review completes.</span>
+          </div>
+        )}
+        {detail.orderStatus === "awaiting_payment" && detail.reservationExpiresAt && (
+          <div className={styles.warning} role="status">
+            <AlertTriangle size={17} />
+            <span>Awaiting payment confirmation. Stock reservation is held until {dateTime(detail.reservationExpiresAt)} before automatic release.</span>
+          </div>
+        )}
+        {detail.orderStatus === "cancelled" && detail.paymentStatus !== "failed" && (
+          <div className={styles.warning} role="status">
+            <AlertTriangle size={17} />
+            <span>This order was cancelled and reserved/committed stock was released cleanly. Prepare a reorder for a freshly revalidated checkout.</span>
+          </div>
+        )}
         {detail.canCancel ? <div className={styles.cancel}><XCircle size={19} /><div><strong>Cancel this unpaid order</strong><small>Cancellation is available only before pharmacy acceptance. Active reservations or committed COD stock are released through the controlled order transition.</small><input maxLength={300} onChange={(event) => setReason(event.target.value)} placeholder="Cancellation reason (at least 5 characters)" value={reason} /></div><button disabled={busy || reason.trim().length < 5} onClick={() => void cancel()} type="button">{busy ? "Cancelling…" : "Cancel order"}</button></div> : detail.canRefund ? <div className={styles.cancel}><RotateCcw size={19} /><div><strong>Cancel and refund this paid order</strong><small>This is available before pharmacy acceptance. The order is cancelled and committed stock is restored once; the signed Razorpay webhook finalizes the refund.</small><input maxLength={300} onChange={(event) => setReason(event.target.value)} placeholder="Refund reason (at least 5 characters)" value={reason} /></div><button disabled={busy || reason.trim().length < 5} onClick={() => void requestRefund()} type="button">{busy ? "Submitting…" : "Cancel & refund"}</button></div> : detail.paymentStatus === "failed" ? <div className={styles.warning}><AlertTriangle size={17} /><span>Payment failed and the stock reservation was released. Prepare a reorder to create a newly revalidated checkout; this released order cannot be resurrected.</span></div> : null}
       </>}
     </section>}

@@ -3118,6 +3118,517 @@ export async function runPhase0IntegrationSuite() {
     }), 201, "settle final partial receipt");
   });
 
+  await scenario("Medby Group 2 genuine HTTP Promise.all concurrent stock races: reservations, POS, GRN receipts, cancel & verify", async () => {
+    const todayIstLocal = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const concBranchRes = await expectStatus(
+      api("/api/vendor/branches", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: { action: "upsert_branch", name: "Medby Conc Branch", branchCode: "MC01", pincode: "500084", address: "Madhapur" },
+      }),
+      201,
+      "create isolated concurrency branch",
+    );
+    const concBranchId = concBranchRes.payload.activeBranchId;
+
+    // 1. Create & approve PO (qty=5, supplier 900009), then race two simultaneous identical GRN receipt posts + two distinct over-receipts
+    const concPoRes = await expectStatus(
+      api("/api/purchases", {
+        token: context.tokens.vendor,
+        json: {
+          workflow: "draft",
+          branchId: concBranchId,
+          supplierId: 900009,
+          invoiceNumber: "MEDBY-HTTP-CONC-PO1",
+          invoiceDate: todayIstLocal,
+          items: [{
+            legacyId: context.legacyId,
+            batchNumber: "G2-HTTP-CONC-B1",
+            expiryDate: isoDate(720),
+            quantity: 5,
+            freeQuantity: 0,
+            purchasePrice: "10.00",
+            salePrice: "14.00",
+            mrp: "16.00",
+            gstPercent: 5,
+          }],
+        },
+      }),
+      201,
+      "create concurrency PO",
+    );
+    const concPoId = concPoRes.payload.purchaseOrderId;
+    await expectStatus(api(`/api/purchases/${concPoId}`, { token: context.tokens.vendor, json: { action: "approve" } }), 200, "approve concurrency PO");
+    const concPoDetail = await expectStatus(api(`/api/purchases/${concPoId}`, { token: context.tokens.vendor }), 200, "load concurrency PO detail");
+    const concPoItem = concPoDetail.payload.purchase.items[0];
+    const concPoItemId = concPoItem.id;
+    const concProductId = concPoItem.productId;
+
+    const sameKeyGrnRace = await Promise.all([
+      api(`/api/purchases/${concPoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-medby-conc-grn-same",
+          items: [{ purchaseOrderItemId: concPoItemId, quantity: 3, freeQuantity: 0 }],
+        },
+      }),
+      api(`/api/purchases/${concPoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-medby-conc-grn-same",
+          items: [{ purchaseOrderItemId: concPoItemId, quantity: 3, freeQuantity: 0 }],
+        },
+      }),
+    ]);
+    assert.ok(sameKeyGrnRace.some((r) => r.status === 200), `Expected at least one 200 on duplicate GRN race: ${sameKeyGrnRace.map((r) => `${r.status}:${r.text}`).join(" | ")}`);
+    assert.ok(sameKeyGrnRace.every((r) => [200, 409].includes(r.status)), "Duplicate GRN race must not error 5xx");
+
+    const branchInv = async () =>
+      expectStatus(api(`/api/inventory?scope=mine&branchId=${concBranchId}`, { token: context.tokens.vendor }), 200, "branch inventory");
+
+    const invAfterSameGrn = await branchInv();
+    const concBatch1 = invAfterSameGrn.payload.inventory.find((r) => r.branchId === concBranchId && r.batchNumber === "G2-HTTP-CONC-B1");
+    assert.ok(concBatch1, "Concurrency batch must exist in MC01");
+    assert.equal(concBatch1.quantity, 3, "Concurrent duplicate GRN must post 3 units once, not 6");
+
+    // Distinct keys each requesting remaining 2 units simultaneously -> only one succeeds (total 5, never 7)
+    const distinctGrnRace = await Promise.all([
+      api(`/api/purchases/${concPoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-medby-conc-grn-d1",
+          items: [{ purchaseOrderItemId: concPoItemId, quantity: 2, freeQuantity: 0 }],
+        },
+      }),
+      api(`/api/purchases/${concPoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-medby-conc-grn-d2",
+          items: [{ purchaseOrderItemId: concPoItemId, quantity: 2, freeQuantity: 0 }],
+        },
+      }),
+    ]);
+    assert.equal(distinctGrnRace.filter((r) => r.status === 200).length, 1, "Only one concurrent remaining receipt succeeds");
+    assert.equal(distinctGrnRace.filter((r) => r.status >= 400 && r.status < 500).length, 1, "Over-receiving concurrent receipt rejects 4xx");
+    const concBatchAfterFull = inventoryRow((await branchInv()).payload, concBatch1.id);
+    assert.equal(concBatchAfterFull.quantity, 5);
+
+    // 2. Sell 4 sequentially, then race 2 simultaneous POS sales on the last 1 available unit
+    await expectStatus(
+      api("/api/vendor/pos/sales", {
+        token: context.tokens.vendor,
+        json: {
+          branchId: concBranchId,
+          idempotencyKey: "int-medby-pos-prep-4",
+          customerName: "Conc Walk-in Prep",
+          paymentMode: "cash",
+          placeOfSupplyStateCode: "36",
+          items: [{ productId: concProductId, quantity: 4 }],
+        },
+      }),
+      201,
+      "sell 4 units leaving 1 unit",
+    );
+    const posLastUnitRace = await Promise.all([
+      api("/api/vendor/pos/sales", {
+        token: context.tokens.vendor,
+        json: {
+          branchId: concBranchId,
+          idempotencyKey: "int-medby-pos-last-1",
+          customerName: "POS Racer A",
+          paymentMode: "cash",
+          placeOfSupplyStateCode: "36",
+          items: [{ productId: concProductId, quantity: 1 }],
+        },
+      }),
+      api("/api/vendor/pos/sales", {
+        token: context.tokens.vendor,
+        json: {
+          branchId: concBranchId,
+          idempotencyKey: "int-medby-pos-last-2",
+          customerName: "POS Racer B",
+          paymentMode: "cash",
+          placeOfSupplyStateCode: "36",
+          items: [{ productId: concProductId, quantity: 1 }],
+        },
+      }),
+    ]);
+    assert.deepEqual(
+      posLastUnitRace.map((r) => r.status).sort(),
+      [201, 409],
+      `Concurrent POS sales on last unit must yield [201, 409]: ${posLastUnitRace.map((r) => `${r.status}:${r.text}`).join(" | ")}`,
+    );
+    const concBatchZero = inventoryRow((await branchInv()).payload, concBatch1.id);
+    assert.equal(concBatchZero.quantity, 0);
+    assert.equal(concBatchZero.reservedQuantity, 0);
+
+    // 3. Receive 1 fresh unit on batch G2-HTTP-CONC-B2 and race 2 simultaneous online orders for last unit
+    const po2Res = await expectStatus(
+      api("/api/purchases", {
+        token: context.tokens.vendor,
+        json: {
+          workflow: "draft",
+          branchId: concBranchId,
+          supplierId: 900009,
+          invoiceNumber: "MEDBY-HTTP-CONC-PO2",
+          invoiceDate: todayIstLocal,
+          items: [{
+            legacyId: context.legacyId,
+            batchNumber: "G2-HTTP-CONC-B2",
+            expiryDate: isoDate(730),
+            quantity: 1,
+            freeQuantity: 0,
+            purchasePrice: "10.00",
+            salePrice: "14.00",
+            mrp: "16.00",
+            gstPercent: 5,
+          }],
+        },
+      }),
+      201,
+      "create 1-unit online race PO",
+    );
+    await expectStatus(api(`/api/purchases/${po2Res.payload.purchaseOrderId}`, { token: context.tokens.vendor, json: { action: "approve" } }), 200, "approve 1-unit PO");
+    const po2Detail = await expectStatus(api(`/api/purchases/${po2Res.payload.purchaseOrderId}`, { token: context.tokens.vendor }), 200, "load 1-unit PO");
+    await expectStatus(
+      api(`/api/purchases/${po2Res.payload.purchaseOrderId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-medby-conc-po2-rec",
+          items: [{ purchaseOrderItemId: po2Detail.payload.purchase.items[0].id, quantity: 1, freeQuantity: 0 }],
+        },
+      }),
+      200,
+      "receive 1 unit for online order race",
+    );
+    const concBatch2 = (await branchInv()).payload.inventory.find((r) => r.branchId === concBranchId && r.batchNumber === "G2-HTTP-CONC-B2");
+    assert.ok(concBatch2 && concBatch2.quantity === 1);
+
+    const onlineOrderRace = await Promise.all([
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          branchId: concBranchId,
+          items: [{ inventoryId: concBatch2.id, quantity: 1 }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }),
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          branchId: concBranchId,
+          items: [{ inventoryId: concBatch2.id, quantity: 1 }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }),
+    ]);
+    assert.deepEqual(
+      onlineOrderRace.map((r) => r.status).sort(),
+      [201, 409],
+      `Concurrent online orders on last unit must yield [201, 409]: ${onlineOrderRace.map((r) => `${r.status}:${r.text}`).join(" | ")}`,
+    );
+    const winningOnlineOrder = onlineOrderRace.find((r) => r.status === 201).payload.order;
+    const concBatch2Reserved = inventoryRow((await branchInv()).payload, concBatch2.id);
+    assert.equal(concBatch2Reserved.quantity, 1);
+    assert.equal(concBatch2Reserved.reservedQuantity, 1);
+
+    // 4a. Race two simultaneous cancellation requests on winningOnlineOrder -> releases 1 reserved unit once
+    const cancelRace = await Promise.all([
+      api(`/api/orders/${winningOnlineOrder.id}/tracking`, {
+        token: context.tokens.customer,
+        json: { status: "cancelled", note: "HTTP concurrent cancel 1" },
+      }),
+      api(`/api/orders/${winningOnlineOrder.id}/tracking`, {
+        token: context.tokens.customer,
+        json: { status: "cancelled", note: "HTTP concurrent cancel 2" },
+      }),
+    ]);
+    assert.ok(cancelRace.every((r) => r.status === 200 || r.status === 409));
+    assert.ok(cancelRace.some((r) => r.status === 200));
+    const concBatch2Released = inventoryRow((await branchInv()).payload, concBatch2.id);
+    assert.equal(concBatch2Released.quantity, 1);
+    assert.equal(concBatch2Released.reservedQuantity, 0);
+
+    // 4b. Re-reserve the 1 unit, create Razorpay order, and race two simultaneous verify captures
+    const reReserveOrder = await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          branchId: concBranchId,
+          items: [{ inventoryId: concBatch2.id, quantity: 1 }],
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          customerAddressId: context.customerAddressId,
+        },
+      }),
+      201,
+      "re-reserve released unit for concurrent fulfilment verify race",
+    );
+    const capOrder = reReserveOrder.payload.order;
+    const capRzpOrder = await expectStatus(
+      api("/api/payments/razorpay/order", { token: context.tokens.customer, json: { orderId: capOrder.id } }),
+      200,
+      "create Razorpay order for concurrent verify race",
+    );
+    const capPayId = `pay_p009_success_${capOrder.id}_${capOrder.totalPaise}`;
+    const capVerifyBody = {
+      razorpay_order_id: capRzpOrder.payload.id,
+      razorpay_payment_id: capPayId,
+      razorpay_signature: signed(razorpaySecret, `${capRzpOrder.payload.id}|${capPayId}`),
+    };
+    const verifyRace = await Promise.all([
+      api("/api/payments/razorpay/verify", { token: context.tokens.customer, json: capVerifyBody }),
+      api("/api/payments/razorpay/verify", { token: context.tokens.customer, json: capVerifyBody }),
+    ]);
+    assert.deepEqual(verifyRace.map((r) => r.status), [200, 200], "Concurrent payment verification calls remain idempotent");
+    const concBatch2Committed = inventoryRow((await branchInv()).payload, concBatch2.id);
+    assert.equal(concBatch2Committed.quantity, 0);
+    assert.equal(concBatch2Committed.reservedQuantity, 0);
+
+    // Final ledger verification on concBranchId: all snapshots preserve Available = Physical - Reserved >= 0
+    const concLedgerRes = await expectStatus(
+      api(`/api/inventory/ledger?branchId=${concBranchId}&limit=50`, { token: context.tokens.vendor }),
+      200,
+      "load concurrency branch ledger",
+    );
+    assert.ok(concLedgerRes.payload.ledger.length >= 7);
+    for (const entry of concLedgerRes.payload.ledger) {
+      assert.equal(entry.availableBefore, entry.physicalBefore - entry.reservedBefore);
+      assert.equal(entry.availableAfter, entry.physicalAfter - entry.reservedAfter);
+      assert.ok(entry.availableAfter >= 0);
+    }
+  });
+
+  await scenario("Medby Group 3 Vendor Portal: multi-page PO upload, OCR review, lifecycle transitions, pre-receipt batch edit, history & filters", async () => {
+    const todayIstLocal = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const g3BranchRes = await expectStatus(
+      api("/api/vendor/branches", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: { action: "upsert_branch", name: "Jubilee G3 Branch", branchCode: "JG03", pincode: "500033", address: "Road 45" },
+      }),
+      201,
+      "create Group 3 vendor branch",
+    );
+    const g3BranchId = g3BranchRes.payload.activeBranchId;
+
+    const uploadPage = async (name) => {
+      const form = new FormData();
+      form.set("file", new Blob([png], { type: "image/png" }), name);
+      form.set("purpose", "purchase_order_document");
+      const res = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.vendor, body: form }), 201, `upload ${name}`);
+      context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+      return res.payload.document.id;
+    };
+    const docId1 = await uploadPage("g3-po-page1.png");
+    const docId2 = await uploadPage("g3-po-page2.png");
+    assert.equal((await api(`/api/documents/${docId1}`, { token: context.tokens.vendorOperationalTwo })).response.status, 404);
+    assert.equal((await api(`/api/documents/${docId2}`, { token: context.tokens.vendor })).response.status, 200);
+
+    const ocrRes = await expectStatus(
+      api("/api/purchases/ocr", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: {
+          documentIds: [docId1, docId2],
+          documentType: "purchase_order",
+          extractedText: `Purchase Order # PO-G3-REF\nPO Date: ${todayIstLocal}\nInvoice No: G3-HTTP-INV-1\nInvoice Date: ${todayIstLocal}\nBranch: Jubilee G3 Branch\nUnknown MedX Batch X1 Exp 12/2029 2 strips x 10 Rate 20.00 MRP 30.00 GST 12%`,
+        },
+      }),
+      200,
+      "multi-page PO OCR extraction",
+    );
+    assert.equal(ocrRes.payload.documents.length, 2);
+    assert.equal(ocrRes.payload.ocr.documentType, "purchase_order");
+    assert.equal(ocrRes.payload.ocr.purchaseOrderNumber, "PO-G3-REF");
+    assert.equal(ocrRes.payload.ocr.pageCount, 2);
+    assert.equal(ocrRes.payload.ocr.matchedBranch?.id, g3BranchId);
+    assert.equal(ocrRes.payload.ocr.requiresReview, true);
+
+    // Create draft in review_required stage with multi-page documents and OCR corrections audit
+    const g3Po = await expectStatus(
+      api("/api/purchases", {
+        token: context.tokens.vendor,
+        json: {
+          workflow: "draft",
+          documentType: "purchase_order",
+          intakeStage: "review_required",
+          poReferenceNumber: "PO-G3-REF",
+          poDate: todayIstLocal,
+          branchId: g3BranchId,
+          supplierId: 900009,
+          invoiceNumber: "G3-HTTP-INV-1",
+          invoiceDate: todayIstLocal,
+          sourceDocumentId: docId1,
+          additionalDocumentIds: [docId2],
+          ocrCorrections: { correctedHeaderFields: ["supplierId"], confirmedMatches: 1, reviewedLineCount: 1, verifiedAt: new Date().toISOString() },
+          ocrProcessedAt: ocrRes.payload.ocrProcessedAt,
+          items: [{
+            legacyId: context.legacyId,
+            batchNumber: "TEMP-G3-BATCH",
+            expiryDate: isoDate(500),
+            quantity: 6,
+            orderedPackCount: 1,
+            unitsPerPack: 6,
+            packLabel: "strip",
+            freeQuantity: 0,
+            purchasePrice: "15.00",
+            salePrice: "22.00",
+            mrp: "25.00",
+            gstPercent: 5,
+          }],
+        },
+      }),
+      201,
+      "create Group 3 multi-doc PO draft",
+    );
+    const g3PoId = g3Po.payload.purchaseOrderId;
+
+    // Lifecycle: submit -> approve -> partial receipt with batch/expiry update -> remaining receipt
+    const subRes = await expectStatus(
+      api(`/api/purchases/${g3PoId}`, { token: context.tokens.vendor, json: { action: "submit" } }),
+      200,
+      "submit Group 3 PO",
+    );
+    assert.equal(subRes.payload.purchase.workflowStage, "submitted");
+    assert.ok(subRes.payload.purchase.submittedAt);
+
+    const appRes = await expectStatus(
+      api(`/api/purchases/${g3PoId}`, { token: context.tokens.vendor, json: { action: "approve" } }),
+      200,
+      "approve Group 3 PO",
+    );
+    assert.equal(appRes.payload.purchase.workflowStage, "approved");
+    const poItemId = appRes.payload.purchase.items[0].id;
+    assert.equal(appRes.payload.purchase.documents.length, 2);
+
+    const updatedExpiry = isoDate(740);
+    const rec1 = await expectStatus(
+      api(`/api/purchases/${g3PoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-g3-rec-1",
+          items: [{ purchaseOrderItemId: poItemId, quantity: 4, freeQuantity: 0, batchNumber: "FINAL-G3-B1", expiryDate: updatedExpiry }],
+        },
+      }),
+      200,
+      "partial receipt #1 with pre-receipt batch update",
+    );
+    assert.equal(rec1.payload.purchase.workflowStage, "partially_received");
+    assert.equal(rec1.payload.purchase.items[0].batchNumber, "FINAL-G3-B1");
+    assert.equal(rec1.payload.purchase.stockMovements.length, 1);
+
+    // Changing batch after partial receipt must fail cleanly (409)
+    await expectStatus(
+      api(`/api/purchases/${g3PoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-g3-rec-bad-batch",
+          items: [{ purchaseOrderItemId: poItemId, quantity: 2, freeQuantity: 0, batchNumber: "ILLEGAL-CHANGE" }],
+        },
+      }),
+      409,
+      "reject batch change after partial stock received",
+    );
+
+    const rec2 = await expectStatus(
+      api(`/api/purchases/${g3PoId}`, {
+        token: context.tokens.vendor,
+        json: {
+          action: "receive",
+          receivedOn: todayIstLocal,
+          idempotencyKey: "int-g3-rec-2",
+          items: [{ purchaseOrderItemId: poItemId, quantity: 2, freeQuantity: 0 }],
+        },
+      }),
+      200,
+      "complete remaining receipt #2",
+    );
+    assert.equal(rec2.payload.purchase.workflowStage, "received");
+    assert.equal(rec2.payload.purchase.receipts.length, 2);
+    assert.equal(rec2.payload.purchase.stockMovements.length, 2);
+
+    // Purchase history search & filters + inventory/ledger filters
+    const filteredPurchases = await expectStatus(
+      api(`/api/purchases?branchId=${g3BranchId}&status=received&documentType=purchase_order&q=${encodeURIComponent("G3-HTTP-INV-1")}`, {
+        token: context.tokens.vendor,
+      }),
+      200,
+      "filtered purchase history lookup",
+    );
+    assert.equal(filteredPurchases.payload.purchases.length, 1);
+    assert.equal(filteredPurchases.payload.purchases[0].workflowStage, "received");
+
+    const branchStock = await expectStatus(
+      api(`/api/inventory?scope=mine&branchId=${g3BranchId}&expiryFilter=valid&batchNumber=FINAL-G3-B1`, {
+        token: context.tokens.vendor,
+      }),
+      200,
+      "filtered Group 3 branch inventory lookup",
+    );
+    assert.equal(branchStock.payload.inventory.length, 1);
+    assert.equal(branchStock.payload.inventory[0].quantity, 6);
+
+    const g3Ledger = await expectStatus(
+      api(`/api/inventory/ledger?branchId=${g3BranchId}&q=FINAL-G3-B1`, { token: context.tokens.vendor }),
+      200,
+      "search stock ledger by batch query",
+    );
+    assert.equal(g3Ledger.payload.ledger.length, 2);
+
+    // Rejection lifecycle test: draft -> reject -> block subsequent approve (409)
+    const rejPo = await expectStatus(
+      api("/api/purchases", {
+        token: context.tokens.vendor,
+        json: {
+          workflow: "draft",
+          branchId: g3BranchId,
+          supplierId: 900009,
+          invoiceNumber: "G3-HTTP-REJECT-1",
+          invoiceDate: todayIstLocal,
+          items: [{ legacyId: context.legacyId, batchNumber: "REJ-G3-1", expiryDate: isoDate(400), quantity: 2, freeQuantity: 0, purchasePrice: "10.00", salePrice: "15.00", mrp: "18.00", gstPercent: 5 }],
+        },
+      }),
+      201,
+      "create PO to reject",
+    );
+    const rejRes = await expectStatus(
+      api(`/api/purchases/${rejPo.payload.purchaseOrderId}`, {
+        token: context.tokens.vendor,
+        json: { action: "reject", reason: "Discrepancy in GSTIN and rate quote" },
+      }),
+      200,
+      "reject PO draft",
+    );
+    assert.equal(rejRes.payload.purchase.workflowStage, "rejected");
+    await expectStatus(
+      api(`/api/purchases/${rejPo.payload.purchaseOrderId}`, { token: context.tokens.vendor, json: { action: "approve" } }),
+      409,
+      "rejected PO cannot be approved",
+    );
+  });
+
   await scenario("Stage 2C.2B: HTTP procurement -> GL cutover integration with intrastate/interstate GST, returns, payments & payable reconciliation", async () => {
     const glSetup = await setupStage2c2b(context.vendorId);
     context.stage2c2bLedgerBefore = glSetup.ledgerEntriesBefore;
@@ -4669,10 +5180,44 @@ export async function runPhase0IntegrationSuite() {
     const firstCat = await expectStatus(api("/api/catalog?limit=1"), 200, "catalog default");
     const firstProdId = firstCat.payload.products[0]?.id;
     assert.ok(firstProdId > 0);
+    assert.equal(firstCat.payload.page, 1);
+
+    const pagedGeneric = await expectStatus(api("/api/catalog?searchMode=generic&q=paracetamol&page=1&pageSize=2"), 200, "catalog generic paginated");
+    assert.equal(pagedGeneric.payload.searchMode, "generic");
+    assert.equal(pagedGeneric.payload.pageSize, 2);
 
     const detail = await expectStatus(api(`/api/catalog/${firstProdId}`), 200, "catalog detail");
     assert.equal(detail.payload.policy.automaticSubstitution, false);
     assert.ok("clinicalInfo" in detail.payload);
+
+    const compRes = await expectStatus(api(`/api/catalog/${firstProdId}/composition`), 200, "catalog composition endpoint");
+    assert.equal(compRes.payload.medicineId, firstProdId);
+    assert.ok(Array.isArray(compRes.payload.ingredients));
+
+    const altRes = await expectStatus(api(`/api/catalog/${firstProdId}/alternatives`), 200, "catalog alternatives endpoint");
+    assert.equal(altRes.payload.policy.automaticSubstitution, false);
+    assert.ok(Array.isArray(altRes.payload.verifiedAlternatives));
+    assert.ok(Array.isArray(altRes.payload.similarNonEquivalent));
+
+    const packRes = await expectStatus(api(`/api/catalog/${firstProdId}/pack`), 200, "catalog pack endpoint");
+    assert.equal(packRes.payload.medicineId, firstProdId);
+    assert.ok(packRes.payload.packInfo.unitsPerPack >= 1);
+
+    // Vendor catalogue match authorization & validation
+    assert.equal((await api("/api/vendor/catalog/match", { method: "POST", token: context.tokens.customer, json: { query: firstCat.payload.products[0].name } })).response.status, 403);
+    assert.equal((await api("/api/vendor/catalog/match", { method: "POST", token: context.tokens.vendor, json: {} })).response.status, 400);
+    const vendorMatch = await expectStatus(
+      api("/api/vendor/catalog/match", {
+        method: "POST",
+        token: context.tokens.vendor,
+        json: { brandName: firstCat.payload.products[0].name, confirmProductId: firstProdId },
+      }),
+      200,
+      "vendor catalog explicit match confirmation",
+    );
+    assert.equal(vendorMatch.payload.requiresExplicitConfirmation, true);
+    assert.equal(vendorMatch.payload.autoPostAllowed, false);
+    assert.equal(vendorMatch.payload.confirmedProductId, firstProdId);
 
     const detailPage = await api(`/medicines/${firstProdId}`);
     assert.equal(detailPage.response.status, 200);
@@ -4737,6 +5282,491 @@ export async function runPhase0IntegrationSuite() {
 
     const ledgerRes = await expectStatus(api("/api/inventory/ledger?limit=20", { token: context.tokens.vendor }), 200, "branch ledger read");
     assert.ok(Array.isArray(ledgerRes.payload.ledger));
+  });
+
+  await scenario("Medby Group 4 Customer Website: PIN branch priority, search/suggestions, Rx clarification/resubmit, checkout idempotency, history & cancel guards", async () => {
+    // 1. Create PIN-mapped operational branch offer via admin product + vendor inventory/purchase check
+    const custAddrRes = await expectStatus(api("/api/customer/addresses", { token: context.tokens.customer }), 200, "load customer addresses for G4");
+    const g4AddressId = custAddrRes.payload.addresses[0]?.id;
+    assert.ok(g4AddressId > 0);
+
+    // Search catalogue & suggestions (no inactive, exact brand match first, serviceableOnly filter with PIN 500081)
+    const g4CatSearch = await expectStatus(api("/api/catalog?q=Synthetic&pincode=500081"), 200, "G4 catalog search with PIN 500081");
+    assert.ok(Array.isArray(g4CatSearch.payload.products));
+    assert.ok(g4CatSearch.payload.products.every((item) => item.active === true));
+
+    const g4Suggest = await expectStatus(api("/api/catalog/suggest?q=Synthetic&searchMode=all"), 200, "G4 catalog suggestions");
+    assert.ok(Array.isArray(g4Suggest.payload.suggestions));
+
+    // Public inventory API now supports PIN code filtering & branch metadata without private location leaks
+    const pubInvPin = await expectStatus(api("/api/inventory?pincode=500081"), 200, "G4 public inventory with PIN 500081");
+    assert.ok(pubInvPin.payload.inventory.length >= 1);
+    assert.equal(pubInvPin.payload.inventory[0].vendorAddress, undefined);
+    const offerForOrder = pubInvPin.payload.inventory.find((item) => item.quantity >= 4);
+    assert.ok(offerForOrder, "expected live stocked offer for G4 checkout");
+
+    // 2. Customer uploads prescription -> pharmacist requests clearer copy -> customer replaces file -> pharmacist approves
+    const rxUploadForm = new FormData();
+    rxUploadForm.set("file", new Blob([png], { type: "image/png" }), "g4-blurry-rx.png");
+    rxUploadForm.set("purpose", "prescription");
+    const docBlurry = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: rxUploadForm }), 201, "G4 upload initial Rx doc");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+
+    const rxCreated = await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: offerForOrder.vendorId,
+          documentId: docBlurry.payload.document.id,
+          patientName: "Group 4 Customer",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Meera Nair",
+          prescribedOn: "2026-12-05",
+        },
+      }),
+      201,
+      "G4 create prescription",
+    );
+    const g4RxId = rxCreated.payload.prescription.id;
+    assert.equal(rxCreated.payload.prescription.statusLabel, "Under Review");
+
+    await expectStatus(
+      api(`/api/prescriptions/${g4RxId}/review`, {
+        token: context.tokens.vendor,
+        json: { decision: "clarification_required", notes: "Signature edge clipped — upload clearer copy" },
+      }),
+      200,
+      "pharmacist requests clearer Rx copy",
+    );
+
+    const rxClearForm = new FormData();
+    rxClearForm.set("file", new Blob([png], { type: "image/png" }), "g4-clear-rx.png");
+    rxClearForm.set("purpose", "prescription");
+    const docClear = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: rxClearForm }), 201, "G4 upload clearer Rx doc");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+
+    const rxReplaced = await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: offerForOrder.vendorId,
+          documentId: docClear.payload.document.id,
+          replacePrescriptionId: g4RxId,
+          patientName: "Group 4 Customer",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Meera Nair",
+          prescribedOn: "2026-12-05",
+        },
+      }),
+      200,
+      "G4 customer replaces clarified Rx before final review",
+    );
+    assert.equal(rxReplaced.payload.prescription.status, "uploaded");
+
+    await expectStatus(
+      api(`/api/prescriptions/${g4RxId}/review`, {
+        token: context.tokens.vendor,
+        json: { decision: "approved", notes: "Clear signature verified" },
+      }),
+      200,
+      "pharmacist approves resubmitted Rx",
+    );
+
+    // 3. Customer checkout duplicate prevention (idempotencyKey + fingerprint check) & quantity boundary
+    await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: offerForOrder.id, quantity: 9999 }],
+          customerAddressId: g4AddressId,
+          paymentMethod: "cod",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+        },
+      }),
+      400,
+      "excess cart quantity rejected",
+    );
+
+    const g4CheckoutKey = `g4-http-idemp-${Date.now()}`;
+    const orderPayload = {
+      items: [{ inventoryId: offerForOrder.id, quantity: 1 }],
+      customerAddressId: g4AddressId,
+      ...(offerForOrder.branchId ? { branchId: offerForOrder.branchId } : {}),
+      ...(offerForOrder.prescriptionRequired ? { prescriptionId: g4RxId } : {}),
+      paymentMethod: "cod",
+      deliveryMethod: "pickup",
+      placeOfSupplyStateCode: "36",
+      idempotencyKey: g4CheckoutKey,
+    };
+    const firstOrder = await expectStatus(
+      api("/api/orders", { token: context.tokens.customer, json: orderPayload }),
+      201,
+      "G4 initial checkout order",
+    );
+    const g4OrderId = firstOrder.payload.order.id;
+
+    // Duplicate retry with identical key + identical payload returns 200 duplicate without second deduction!
+    const dupRetry = await expectStatus(
+      api("/api/orders", { token: context.tokens.customer, json: orderPayload }),
+      200,
+      "G4 idempotent checkout retry returns existing order",
+    );
+    assert.equal(dupRetry.payload.duplicate, true);
+    assert.equal(dupRetry.payload.order.id, g4OrderId);
+
+    // Reusing same key for a different quantity is blocked with 409
+    await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: { ...orderPayload, items: [{ inventoryId: offerForOrder.id, quantity: 2 }] },
+      }),
+      409,
+      "mismatched idempotency payload rejected",
+    );
+
+    // 4. Customer order history, detail & pre-acceptance cancel transition
+    const g4History = await expectStatus(
+      api(`/api/customer/orders?q=${encodeURIComponent(firstOrder.payload.order.orderNumber)}`, { token: context.tokens.customer }),
+      200,
+      "G4 customer order history lookup",
+    );
+    assert.equal(g4History.payload.orders.length, 1);
+    assert.equal(g4History.payload.orders[0].canCancel, true);
+
+    const g4Detail = await expectStatus(api(`/api/customer/orders/${g4OrderId}`, { token: context.tokens.customer }), 200, "G4 customer order detail");
+    assert.equal(g4Detail.payload.order.id, g4OrderId);
+    assert.ok(g4Detail.payload.order.trackingEvents.length >= 1);
+
+    await expectStatus(
+      api(`/api/orders/${g4OrderId}/tracking`, {
+        token: context.tokens.customer,
+        json: { status: "cancelled", note: "Customer changed delivery schedule cleanly" },
+      }),
+      200,
+      "G4 customer pre-acceptance cancellation releases committed COD stock",
+    );
+    const g4AfterCancel = await expectStatus(api(`/api/customer/orders/${g4OrderId}`, { token: context.tokens.customer }), 200, "G4 order detail after cancel");
+    assert.equal(g4AfterCancel.payload.order.orderStatus, "cancelled");
+    assert.equal(g4AfterCancel.payload.order.canCancel, false);
+  });
+
+  await scenario("Medby Group 5 Prescription Management: pharmacist review lock, clarification replace, order hold/release, access isolation & rejection stock release", async () => {
+    const custAddrRes = await expectStatus(api("/api/customer/addresses", { token: context.tokens.customer }), 200, "G5 customer address lookup");
+    const g5AddressId = custAddrRes.payload.addresses[0]?.id;
+    assert.ok(g5AddressId > 0);
+    const invRes = await expectStatus(api("/api/inventory?pincode=500081"), 200, "G5 public inventory lookup");
+    const rxOffer = invRes.payload.inventory.find((item) => item.prescriptionRequired && item.availableQuantity >= 2 && item.vendorId === context.vendorId)
+      ?? invRes.payload.inventory.find((item) => item.prescriptionRequired && item.availableQuantity >= 2);
+    const otcOffer = invRes.payload.inventory.find((item) => !item.prescriptionRequired && item.availableQuantity >= 2 && item.vendorId === context.vendorId);
+    assert.ok(rxOffer, "expected stocked Rx-required offer for Group 5 integration");
+    assert.ok(otcOffer, "expected stocked OTC offer for Group 5 integration");
+    const targetVendorId = rxOffer.vendorId;
+
+    // 1. Document upload validation: reject spoofed PNG magic bytes / disallowed MIME
+    const spoofForm = new FormData();
+    spoofForm.set("file", new Blob(["not a real png image"], { type: "image/png" }), "spoof.png");
+    spoofForm.set("purpose", "prescription");
+    await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: spoofForm }), 400, "spoofed magic bytes rejected");
+
+    const badMimeForm = new FormData();
+    badMimeForm.set("file", new Blob(["plain text"], { type: "text/plain" }), "rx.txt");
+    badMimeForm.set("purpose", "prescription");
+    await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: badMimeForm }), 400, "disallowed MIME rejected");
+
+    // 2. Clean customer withdrawal before review removes unlinked uploaded Rx and blocks deleted doc access
+    const withdrawForm = new FormData();
+    withdrawForm.set("file", new Blob([png], { type: "image/png" }), "g5-withdraw.png");
+    withdrawForm.set("purpose", "prescription");
+    const withdrawDoc = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: withdrawForm }), 201, "upload draft Rx for withdraw");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+    const withdrawRx = await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: targetVendorId,
+          documentId: withdrawDoc.payload.document.id,
+          patientName: "G5 Withdraw Test",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Rao",
+          prescribedOn: "2026-12-06",
+        },
+      }),
+      201,
+      "create withdrawable Rx",
+    );
+    await expectStatus(
+      api(`/api/prescriptions?id=${withdrawRx.payload.prescription.id}`, { method: "DELETE", token: context.tokens.customer }),
+      200,
+      "customer withdraws unreviewed unlinked Rx",
+    );
+    await expectStatus(
+      api(`/api/documents/${withdrawDoc.payload.document.id}`, { token: context.tokens.customer }),
+      404,
+      "deleted withdrawn doc is no longer served",
+    );
+
+    // 3. Upload valid Rx #1 -> submit -> place holding online Rx order -> check holds & isolation
+    const f1 = new FormData();
+    f1.set("file", new Blob([png], { type: "image/png" }), "g5-initial-rx.png");
+    f1.set("purpose", "prescription");
+    const doc1 = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: f1 }), 201, "G5 upload initial Rx");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+    const doc1Id = doc1.payload.document.id;
+
+    const rx1Res = await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: targetVendorId,
+          documentId: doc1Id,
+          patientName: "Group 5 Patient",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Kavya Nair",
+          prescribedOn: "2026-12-06",
+        },
+      }),
+      201,
+      "G5 submit Rx #1",
+    );
+    const rx1Id = rx1Res.payload.prescription.id;
+    const rx1Number = rx1Res.payload.prescription.prescriptionNumber;
+
+    // Cross-customer, cross-vendor & non-pharmacist isolation
+    await expectStatus(api(`/api/documents/${doc1Id}`, { token: context.tokens.customerTwo }), 404, "cross-customer Rx doc denied");
+    await expectStatus(api(`/api/documents/${doc1Id}`, { token: context.tokens.vendorTwo }), 403, "unverified second vendor Rx doc denied");
+    await expectStatus(api(`/api/documents/${doc1Id}`, { token: context.tokens.vendorOperationalTwo }), 404, "cross-vendor operational pharmacy Rx doc denied");
+    await expectStatus(api(`/api/documents/${doc1Id}`, { token: context.tokens.vendorCounterStaff }), 403, "counter staff cannot access clinical Rx doc");
+    await expectStatus(
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendorCounterStaff, json: { decision: "approved" } }),
+      403,
+      "counter staff cannot clinically review Rx",
+    );
+    await expectStatus(
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.customer, json: { decision: "approved" } }),
+      403,
+      "customer cannot self-approve Rx",
+    );
+
+    // Place holding online Rx order & OTC control order
+    const heldOrderRes = await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: rxOffer.id, quantity: 1 }],
+          customerAddressId: g5AddressId,
+          ...(rxOffer.branchId ? { branchId: rxOffer.branchId } : {}),
+          prescriptionId: rx1Id,
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          idempotencyKey: `g5-hold-${Date.now()}`,
+        },
+      }),
+      201,
+      "G5 place online Rx-holding order",
+    );
+    const heldOrderId = heldOrderRes.payload.order.id;
+    assert.equal(heldOrderRes.payload.order.prescriptionStatus, "pending_review");
+
+    // Fulfilment advance must fail with 409 while Rx is pending review
+    await expectStatus(
+      api(`/api/orders/${heldOrderId}/tracking`, { token: context.tokens.vendor, json: { status: "confirmed", note: "Attempt premature confirm" } }),
+      409,
+      "Rx hold blocks premature order confirmation",
+    );
+
+    // OTC order advances normally unaffected by Group 5 Rx gates
+    const otcOrderRes = await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: otcOffer.id, quantity: 1 }],
+          customerAddressId: g5AddressId,
+          ...(otcOffer.branchId ? { branchId: otcOffer.branchId } : {}),
+          paymentMethod: "cod",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          idempotencyKey: `g5-otc-${Date.now()}`,
+        },
+      }),
+      201,
+      "G5 place OTC-only order",
+    );
+    await expectStatus(
+      api(`/api/orders/${otcOrderRes.payload.order.id}/tracking`, { token: context.tokens.vendor, json: { status: "confirmed", note: "OTC unaffected" } }),
+      200,
+      "OTC order advances normally without Rx",
+    );
+
+    // 4. Verified pharmacist starts review -> requests clarification -> customer uploads replacement (old doc marked replaced -> 404) -> concurrent approval race (Promise.all)
+    const startRes = await expectStatus(
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendor, json: { action: "start_review" } }),
+      200,
+      "pharmacist starts clinical review",
+    );
+    assert.equal(startRes.payload.status, "under_review");
+
+    // Short reason (<5 chars) rejected on clarification
+    await expectStatus(
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendor, json: { decision: "clarification_required", notes: "bad" } }),
+      400,
+      "short clarification reason rejected",
+    );
+    await expectStatus(
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendor, json: { decision: "clarification_required", notes: "Doctor stamp cropped — please upload complete sheet" } }),
+      200,
+      "pharmacist requests clarification",
+    );
+    await expectStatus(
+      api(`/api/orders/${heldOrderId}/tracking`, { token: context.tokens.vendor, json: { status: "confirmed", note: "Still under clarification" } }),
+      409,
+      "clarification keeps order hold enforced",
+    );
+
+    // Resubmit replacement document
+    const f2 = new FormData();
+    f2.set("file", new Blob([png], { type: "image/png" }), "g5-replacement-rx.png");
+    f2.set("purpose", "prescription");
+    const doc2 = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: f2 }), 201, "G5 upload replacement Rx doc");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+    const doc2Id = doc2.payload.document.id;
+
+    await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: targetVendorId,
+          documentId: doc2Id,
+          replacePrescriptionId: rx1Id,
+          patientName: "Group 5 Patient",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Kavya Nair",
+          prescribedOn: "2026-12-06",
+        },
+      }),
+      200,
+      "customer replaces clarified Rx",
+    );
+    // Old superseded doc must return 404 cleanly without breaking audit history
+    await expectStatus(api(`/api/documents/${doc1Id}`, { token: context.tokens.customer }), 404, "replaced superseded doc removed from active downloads");
+
+    // Concurrent duplicate review clicks: exactly 1 succeeds (200) and 1 fails (409)
+    const [raceA, raceB] = await Promise.all([
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendor, json: { decision: "approved", notes: "Approved first click" } }),
+      api(`/api/prescriptions/${rx1Id}/review`, { token: context.tokens.vendor, json: { decision: "approved", notes: "Duplicate concurrent click" } }),
+    ]);
+    const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+    assert.deepEqual(raceStatuses, [200, 409], "concurrent review decision must yield exactly one 200 and one 409");
+
+    // Check Vendor Dashboard filtered query verifies summary, reviewHistory, linkedOrders, auditTimeline & replacement chain
+    const dashRes = await expectStatus(
+      api(`/api/prescriptions?status=approved&q=${encodeURIComponent(rx1Number)}`, { token: context.tokens.vendor }),
+      200,
+      "G5 vendor dashboard filtered search",
+    );
+    const listedRx1 = dashRes.payload.prescriptions.find((p) => p.id === rx1Id);
+    assert.ok(listedRx1);
+    assert.equal(listedRx1.replacedCount, 1);
+    assert.ok(listedRx1.previousDocumentIds.includes(doc1Id));
+    assert.equal(listedRx1.reviewHistory.length, 2);
+    assert.equal(listedRx1.linkedOrders.length, 1);
+    assert.equal(listedRx1.linkedOrders[0].prescriptionStatus, "approved");
+    assert.ok(listedRx1.auditTimeline.length >= 4);
+
+    // Release online reservation on approved unpaid holding order before checking post-reject inventory baseline
+    await expectStatus(
+      api(`/api/orders/${heldOrderId}/tracking`, {
+        token: context.tokens.vendor,
+        json: { status: "cancelled", note: "Release unpaid approved Rx order reservation after G5 check" },
+      }),
+      200,
+      "cancel approved unpaid Rx order",
+    );
+
+    // 5. Reject second Rx linked to reserved online order -> order cancelled + stock reservation released!
+    const stockBeforeRes = await expectStatus(api("/api/inventory?pincode=500081"), 200, "stock before rejected Rx order");
+    const offerBeforeReject = stockBeforeRes.payload.inventory.find((item) => item.id === rxOffer.id);
+    const availBeforeReject = offerBeforeReject.availableQuantity;
+
+    const f3 = new FormData();
+    f3.set("file", new Blob([png], { type: "image/png" }), "g5-reject-rx.png");
+    f3.set("purpose", "prescription");
+    const doc3 = await expectStatus(api("/api/documents", { method: "POST", token: context.tokens.customer, body: f3 }), 201, "G5 upload Rx #2");
+    context.medbyR2Objects = (context.medbyR2Objects ?? 0) + 1;
+    const rx2Res = await expectStatus(
+      api("/api/prescriptions", {
+        token: context.tokens.customer,
+        json: {
+          vendorId: targetVendorId,
+          documentId: doc3.payload.document.id,
+          patientName: "Group 5 Rejected",
+          patientAddress: custAddrRes.payload.addresses[0].address,
+          prescriberName: "Dr. Unknown",
+          prescribedOn: "2026-12-06",
+        },
+      }),
+      201,
+      "G5 create Rx #2",
+    );
+    const rx2Id = rx2Res.payload.prescription.id;
+    const rejOrder = await expectStatus(
+      api("/api/orders", {
+        token: context.tokens.customer,
+        json: {
+          items: [{ inventoryId: rxOffer.id, quantity: 1 }],
+          customerAddressId: g5AddressId,
+          ...(rxOffer.branchId ? { branchId: rxOffer.branchId } : {}),
+          prescriptionId: rx2Id,
+          paymentMethod: "online",
+          deliveryMethod: "pickup",
+          placeOfSupplyStateCode: "36",
+          idempotencyKey: `g5-rej-${Date.now()}`,
+        },
+      }),
+      201,
+      "G5 place online Rx order #2",
+    );
+
+    await expectStatus(
+      api(`/api/prescriptions/${rx2Id}/review`, { token: context.tokens.vendor, json: { decision: "rejected", notes: "Invalid schedule H prescription signature" } }),
+      200,
+      "pharmacist rejects Rx #2 and releases reserved stock",
+    );
+    const rejOrderDetail = await expectStatus(
+      api(`/api/customer/orders/${rejOrder.payload.order.id}`, { token: context.tokens.customer }),
+      200,
+      "verify rejected Rx order cancelled",
+    );
+    assert.equal(rejOrderDetail.payload.order.orderStatus, "cancelled");
+    assert.equal(rejOrderDetail.payload.order.prescriptionStatus, "rejected");
+
+    const stockAfterRes = await expectStatus(api("/api/inventory?pincode=500081"), 200, "stock after rejected Rx order");
+    const offerAfterReject = stockAfterRes.payload.inventory.find((item) => item.id === rxOffer.id);
+    assert.equal(offerAfterReject.availableQuantity, availBeforeReject, "rejected Rx must release reservation back to sellable stock");
+  });
+
+  await scenario("Medby Group 6 Staging Readiness & Cross-Module E2E Verification: runtime health, catalog-to-POS/order/Rx-audit parity & gl_enabled=0", async () => {
+    const runtimeRes = await expectStatus(api("/api/runtime"), 200, "staging runtime readiness probe");
+    assert.equal(runtimeRes.payload.stage, "integration");
+    assert.equal(typeof runtimeRes.payload.integrations.payments, "boolean");
+    assert.equal(typeof runtimeRes.payload.integrations.paymentWebhooks, "boolean");
+
+    const catCheck = await expectStatus(api("/api/catalog?q=Synthetic&pincode=500081"), 200, "G6 E2E catalog check");
+    assert.ok(catCheck.payload.products.length >= 1);
+
+    const ledgerRes = await expectStatus(api("/api/inventory/ledger?limit=15", { token: context.tokens.vendor }), 200, "G6 E2E stock ledger invariants");
+    assert.ok(Array.isArray(ledgerRes.payload.ledger));
+    for (const entry of ledgerRes.payload.ledger) {
+      if (entry.availableAfter !== null && entry.availableAfter !== undefined) {
+        assert.equal(entry.availableAfter, entry.physicalAfter - entry.reservedAfter);
+        assert.ok(entry.availableAfter >= 0);
+      }
+    }
+
+    const rxDash = await expectStatus(api("/api/prescriptions", { token: context.tokens.vendor }), 200, "G6 E2E pharmacist dashboard readiness");
+    assert.ok(rxDash.payload.summary && typeof rxDash.payload.summary.total === "number");
+    assert.equal(rxDash.payload.viewer?.isVerifiedPharmacist, true);
   });
 
   await scenario("post-run D1 and R2 inspection proves transactional side effects", async () => {

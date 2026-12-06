@@ -7,12 +7,13 @@ import {
   InventoryAdjustmentError,
 } from "../../../../lib/inventory-adjustments";
 import { requireVendorPermission } from "../../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../../lib/vendor-branches";
 
 function isPgQueryable(db: D1Database | DbQueryable): db is DbQueryable {
   return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
 }
 
-async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: number) {
+async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: number, branchId: number) {
   if (isPgQueryable(conn)) {
     const runRead = async (tx: DbClient | DbQueryable) => {
       const [summary, inventory, reasons, adjustments, counts] = await Promise.all([
@@ -31,12 +32,13 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
               ORDER BY ledger.id DESC LIMIT 1
             )
             WHERE inventory.vendor_id = $1 AND inventory.active = TRUE
+              AND COALESCE(inventory.branch_id, $2) = $2
           `,
-          [vendorId],
+          [vendorId, branchId],
         ),
         tx.query(
           `
-            SELECT inventory.id, product.name AS "productName", inventory.batch_number AS "batchNumber",
+            SELECT inventory.id, inventory.branch_id AS "branchId", product.name AS "productName", inventory.batch_number AS "batchNumber",
               inventory.expiry_date AS "expiryDate", inventory.quantity,
               inventory.reserved_quantity AS "reservedQuantity",
               inventory.quantity - inventory.reserved_quantity AS "availableQuantity",
@@ -47,11 +49,12 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
             FROM pharmacy_inventory inventory
             JOIN products product ON product.id = inventory.product_id
             WHERE inventory.vendor_id = $1 AND inventory.active = TRUE
+              AND COALESCE(inventory.branch_id, $2) = $2
             ORDER BY CASE WHEN inventory.last_counted_at IS NULL THEN 0 ELSE 1 END,
               inventory.last_counted_at ASC NULLS FIRST, product.name, inventory.id
             LIMIT 300
           `,
-          [vendorId],
+          [vendorId, branchId],
         ),
         tx.query(
           `
@@ -75,10 +78,11 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
             JOIN products product ON product.id = inventory.product_id
             JOIN account_profiles actor ON actor.id = adjustment.created_by_profile_id
             WHERE adjustment.vendor_id = $1 AND inventory.vendor_id = $1
+              AND COALESCE(inventory.branch_id, $2) = $2
             ORDER BY adjustment.id DESC
             LIMIT 100
           `,
-          [vendorId],
+          [vendorId, branchId],
         ),
         tx.query(
           `
@@ -122,8 +126,8 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
       LEFT JOIN stock_ledger latest ON latest.id = (
         SELECT ledger.id FROM stock_ledger ledger WHERE ledger.vendor_id = inventory.vendor_id
           AND ledger.inventory_id = inventory.id ORDER BY ledger.id DESC LIMIT 1)
-      WHERE inventory.vendor_id = ? AND inventory.active = 1`).bind(vendorId).first(),
-    db.prepare(`SELECT inventory.id, product.name AS productName, inventory.batch_number AS batchNumber,
+      WHERE inventory.vendor_id = ? AND inventory.active = 1 AND COALESCE(inventory.branch_id, ?) = ?`).bind(vendorId, branchId, branchId).first(),
+    db.prepare(`SELECT inventory.id, inventory.branch_id AS branchId, product.name AS productName, inventory.batch_number AS batchNumber,
         inventory.expiry_date AS expiryDate, inventory.quantity,
         inventory.reserved_quantity AS reservedQuantity,
         inventory.quantity - inventory.reserved_quantity AS availableQuantity,
@@ -132,9 +136,9 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
           WHERE ledger.vendor_id = inventory.vendor_id AND ledger.inventory_id = inventory.id
           ORDER BY ledger.id DESC LIMIT 1) AS ledgerBalance
       FROM pharmacy_inventory inventory JOIN products product ON product.id = inventory.product_id
-      WHERE inventory.vendor_id = ? AND inventory.active = 1
+      WHERE inventory.vendor_id = ? AND inventory.active = 1 AND COALESCE(inventory.branch_id, ?) = ?
       ORDER BY CASE WHEN inventory.last_counted_at IS NULL THEN 0 ELSE 1 END,
-        datetime(inventory.last_counted_at), product.name, inventory.id LIMIT 300`).bind(vendorId).all(),
+        datetime(inventory.last_counted_at), product.name, inventory.id LIMIT 300`).bind(vendorId, branchId, branchId).all(),
     db.prepare(`SELECT code, label, direction, requires_notes AS requiresNotes
       FROM inventory_adjustment_reason_codes WHERE active = 1 AND code <> 'cycle_count_variance'
       ORDER BY sort_order, code`).all(),
@@ -149,8 +153,8 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
       JOIN pharmacy_inventory inventory ON inventory.id = adjustment.inventory_id
       JOIN products product ON product.id = inventory.product_id
       JOIN account_profiles actor ON actor.id = adjustment.created_by_profile_id
-      WHERE adjustment.vendor_id = ? AND inventory.vendor_id = ?
-      ORDER BY adjustment.id DESC LIMIT 100`).bind(vendorId, vendorId).all(),
+      WHERE adjustment.vendor_id = ? AND inventory.vendor_id = ? AND COALESCE(inventory.branch_id, ?) = ?
+      ORDER BY adjustment.id DESC LIMIT 100`).bind(vendorId, vendorId, branchId, branchId).all(),
     db.prepare(`SELECT session.id, session.session_number AS sessionNumber,
         session.scope_label AS scopeLabel, session.notes, session.status,
         session.line_count AS lineCount, session.variance_line_count AS varianceLineCount,
@@ -171,8 +175,17 @@ async function loadReconciliation(conn: D1Database | DbQueryable, vendorId: numb
 
 export async function GET(request: Request) {
   try {
-    const { vendorId, staffRole } = await requireVendorPermission(request, "inventory.read");
-    const data = await withDomainDb((conn) => loadReconciliation(conn, vendorId));
+    const { profile, vendorId, staffRole } = await requireVendorPermission(request, "inventory.read");
+    const requestedBranchId = new URL(request.url).searchParams.get("branchId") ? Number(new URL(request.url).searchParams.get("branchId")) : null;
+    const data = await withDomainDb(async (conn) => {
+      const branchCtx = await resolveVendorBranchContext(conn, {
+        vendorId,
+        actorProfileId: profile.id,
+        requestedBranchId,
+      });
+      const rec = await loadReconciliation(conn, vendorId, branchCtx.activeBranchId);
+      return { ...rec, activeBranchId: branchCtx.activeBranchId };
+    });
     return Response.json({ ...data, canAdjust: ["owner", "inventory_manager"].includes(staffRole) }, {
       headers: { "Cache-Control": "private, no-store" },
     });
@@ -186,15 +199,22 @@ export async function POST(request: Request) {
     const { profile, vendorId } = await requireVendorPermission(request, "inventory.write");
     const body = await request.json() as Record<string, unknown>;
     const action = String(body.action ?? "");
+    const requestedBranchId = body.branchId ? Number(body.branchId) : null;
     const requestId = request.headers.get("cf-ray") ?? "";
     const idempotencyKey = String(body.idempotencyKey ?? "");
 
     if (action === "adjust") {
       const payload = await withDomainDb(async (conn) => {
+        const branchCtx = await resolveVendorBranchContext(conn, {
+          vendorId,
+          actorProfileId: profile.id,
+          requestedBranchId,
+        });
         const result = await applyInventoryAdjustment({
           db: conn,
           vendorId,
           actorProfileId: profile.id,
+          branchId: branchCtx.activeBranchId,
           idempotencyKey,
           requestId,
           inventoryId: Number(body.inventoryId),
@@ -205,7 +225,7 @@ export async function POST(request: Request) {
         });
         return {
           status: result.duplicate ? 200 : 201,
-          body: { adjusted: true, ...result, reconciliation: await loadReconciliation(conn, vendorId) },
+          body: { adjusted: true, ...result, reconciliation: await loadReconciliation(conn, vendorId, branchCtx.activeBranchId) },
         };
       });
       return Response.json(payload.body, { status: payload.status });
@@ -220,10 +240,16 @@ export async function POST(request: Request) {
         };
       }) : [];
       const payload = await withDomainDb(async (conn) => {
+        const branchCtx = await resolveVendorBranchContext(conn, {
+          vendorId,
+          actorProfileId: profile.id,
+          requestedBranchId,
+        });
         const result = await completeInventoryCount({
           db: conn,
           vendorId,
           actorProfileId: profile.id,
+          branchId: branchCtx.activeBranchId,
           idempotencyKey,
           requestId,
           scopeLabel: String(body.scopeLabel ?? ""),
@@ -232,7 +258,7 @@ export async function POST(request: Request) {
         });
         return {
           status: result.duplicate ? 200 : 201,
-          body: { counted: true, ...result, reconciliation: await loadReconciliation(conn, vendorId) },
+          body: { counted: true, ...result, reconciliation: await loadReconciliation(conn, vendorId, branchCtx.activeBranchId) },
         };
       });
       return Response.json(payload.body, { status: payload.status });

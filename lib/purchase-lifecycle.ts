@@ -9,6 +9,11 @@ import { resolveProcurementTaxContext, splitTaxPaiseBySupplyType } from "./procu
 import { hasConflictingPurchaseBatch } from "./purchase-conflicts.ts";
 import { PURCHASE_STATUS, nextPurchaseStatuses, type StoredPurchaseStatus } from "./purchase-status.ts";
 import { allocateEntityId } from "./sequence.ts";
+import {
+  detectStockLedgerCapabilities,
+  insertStockLedgerFromInventoryPg,
+} from "./stock-ledger.ts";
+import { ensureVendorDefaultBranch } from "./vendor-branches.ts";
 
 export type PurchaseLifecycleDb = D1Database | DbClient | DbTransaction;
 
@@ -45,7 +50,7 @@ type PurchaseTransitionInput = {
   vendorId: number;
   actorProfileId: number;
   purchaseOrderId: number;
-  action: "approve" | "cancel";
+  action: "submit" | "approve" | "reject" | "cancel";
   reason?: string;
   requestId?: string;
 };
@@ -54,6 +59,8 @@ type PurchaseReceiveLine = {
   purchaseOrderItemId: number;
   quantity: number;
   freeQuantity?: number;
+  batchNumber?: string;
+  expiryDate?: string;
 };
 
 type PurchaseReceiptInput = {
@@ -179,78 +186,229 @@ async function purchaseForVendorPg(tx: DbTransaction, vendorId: number, purchase
 export async function transitionPurchaseOrder(input: PurchaseTransitionInput) {
   const { db, vendorId, actorProfileId, purchaseOrderId, action, requestId = "" } = input;
   if (!Number.isInteger(purchaseOrderId) || purchaseOrderId < 1) throw new PurchaseTransitionError("Purchase order is invalid", 400);
-  const nextStatus = action === "approve" ? PURCHASE_STATUS.APPROVED : PURCHASE_STATUS.CANCELLED;
+  const targetStatus = action === "approve"
+    ? PURCHASE_STATUS.APPROVED
+    : action === "submit"
+      ? PURCHASE_STATUS.DRAFT
+      : PURCHASE_STATUS.CANCELLED;
+  const targetIntakeStage = action === "submit"
+    ? "submitted"
+    : action === "approve"
+      ? "approved"
+      : action === "reject"
+        ? "rejected"
+        : "cancelled";
   const reason = (input.reason ?? "").trim().slice(0, 300);
+  const hasGroup3Workflow = await hasTableColumn(db, "purchase_orders", "intake_stage");
 
   if (isPgPurchaseDb(db)) {
     return runInOptionalPgTransaction(db, async (tx) => {
       const purchase = await purchaseForVendorPg(tx, vendorId, purchaseOrderId);
-      if (purchase.status === nextStatus) {
-        return { updated: false as const, unchanged: true as const, status: nextStatus };
-      }
-      if (!nextPurchaseStatuses(purchase.status).includes(nextStatus)) {
-        throw new PurchaseTransitionError(`A ${purchase.status.replaceAll("_", " ")} purchase cannot be ${action === "approve" ? "approved" : "cancelled"}`);
-      }
-      if (action === "cancel" && reason.length < 5) {
-        throw new PurchaseTransitionError("Enter a clear cancellation reason", 400);
-      }
-      const updated = action === "approve"
-        ? await tx.execute(
+      const currentIntakeStage = hasGroup3Workflow
+        ? (await tx.queryOne<{ intakeStage: string }>(
+            `SELECT intake_stage AS "intakeStage" FROM purchase_orders WHERE id = $1 LIMIT 1`,
+            [purchaseOrderId],
+          ))?.intakeStage ?? purchase.status
+        : purchase.status;
+
+      if (action === "submit") {
+        if (purchase.status === PURCHASE_STATUS.DRAFT && currentIntakeStage === "submitted") {
+          return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" as const };
+        }
+        if (purchase.status !== PURCHASE_STATUS.DRAFT || currentIntakeStage === "rejected") {
+          throw new PurchaseTransitionError(`A ${currentIntakeStage.replaceAll("_", " ")} purchase cannot be submitted`);
+        }
+        if (hasGroup3Workflow) {
+          const submitted = await tx.execute(
             `UPDATE purchase_orders
-             SET status = 'approved', approved_by_profile_id = $1, approved_at = CURRENT_TIMESTAMP
-             WHERE id = $2 AND vendor_id = $3 AND status = 'draft'`,
+             SET intake_stage = 'submitted', submitted_by_profile_id = $1, submitted_at = CURRENT_TIMESTAMP
+             WHERE id = $2 AND vendor_id = $3 AND status = 'draft' AND intake_stage <> 'rejected'`,
             [actorProfileId, purchaseOrderId, vendorId],
-          )
-        : await tx.execute(
-            `UPDATE purchase_orders
-             SET status = 'cancelled', cancelled_by_profile_id = $1, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = $2
-             WHERE id = $3 AND vendor_id = $4 AND status IN ('draft', 'approved')`,
-            [actorProfileId, reason, purchaseOrderId, vendorId],
           );
+          if (submitted.rowCount !== 1) throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
+        }
+        await appendAuditEventInTransaction(tx, {
+          vendorId,
+          actorProfileId,
+          action: "purchase.submitted",
+          entityType: "purchase_order",
+          entityId: purchaseOrderId,
+          before: { status: purchase.status, intakeStage: currentIntakeStage },
+          after: { status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" },
+          requestId,
+        });
+        return { updated: true as const, status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" as const };
+      }
+
+      if (action === "reject" || action === "cancel") {
+        const pastAction = action === "reject" ? "rejected" : "cancelled";
+        if (purchase.status === PURCHASE_STATUS.CANCELLED) {
+          if (action === "reject" && currentIntakeStage === "rejected") {
+            return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: "rejected" as const };
+          }
+          if (action === "cancel" && currentIntakeStage !== "rejected") {
+            return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: "cancelled" as const };
+          }
+          throw new PurchaseTransitionError(`A ${currentIntakeStage.replaceAll("_", " ")} purchase cannot be ${pastAction}`);
+        }
+        if (!["draft", "approved"].includes(purchase.status)) {
+          throw new PurchaseTransitionError(`A ${purchase.status.replaceAll("_", " ")} purchase cannot be ${pastAction}`);
+        }
+        if (reason.length < 5) {
+          throw new PurchaseTransitionError(`Enter a clear ${action === "reject" ? "rejection" : "cancellation"} reason`, 400);
+        }
+        const updated = hasGroup3Workflow && action === "reject"
+          ? await tx.execute(
+              `UPDATE purchase_orders
+               SET status = 'cancelled', intake_stage = 'rejected',
+                 rejected_by_profile_id = $1, rejected_at = CURRENT_TIMESTAMP, rejection_reason = $2,
+                 cancelled_by_profile_id = $1, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = $2
+               WHERE id = $3 AND vendor_id = $4 AND status IN ('draft', 'approved')`,
+              [actorProfileId, reason, purchaseOrderId, vendorId],
+            )
+          : await tx.execute(
+              `UPDATE purchase_orders
+               SET status = 'cancelled',${hasGroup3Workflow ? " intake_stage = 'cancelled'," : ""}
+                 cancelled_by_profile_id = $1, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = $2
+               WHERE id = $3 AND vendor_id = $4 AND status IN ('draft', 'approved')`,
+              [actorProfileId, reason, purchaseOrderId, vendorId],
+            );
+        if (updated.rowCount !== 1) throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
+        await appendAuditEventInTransaction(tx, {
+          vendorId,
+          actorProfileId,
+          action: action === "reject" ? "purchase.rejected" : "purchase.cancelled",
+          entityType: "purchase_order",
+          entityId: purchaseOrderId,
+          before: { status: purchase.status, intakeStage: currentIntakeStage },
+          after: { status: PURCHASE_STATUS.CANCELLED, intakeStage: targetIntakeStage, reason },
+          requestId,
+        });
+        return { updated: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: targetIntakeStage };
+      }
+
+      if (purchase.status === targetStatus) {
+        return { updated: false as const, unchanged: true as const, status: targetStatus, intakeStage: "approved" as const };
+      }
+      if (!nextPurchaseStatuses(purchase.status).includes(targetStatus) || currentIntakeStage === "rejected") {
+        throw new PurchaseTransitionError(`A ${(currentIntakeStage || purchase.status).replaceAll("_", " ")} purchase cannot be approved`);
+      }
+      const updated = await tx.execute(
+        `UPDATE purchase_orders
+         SET status = 'approved',${hasGroup3Workflow ? " intake_stage = 'approved'," : ""}
+           approved_by_profile_id = $1, approved_at = CURRENT_TIMESTAMP
+         WHERE id = $2 AND vendor_id = $3 AND status = 'draft'`,
+        [actorProfileId, purchaseOrderId, vendorId],
+      );
       if (updated.rowCount !== 1) {
         throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
       }
       await appendAuditEventInTransaction(tx, {
         vendorId,
         actorProfileId,
-        action: `purchase.${nextStatus}`,
+        action: `purchase.${targetStatus}`,
         entityType: "purchase_order",
         entityId: purchaseOrderId,
-        before: { status: purchase.status },
-        after: { status: nextStatus, reason },
+        before: { status: purchase.status, intakeStage: currentIntakeStage },
+        after: { status: targetStatus, intakeStage: "approved", reason },
         requestId,
       });
-      return { updated: true as const, status: nextStatus };
+      return { updated: true as const, status: targetStatus, intakeStage: "approved" as const };
     });
   }
 
   const d1 = db;
   const purchase = await purchaseForVendor(d1, vendorId, purchaseOrderId);
-  if (purchase.status === nextStatus) return { updated: false as const, unchanged: true as const, status: nextStatus };
-  if (!nextPurchaseStatuses(purchase.status).includes(nextStatus)) {
-    throw new PurchaseTransitionError(`A ${purchase.status.replaceAll("_", " ")} purchase cannot be ${action === "approve" ? "approved" : "cancelled"}`);
+  const currentIntakeStage = hasGroup3Workflow
+    ? (await d1.prepare(`SELECT intake_stage AS intakeStage FROM purchase_orders WHERE id = ? LIMIT 1`)
+        .bind(purchaseOrderId).first<{ intakeStage: string }>())?.intakeStage ?? purchase.status
+    : purchase.status;
+
+  if (action === "submit") {
+    if (purchase.status === PURCHASE_STATUS.DRAFT && currentIntakeStage === "submitted") {
+      return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" as const };
+    }
+    if (purchase.status !== PURCHASE_STATUS.DRAFT || currentIntakeStage === "rejected") {
+      throw new PurchaseTransitionError(`A ${currentIntakeStage.replaceAll("_", " ")} purchase cannot be submitted`);
+    }
+    if (hasGroup3Workflow) {
+      const res = await d1.prepare(`UPDATE purchase_orders SET intake_stage = 'submitted',
+          submitted_by_profile_id = ?, submitted_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND vendor_id = ? AND status = 'draft' AND intake_stage <> 'rejected'`)
+        .bind(actorProfileId, purchaseOrderId, vendorId).run();
+      if (!res.meta.changes) throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
+    }
+    await appendAuditEvent({
+      vendorId,
+      actorProfileId,
+      action: "purchase.submitted",
+      entityType: "purchase_order",
+      entityId: purchaseOrderId,
+      before: { status: purchase.status, intakeStage: currentIntakeStage },
+      after: { status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" },
+      requestId,
+    }, d1);
+    return { updated: true as const, status: PURCHASE_STATUS.DRAFT, intakeStage: "submitted" as const };
   }
-  if (action === "cancel" && reason.length < 5) throw new PurchaseTransitionError("Enter a clear cancellation reason", 400);
-  const result = action === "approve"
-    ? await d1.prepare(`UPDATE purchase_orders SET status = 'approved', approved_by_profile_id = ?,
-        approved_at = CURRENT_TIMESTAMP WHERE id = ? AND vendor_id = ? AND status = 'draft'`)
-      .bind(actorProfileId, purchaseOrderId, vendorId).run()
-    : await d1.prepare(`UPDATE purchase_orders SET status = 'cancelled', cancelled_by_profile_id = ?,
-        cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = ?
-        WHERE id = ? AND vendor_id = ? AND status IN ('draft', 'approved')`)
-      .bind(actorProfileId, reason, purchaseOrderId, vendorId).run();
+
+  if (action === "reject" || action === "cancel") {
+    const pastAction = action === "reject" ? "rejected" : "cancelled";
+    if (purchase.status === PURCHASE_STATUS.CANCELLED) {
+      if (action === "reject" && currentIntakeStage === "rejected") {
+        return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: "rejected" as const };
+      }
+      if (action === "cancel" && currentIntakeStage !== "rejected") {
+        return { updated: false as const, unchanged: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: "cancelled" as const };
+      }
+      throw new PurchaseTransitionError(`A ${currentIntakeStage.replaceAll("_", " ")} purchase cannot be ${pastAction}`);
+    }
+    if (!["draft", "approved"].includes(purchase.status)) {
+      throw new PurchaseTransitionError(`A ${purchase.status.replaceAll("_", " ")} purchase cannot be ${pastAction}`);
+    }
+    if (reason.length < 5) throw new PurchaseTransitionError(`Enter a clear ${action === "reject" ? "rejection" : "cancellation"} reason`, 400);
+    const result = hasGroup3Workflow && action === "reject"
+      ? await d1.prepare(`UPDATE purchase_orders SET status = 'cancelled', intake_stage = 'rejected',
+          rejected_by_profile_id = ?, rejected_at = CURRENT_TIMESTAMP, rejection_reason = ?,
+          cancelled_by_profile_id = ?, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = ?
+          WHERE id = ? AND vendor_id = ? AND status IN ('draft', 'approved')`)
+        .bind(actorProfileId, reason, actorProfileId, reason, purchaseOrderId, vendorId).run()
+      : await d1.prepare(`UPDATE purchase_orders SET status = 'cancelled',${hasGroup3Workflow ? " intake_stage = 'cancelled'," : ""}
+          cancelled_by_profile_id = ?, cancelled_at = CURRENT_TIMESTAMP, cancellation_reason = ?
+          WHERE id = ? AND vendor_id = ? AND status IN ('draft', 'approved')`)
+        .bind(actorProfileId, reason, purchaseOrderId, vendorId).run();
+    if (!result.meta.changes) throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
+    await appendAuditEvent({
+      vendorId,
+      actorProfileId,
+      action: action === "reject" ? "purchase.rejected" : "purchase.cancelled",
+      entityType: "purchase_order",
+      entityId: purchaseOrderId,
+      before: { status: purchase.status, intakeStage: currentIntakeStage },
+      after: { status: PURCHASE_STATUS.CANCELLED, intakeStage: targetIntakeStage, reason },
+      requestId,
+    }, d1);
+    return { updated: true as const, status: PURCHASE_STATUS.CANCELLED, intakeStage: targetIntakeStage };
+  }
+
+  if (purchase.status === targetStatus) return { updated: false as const, unchanged: true as const, status: targetStatus, intakeStage: "approved" as const };
+  if (!nextPurchaseStatuses(purchase.status).includes(targetStatus) || currentIntakeStage === "rejected") {
+    throw new PurchaseTransitionError(`A ${(currentIntakeStage || purchase.status).replaceAll("_", " ")} purchase cannot be approved`);
+  }
+  const result = await d1.prepare(`UPDATE purchase_orders SET status = 'approved',${hasGroup3Workflow ? " intake_stage = 'approved'," : ""}
+      approved_by_profile_id = ?, approved_at = CURRENT_TIMESTAMP WHERE id = ? AND vendor_id = ? AND status = 'draft'`)
+    .bind(actorProfileId, purchaseOrderId, vendorId).run();
   if (!result.meta.changes) throw new PurchaseTransitionError("Purchase order changed. Refresh before retrying");
   await appendAuditEvent({
     vendorId,
     actorProfileId,
-    action: `purchase.${nextStatus}`,
+    action: `purchase.${targetStatus}`,
     entityType: "purchase_order",
     entityId: purchaseOrderId,
-    before: { status: purchase.status },
-    after: { status: nextStatus, reason },
+    before: { status: purchase.status, intakeStage: currentIntakeStage },
+    after: { status: targetStatus, intakeStage: "approved", reason },
     requestId,
   }, d1);
-  return { updated: true as const, status: nextStatus };
+  return { updated: true as const, status: targetStatus, intakeStage: "approved" as const };
 }
 
 type ExistingReceiptRow = {
@@ -285,7 +443,7 @@ async function findExistingReceiptPg(
 
 function validateAndComputeReceiptLines(
   itemRows: PurchaseItemRow[],
-  lines: Map<number, { quantity: number; freeQuantity: number }>,
+  lines: Map<number, { quantity: number; freeQuantity: number; batchNumber?: string; expiryDate?: string }>,
   receivedOn: string,
 ) {
   if (itemRows.length !== lines.size) {
@@ -370,7 +528,7 @@ async function receivePurchaseOrderPg(
     receivedOn: string;
     todayIst: string;
     notes: string;
-    lines: Map<number, { quantity: number; freeQuantity: number }>;
+    lines: Map<number, { quantity: number; freeQuantity: number; batchNumber?: string; expiryDate?: string }>;
     idempotencyKey: string;
     receiptFingerprint: string;
     requestId: string;
@@ -412,8 +570,17 @@ async function receivePurchaseOrderPg(
         throw new PurchaseTransitionError("Receipt date cannot be before the supplier invoice date", 400);
       }
 
+      const hasPurchaseBranch = await hasTableColumn(tx, "purchase_orders", "branch_id");
+      const hasInventoryBranchUnique = await hasTableColumn(tx, "pharmacy_inventory", "damaged_quantity");
+      const hasPoPackColumn = await hasTableColumn(tx, "purchase_order_items", "received_pack_count");
+      const hasReceiptPackColumn = await hasTableColumn(tx, "purchase_receipt_items", "received_pack_count");
+      const hasGroup3Workflow = await hasTableColumn(tx, "purchase_orders", "intake_stage");
+      const targetBranchId = hasPurchaseBranch
+        ? Number((await tx.queryOne<{ branchId: number | null }>(`SELECT branch_id AS "branchId" FROM purchase_orders WHERE id = $1`, [purchaseOrderId]))?.branchId ?? 0) || await ensureVendorDefaultBranch(tx, vendorId)
+        : await ensureVendorDefaultBranch(tx, vendorId);
+
       const itemIds = [...lines.keys()];
-      const rawItems = await tx.query<PurchaseItemRow>(
+      const rawItems = await tx.query<PurchaseItemRow & { unitsPerPack?: number }>(
         `
           SELECT
             item.id,
@@ -432,6 +599,7 @@ async function receivePurchaseOrderPg(
             item.sale_price_paise AS "salePricePaise",
             item.mrp_paise AS "mrpPaise",
             item.gst_percent AS "gstPercent",
+            ${hasPoPackColumn ? "COALESCE(item.units_per_pack, 1)" : "1"} AS "unitsPerPack",
             COALESCE(item.taxable_paise, item.purchase_price_paise * item.quantity) AS "lineTaxablePaise",
             COALESCE(item.tax_paise, 0) AS "lineTaxPaise",
             NULL::bigint AS "existingBatchId",
@@ -462,24 +630,60 @@ async function receivePurchaseOrderPg(
           quantity: number;
           purchasePricePaise: number;
         }>(
-          `
-            SELECT
-              id,
-              product_id AS "productId",
-              batch_number AS "batchNumber",
-              expiry_date AS "expiryDate",
-              manufacturing_date AS "manufacturingDate",
-              quantity,
-              purchase_price_paise AS "purchasePricePaise"
-            FROM pharmacy_inventory
-            WHERE vendor_id = $1 AND product_id = ANY($2::bigint[])
-            ORDER BY id
-            FOR UPDATE
-          `,
-          [vendorId, productIds],
+          hasInventoryBranchUnique
+            ? `
+                SELECT
+                  id,
+                  product_id AS "productId",
+                  batch_number AS "batchNumber",
+                  expiry_date AS "expiryDate",
+                  manufacturing_date AS "manufacturingDate",
+                  quantity,
+                  purchase_price_paise AS "purchasePricePaise"
+                FROM pharmacy_inventory
+                WHERE vendor_id = $1 AND product_id = ANY($2::bigint[])
+                  AND branch_id = $3
+                ORDER BY id
+                FOR UPDATE
+              `
+            : `
+                SELECT
+                  id,
+                  product_id AS "productId",
+                  batch_number AS "batchNumber",
+                  expiry_date AS "expiryDate",
+                  manufacturing_date AS "manufacturingDate",
+                  quantity,
+                  purchase_price_paise AS "purchasePricePaise"
+                FROM pharmacy_inventory
+                WHERE vendor_id = $1 AND product_id = ANY($2::bigint[])
+                ORDER BY id
+                FOR UPDATE
+              `,
+          hasInventoryBranchUnique ? [vendorId, productIds, targetBranchId] : [vendorId, productIds],
         );
         const batchMap = new Map(lockedBatches.rows.map((b) => [`${b.productId}:${b.batchNumber}`, b]));
         for (const item of rawItems.rows) {
+          const rec = lines.get(item.id);
+          const nextBatch = rec?.batchNumber ? rec.batchNumber : item.batchNumber;
+          const nextExpiry = rec?.expiryDate ? rec.expiryDate : item.expiryDate;
+          if (rec && (nextBatch !== item.batchNumber || nextExpiry !== item.expiryDate)) {
+            if (item.receivedQuantity > 0 || item.receivedFreeQuantity > 0 || item.inventoryId !== null) {
+              throw new PurchaseTransitionError(
+                `${item.productName}: batch and expiry cannot be modified after stock has already been received`,
+                409,
+              );
+            }
+            if (nextExpiry <= purchase.invoiceDate) {
+              throw new PurchaseTransitionError(`${item.productName}: expiry date must be after the supplier invoice date`, 400);
+            }
+            await tx.execute(
+              `UPDATE purchase_order_items SET batch_number = $1, expiry_date = $2::date WHERE id = $3 AND received_quantity = 0 AND received_free_quantity = 0`,
+              [nextBatch, nextExpiry, item.id],
+            );
+            item.batchNumber = nextBatch;
+            item.expiryDate = nextExpiry;
+          }
           const existing = batchMap.get(`${item.productId}:${item.batchNumber}`);
           if (existing) {
             item.existingBatchId = existing.id;
@@ -487,6 +691,28 @@ async function receivePurchaseOrderPg(
             item.existingBatchManufacturingDate = existing.manufacturingDate;
             item.existingBatchQuantity = existing.quantity;
             item.existingBatchPurchasePricePaise = existing.purchasePricePaise;
+          } else {
+            const overrideExisting = nextBatch ? await tx.queryOne<{
+              id: number;
+              expiryDate: string | null;
+              manufacturingDate: string | null;
+              quantity: number;
+              purchasePricePaise: number;
+            }>(
+              hasInventoryBranchUnique
+                ? `SELECT id, expiry_date AS "expiryDate", manufacturing_date AS "manufacturingDate", quantity, purchase_price_paise AS "purchasePricePaise"
+                   FROM pharmacy_inventory WHERE vendor_id = $1 AND branch_id = $2 AND product_id = $3 AND batch_number = $4 LIMIT 1 FOR UPDATE`
+                : `SELECT id, expiry_date AS "expiryDate", manufacturing_date AS "manufacturingDate", quantity, purchase_price_paise AS "purchasePricePaise"
+                   FROM pharmacy_inventory WHERE vendor_id = $1 AND product_id = $2 AND batch_number = $3 LIMIT 1 FOR UPDATE`,
+              hasInventoryBranchUnique ? [vendorId, targetBranchId, item.productId, nextBatch] : [vendorId, item.productId, nextBatch],
+            ) : null;
+            if (overrideExisting) {
+              item.existingBatchId = overrideExisting.id;
+              item.existingBatchExpiryDate = overrideExisting.expiryDate;
+              item.existingBatchManufacturingDate = overrideExisting.manufacturingDate;
+              item.existingBatchQuantity = overrideExisting.quantity;
+              item.existingBatchPurchasePricePaise = overrideExisting.purchasePricePaise;
+            }
           }
         }
       }
@@ -558,90 +784,148 @@ async function receivePurchaseOrderPg(
       const receiptId = insertedReceipt.id;
 
       for (const { item, receipt, totalQuantity, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise } of lineWithSplits) {
-        const upsertedInv = await tx.queryOne<{ id: number; quantity: number; branchId: number | null; batchNumber: string }>(
-          `
-            INSERT INTO pharmacy_inventory (
-              vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
-              dosage, purchase_price_paise, sale_price_paise, mrp_paise,
-              quantity, free_quantity, gst_percent, quarantine_status, active
-            )
-            VALUES (
-              $1,
-              COALESCE((SELECT branch_id FROM purchase_orders WHERE id = $13), (SELECT id FROM vendor_branches WHERE vendor_id = $1 AND is_default = TRUE LIMIT 1)),
-              $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, 'available', TRUE
-            )
-            ON CONFLICT (vendor_id, product_id, batch_number) DO UPDATE SET
-              branch_id = COALESCE(pharmacy_inventory.branch_id, EXCLUDED.branch_id),
-              quantity = pharmacy_inventory.quantity + EXCLUDED.quantity,
-              free_quantity = pharmacy_inventory.free_quantity + EXCLUDED.free_quantity,
-              manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, EXCLUDED.manufacturing_date),
-              purchase_price_paise = EXCLUDED.purchase_price_paise,
-              sale_price_paise = EXCLUDED.sale_price_paise,
-              mrp_paise = EXCLUDED.mrp_paise,
-              gst_percent = EXCLUDED.gst_percent,
-              updated_at = CURRENT_TIMESTAMP
-            WHERE pharmacy_inventory.expiry_date IS NOT DISTINCT FROM EXCLUDED.expiry_date
-              AND (pharmacy_inventory.manufacturing_date IS NULL OR EXCLUDED.manufacturing_date IS NULL
-                OR pharmacy_inventory.manufacturing_date = EXCLUDED.manufacturing_date)
-              AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = EXCLUDED.purchase_price_paise)
-            RETURNING id, quantity, branch_id AS "branchId", batch_number AS "batchNumber"
-          `,
+        const upsertedInv = await tx.queryOne<{ id: number; quantity: number; reservedQuantity: number; branchId: number | null; batchNumber: string }>(
+          hasInventoryBranchUnique
+            ? `
+                INSERT INTO pharmacy_inventory (
+                  vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
+                  dosage, purchase_price_paise, sale_price_paise, mrp_paise,
+                  quantity, free_quantity, gst_percent, quarantine_status, active
+                )
+                VALUES (
+                  $1, $13, $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, 'available', TRUE
+                )
+                ON CONFLICT (vendor_id, branch_id, product_id, batch_number) DO UPDATE SET
+                  quantity = pharmacy_inventory.quantity + EXCLUDED.quantity,
+                  free_quantity = pharmacy_inventory.free_quantity + EXCLUDED.free_quantity,
+                  manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, EXCLUDED.manufacturing_date),
+                  purchase_price_paise = EXCLUDED.purchase_price_paise,
+                  sale_price_paise = EXCLUDED.sale_price_paise,
+                  mrp_paise = EXCLUDED.mrp_paise,
+                  gst_percent = EXCLUDED.gst_percent,
+                  updated_at = CURRENT_TIMESTAMP
+                WHERE pharmacy_inventory.expiry_date IS NOT DISTINCT FROM EXCLUDED.expiry_date
+                  AND (pharmacy_inventory.manufacturing_date IS NULL OR EXCLUDED.manufacturing_date IS NULL
+                    OR pharmacy_inventory.manufacturing_date = EXCLUDED.manufacturing_date)
+                  AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = EXCLUDED.purchase_price_paise)
+                RETURNING id, quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
+              `
+            : `
+                INSERT INTO pharmacy_inventory (
+                  vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
+                  dosage, purchase_price_paise, sale_price_paise, mrp_paise,
+                  quantity, free_quantity, gst_percent, quarantine_status, active
+                )
+                VALUES (
+                  $1, $13, $2, $3, $4::date, $5::date, $6, $7, $8, $9, $10, $11, $12, 'available', TRUE
+                )
+                ON CONFLICT (vendor_id, product_id, batch_number) DO UPDATE SET
+                  branch_id = COALESCE(pharmacy_inventory.branch_id, EXCLUDED.branch_id),
+                  quantity = pharmacy_inventory.quantity + EXCLUDED.quantity,
+                  free_quantity = pharmacy_inventory.free_quantity + EXCLUDED.free_quantity,
+                  manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, EXCLUDED.manufacturing_date),
+                  purchase_price_paise = EXCLUDED.purchase_price_paise,
+                  sale_price_paise = EXCLUDED.sale_price_paise,
+                  mrp_paise = EXCLUDED.mrp_paise,
+                  gst_percent = EXCLUDED.gst_percent,
+                  updated_at = CURRENT_TIMESTAMP
+                WHERE pharmacy_inventory.expiry_date IS NOT DISTINCT FROM EXCLUDED.expiry_date
+                  AND (pharmacy_inventory.manufacturing_date IS NULL OR EXCLUDED.manufacturing_date IS NULL
+                    OR pharmacy_inventory.manufacturing_date = EXCLUDED.manufacturing_date)
+                  AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = EXCLUDED.purchase_price_paise)
+                RETURNING id, quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
+              `,
           [
             vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
             item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise,
-            totalQuantity, receipt.freeQuantity, item.gstPercent, purchaseOrderId,
+            totalQuantity, receipt.freeQuantity, item.gstPercent, targetBranchId,
           ],
         );
         if (!upsertedInv) {
           throw new PurchaseTransitionError("A purchase line changed while the receipt was being saved", 409);
         }
 
+        const unitsPerPack = Math.max(1, Number((item as { unitsPerPack?: number }).unitsPerPack ?? 1));
+        const receivedPackInc = hasPoPackColumn
+          ? Math.floor((item.receivedQuantity + receipt.quantity) / unitsPerPack) - Math.floor(item.receivedQuantity / unitsPerPack)
+          : 0;
         const itemUpdate = await tx.execute(
-          `
-            UPDATE purchase_order_items
-            SET inventory_id = $1,
-                received_quantity = received_quantity + $2,
-                received_free_quantity = received_free_quantity + $3
-            WHERE id = $4
-              AND purchase_order_id = $5
-              AND received_quantity + $2 <= quantity
-              AND received_free_quantity + $3 <= free_quantity
-          `,
-          [upsertedInv.id, receipt.quantity, receipt.freeQuantity, item.id, purchaseOrderId],
+          hasPoPackColumn
+            ? `
+                UPDATE purchase_order_items
+                SET inventory_id = $1,
+                    received_quantity = received_quantity + $2,
+                    received_free_quantity = received_free_quantity + $3,
+                    received_pack_count = FLOOR((received_quantity + $2) / $6)
+                WHERE id = $4
+                  AND purchase_order_id = $5
+                  AND received_quantity + $2 <= quantity
+                  AND received_free_quantity + $3 <= free_quantity
+              `
+            : `
+                UPDATE purchase_order_items
+                SET inventory_id = $1,
+                    received_quantity = received_quantity + $2,
+                    received_free_quantity = received_free_quantity + $3
+                WHERE id = $4
+                  AND purchase_order_id = $5
+                  AND received_quantity + $2 <= quantity
+                  AND received_free_quantity + $3 <= free_quantity
+              `,
+          hasPoPackColumn
+            ? [upsertedInv.id, receipt.quantity, receipt.freeQuantity, item.id, purchaseOrderId, unitsPerPack]
+            : [upsertedInv.id, receipt.quantity, receipt.freeQuantity, item.id, purchaseOrderId],
         );
         if (itemUpdate.rowCount !== 1) {
           throw new PurchaseTransitionError("Purchase quantities changed. Refresh before receiving again", 409);
         }
 
         await tx.execute(
-          `
-            INSERT INTO purchase_receipt_items (
-              purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
-              purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-          `,
-          [
-            receiptId, item.id, upsertedInv.id, receipt.quantity, receipt.freeQuantity,
-            item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise,
-            lineTaxPaise, lineTotalPaise,
-          ],
+          hasReceiptPackColumn
+            ? `
+                INSERT INTO purchase_receipt_items (
+                  purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
+                  received_pack_count, units_per_pack,
+                  purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
+                )
+                VALUES ($1, $2, $3, $4, $5, $14, $15, $6, $7, $8, $9, $10, $11, $12, $13)
+              `
+            : `
+                INSERT INTO purchase_receipt_items (
+                  purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
+                  purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+              `,
+          hasReceiptPackColumn
+            ? [
+                receiptId, item.id, upsertedInv.id, receipt.quantity, receipt.freeQuantity,
+                item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise,
+                lineTaxPaise, lineTotalPaise, receivedPackInc, Number((item as { unitsPerPack?: number }).unitsPerPack ?? 1),
+              ]
+            : [
+                receiptId, item.id, upsertedInv.id, receipt.quantity, receipt.freeQuantity,
+                item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise,
+                lineTaxPaise, lineTotalPaise,
+              ],
         );
 
-        await tx.execute(
-          `
-            INSERT INTO stock_ledger (
-              vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-              batch_number, reference_type, reference_id, reason, actor_profile_id
-            )
-            VALUES ($1, $2, $3, 'purchase_received', $4, $5, $6, $7, 'purchase_receipt', $8, $9, $10)
-          `,
-          [
-            vendorId, upsertedInv.branchId, upsertedInv.id, upsertedInv.quantity - totalQuantity,
-            totalQuantity, upsertedInv.quantity, upsertedInv.batchNumber,
-            receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
-          ],
-        );
+        await insertStockLedgerFromInventoryPg(tx, {
+          vendorId,
+          inventoryId: upsertedInv.id,
+          branchId: upsertedInv.branchId,
+          productId: item.productId,
+          batchNumber: upsertedInv.batchNumber,
+          movementType: "purchase_received",
+          physicalDelta: totalQuantity,
+          reservedDelta: 0,
+          physicalAfter: upsertedInv.quantity,
+          reservedAfter: upsertedInv.reservedQuantity,
+          referenceType: "purchase_receipt",
+          referenceId: receiptId,
+          reason: `Goods receipt for ${purchase.purchaseNumber}`,
+          actorProfileId,
+        });
       }
 
       const updatedPurchase = await tx.queryOne<{ status: string }>(
@@ -654,7 +938,15 @@ async function receivePurchaseOrderPg(
                   AND (item.received_quantity < item.quantity OR item.received_free_quantity < item.free_quantity)
               )
               THEN 'received' ELSE 'partially_received'
-            END,
+            END,${hasGroup3Workflow ? `
+            intake_stage = CASE
+              WHEN NOT EXISTS (
+                SELECT 1 FROM purchase_order_items item
+                WHERE item.purchase_order_id = purchase_orders.id
+                  AND (item.received_quantity < item.quantity OR item.received_free_quantity < item.free_quantity)
+              )
+              THEN 'received' ELSE 'partially_received'
+            END,` : ""}
             posted_at = CASE
               WHEN NOT EXISTS (
                 SELECT 1 FROM purchase_order_items item
@@ -786,7 +1078,7 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
   if (!Array.isArray(input.items) || !input.items.length || input.items.length > 30) {
     throw new PurchaseTransitionError("Choose between 1 and 30 purchase lines to receive", 400);
   }
-  const lines = new Map<number, { quantity: number; freeQuantity: number }>();
+  const lines = new Map<number, { quantity: number; freeQuantity: number; batchNumber?: string; expiryDate?: string }>();
   for (const raw of input.items) {
     const purchaseOrderItemId = Number(raw.purchaseOrderItemId);
     const quantity = Number(raw.quantity);
@@ -798,7 +1090,14 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
       throw new PurchaseTransitionError("Receipt quantities are invalid", 400);
     }
     if (lines.has(purchaseOrderItemId)) throw new PurchaseTransitionError("A purchase line appears twice in the receipt", 400);
-    lines.set(purchaseOrderItemId, { quantity, freeQuantity });
+    const batchNumber = raw.batchNumber !== undefined ? String(raw.batchNumber).trim().toUpperCase().slice(0, 80) : undefined;
+    if (batchNumber !== undefined && !batchNumber) {
+      throw new PurchaseTransitionError("Batch number cannot be blank", 400);
+    }
+    const expiryDate = raw.expiryDate !== undefined && String(raw.expiryDate).trim() !== ""
+      ? isoDate(String(raw.expiryDate), "Expiry date")
+      : undefined;
+    lines.set(purchaseOrderItemId, { quantity, freeQuantity, batchNumber, expiryDate });
   }
 
   const receiptFingerprint = idempotencyKey
@@ -808,7 +1107,13 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
         notes,
         items: [...lines.entries()]
           .sort((a, b) => a[0] - b[0])
-          .map(([purchaseOrderItemId, q]) => ({ purchaseOrderItemId, quantity: q.quantity, freeQuantity: q.freeQuantity })),
+          .map(([purchaseOrderItemId, q]) => ({
+            purchaseOrderItemId,
+            quantity: q.quantity,
+            freeQuantity: q.freeQuantity,
+            ...(q.batchNumber ? { batchNumber: q.batchNumber } : {}),
+            ...(q.expiryDate ? { expiryDate: q.expiryDate } : {}),
+          })),
       })
     : "";
 
@@ -865,7 +1170,31 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
   }
   if (receivedOn < purchase.invoiceDate) throw new PurchaseTransitionError("Receipt date cannot be before the supplier invoice date", 400);
 
+  const [hasReceiptBranch, hasInventoryBranch, hasOrderBranch, hasBranchBatchUidx, hasPoPackCol, hasReceiptPackCol, hasGroup3Workflow, ledgerCaps] = await Promise.all([
+    hasTableColumn(db, "purchase_receipts", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
+    hasTableColumn(db, "purchase_orders", "branch_id"),
+    hasTableColumn(db, "pharmacy_inventory", "damaged_quantity"),
+    hasTableColumn(db, "purchase_order_items", "received_pack_count"),
+    hasTableColumn(db, "purchase_receipt_items", "received_pack_count"),
+    hasTableColumn(db, "purchase_orders", "intake_stage"),
+    detectStockLedgerCapabilities(db),
+  ]);
+  const targetBranchIdD1 = hasInventoryBranch
+    ? (hasOrderBranch
+        ? Number((await db.prepare(`SELECT branch_id AS branchId FROM purchase_orders WHERE id = ?`).bind(purchaseOrderId).first<{ branchId: number | null }>())?.branchId ?? 0)
+        : 0) || await ensureVendorDefaultBranch(db, vendorId)
+    : null;
+
   const placeholders = [...lines].map(() => "?").join(",");
+  const existingInvJoinCondition = hasInventoryBranch && hasBranchBatchUidx && targetBranchIdD1
+    ? `ON existing_inventory.vendor_id = purchase.vendor_id
+      AND existing_inventory.branch_id = ${targetBranchIdD1}
+      AND existing_inventory.product_id = item.product_id
+      AND existing_inventory.batch_number = item.batch_number`
+    : `ON existing_inventory.vendor_id = purchase.vendor_id
+      AND existing_inventory.product_id = item.product_id
+      AND existing_inventory.batch_number = item.batch_number`;
   const itemResult = await db.prepare(`
     SELECT item.id, item.inventory_id AS inventoryId, item.product_id AS productId,
       product.name AS productName, item.batch_number AS batchNumber,
@@ -877,6 +1206,7 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
       item.purchase_price_paise AS purchasePricePaise,
       item.sale_price_paise AS salePricePaise, item.mrp_paise AS mrpPaise,
       item.gst_percent AS gstPercent,
+      ${hasPoPackCol ? "COALESCE(item.units_per_pack, 1)" : "1"} AS unitsPerPack,
       COALESCE(item.taxable_paise, item.purchase_price_paise * item.quantity) AS lineTaxablePaise,
       COALESCE(item.tax_paise, 0) AS lineTaxPaise,
       existing_inventory.id AS existingBatchId,
@@ -888,16 +1218,53 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
     JOIN purchase_orders purchase ON purchase.id = item.purchase_order_id
     JOIN products product ON product.id = item.product_id
     LEFT JOIN pharmacy_inventory existing_inventory
-      ON existing_inventory.vendor_id = purchase.vendor_id
-      AND existing_inventory.product_id = item.product_id
-      AND existing_inventory.batch_number = item.batch_number
+      ${existingInvJoinCondition}
     WHERE item.purchase_order_id = ? AND purchase.vendor_id = ?
       AND item.id IN (${placeholders})
     ORDER BY item.id
-  `).bind(purchaseOrderId, vendorId, ...lines.keys()).all<PurchaseItemRow>();
+  `).bind(purchaseOrderId, vendorId, ...lines.keys()).all<PurchaseItemRow & { unitsPerPack?: number }>();
   if (itemResult.results.length !== lines.size) throw new PurchaseTransitionError("A selected purchase line was not found", 404);
+  const preReceiptItemOverrides: Array<{ id: number; batchNumber: string; expiryDate: string }> = [];
   for (const item of itemResult.results) {
     const receipt = lines.get(item.id)!;
+    const nextBatch = receipt.batchNumber ?? item.batchNumber;
+    const nextExpiry = receipt.expiryDate ?? item.expiryDate;
+    if (nextBatch !== item.batchNumber || nextExpiry !== item.expiryDate) {
+      if (item.receivedQuantity > 0 || item.receivedFreeQuantity > 0 || item.inventoryId !== null) {
+        throw new PurchaseTransitionError(
+          `${item.productName}: batch and expiry cannot be modified after stock has already been received`,
+          409,
+        );
+      }
+      if (nextExpiry <= purchase.invoiceDate) {
+        throw new PurchaseTransitionError(`${item.productName}: expiry date must be after the supplier invoice date`, 400);
+      }
+      if (nextBatch !== item.batchNumber) {
+        const overrideInv = await (
+          hasInventoryBranch && hasBranchBatchUidx && targetBranchIdD1
+            ? db.prepare(`SELECT id, expiry_date AS expiryDate, manufacturing_date AS manufacturingDate, quantity, purchase_price_paise AS purchasePricePaise
+                FROM pharmacy_inventory WHERE vendor_id = ? AND branch_id = ? AND product_id = ? AND batch_number = ? LIMIT 1`)
+              .bind(vendorId, targetBranchIdD1, item.productId, nextBatch)
+            : db.prepare(`SELECT id, expiry_date AS expiryDate, manufacturing_date AS manufacturingDate, quantity, purchase_price_paise AS purchasePricePaise
+                FROM pharmacy_inventory WHERE vendor_id = ? AND product_id = ? AND batch_number = ? LIMIT 1`)
+              .bind(vendorId, item.productId, nextBatch)
+        ).first<{
+          id: number;
+          expiryDate: string | null;
+          manufacturingDate: string | null;
+          quantity: number;
+          purchasePricePaise: number;
+        }>();
+        item.existingBatchId = overrideInv?.id ?? null;
+        item.existingBatchExpiryDate = overrideInv?.expiryDate ?? null;
+        item.existingBatchManufacturingDate = overrideInv?.manufacturingDate ?? null;
+        item.existingBatchQuantity = overrideInv?.quantity ?? null;
+        item.existingBatchPurchasePricePaise = overrideInv?.purchasePricePaise ?? null;
+      }
+      item.batchNumber = nextBatch;
+      item.expiryDate = nextExpiry;
+      preReceiptItemOverrides.push({ id: item.id, batchNumber: nextBatch, expiryDate: nextExpiry });
+    }
     if (item.receivedQuantity + receipt.quantity > item.orderedQuantity
       || item.receivedFreeQuantity + receipt.freeQuantity > item.orderedFreeQuantity) {
       throw new PurchaseTransitionError(`${item.productName}: receipt exceeds the remaining ordered quantity`);
@@ -999,22 +1366,15 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
   });
   const totalReceiptPayablePaise = totalReceiptTaxablePaise + totalReceiptTaxPaise;
 
-  const [hasReceiptBranch, hasInventoryBranch, hasLedgerBranch] = await Promise.all([
-    hasTableColumn(db, "purchase_receipts", "branch_id"),
-    hasTableColumn(db, "pharmacy_inventory", "branch_id"),
-    hasTableColumn(db, "stock_ledger", "branch_id"),
-  ]);
-
   const statements: D1PreparedStatement[] = [
     hasReceiptBranch
       ? db.prepare(`INSERT INTO purchase_receipts
         (id, receipt_number, vendor_id, branch_id, purchase_order_id, source_document_id, received_on, notes,
          idempotency_key, request_fingerprint, supplier_gstin, place_of_supply_state_code, supply_type,
          subtotal_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, total_paise, received_by_profile_id)
-        SELECT ?, ?, ?, COALESCE(po.branch_id, (SELECT id FROM vendor_branches vb WHERE vb.vendor_id = ? AND vb.is_default = 1 LIMIT 1)),
-          ?, po.source_document_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        SELECT ?, ?, ?, ?, ?, po.source_document_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         FROM purchase_orders po WHERE po.id = ?`).bind(
-        receiptId, receiptNumber, vendorId, vendorId, purchaseOrderId, receivedOn, notes,
+        receiptId, receiptNumber, vendorId, targetBranchIdD1, purchaseOrderId, receivedOn, notes,
         idempotencyKey, receiptFingerprint, taxContext.supplierGstin, taxContext.placeOfSupplyStateCode, taxContext.supplyType,
         totalReceiptTaxablePaise, receiptCgstPaise, receiptSgstPaise, receiptIgstPaise, totalReceiptTaxPaise, totalReceiptPayablePaise, actorProfileId, purchaseOrderId,
       )
@@ -1032,15 +1392,27 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
   // inventory, receipt-item, status and ledger/GL statements, so pattern-based
   // result slicing can silently inspect the wrong result as the batch evolves.
   const guardedUpdateResultIndexes: number[] = [];
+  for (const ov of preReceiptItemOverrides) {
+    statements.push(
+      db.prepare(`UPDATE purchase_order_items SET batch_number = ?, expiry_date = ?
+        WHERE id = ? AND purchase_order_id = ? AND received_quantity = 0 AND received_free_quantity = 0`)
+        .bind(ov.batchNumber, ov.expiryDate, ov.id, purchaseOrderId),
+    );
+  }
   for (const { item, receipt, totalQuantity, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise } of lineWithSplits) {
+    const unitsPerPack = Math.max(1, Number(item.unitsPerPack ?? 1));
+    const receivedPackInc = hasPoPackCol
+      ? Math.floor((item.receivedQuantity + receipt.quantity) / unitsPerPack) - Math.floor(item.receivedQuantity / unitsPerPack)
+      : 0;
+    const conflictTarget = hasInventoryBranch && hasBranchBatchUidx
+      ? "ON CONFLICT(vendor_id, branch_id, product_id, batch_number) DO UPDATE SET"
+      : "ON CONFLICT(vendor_id, product_id, batch_number) DO UPDATE SET branch_id = COALESCE(pharmacy_inventory.branch_id, excluded.branch_id),";
     statements.push(
       hasInventoryBranch
         ? db.prepare(`INSERT INTO pharmacy_inventory (vendor_id, branch_id, product_id, batch_number, expiry_date, manufacturing_date,
             dosage, purchase_price_paise, sale_price_paise, mrp_paise, quantity, free_quantity, gst_percent, quarantine_status, active)
-            VALUES (?, COALESCE((SELECT branch_id FROM purchase_orders WHERE id = ?), (SELECT id FROM vendor_branches WHERE vendor_id = ? AND is_default = 1 LIMIT 1)),
-              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
-            ON CONFLICT(vendor_id, product_id, batch_number) DO UPDATE SET
-              branch_id = COALESCE(pharmacy_inventory.branch_id, excluded.branch_id),
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', 1)
+            ${conflictTarget}
               quantity = pharmacy_inventory.quantity + excluded.quantity,
               free_quantity = pharmacy_inventory.free_quantity + excluded.free_quantity,
               manufacturing_date = COALESCE(pharmacy_inventory.manufacturing_date, excluded.manufacturing_date),
@@ -1051,7 +1423,7 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
               AND (pharmacy_inventory.manufacturing_date IS NULL OR excluded.manufacturing_date IS NULL
                 OR pharmacy_inventory.manufacturing_date = excluded.manufacturing_date)
               AND (pharmacy_inventory.quantity = 0 OR pharmacy_inventory.purchase_price_paise = excluded.purchase_price_paise)`)
-            .bind(vendorId, purchaseOrderId, vendorId, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
+            .bind(vendorId, targetBranchIdD1, item.productId, item.batchNumber, item.expiryDate, item.manufacturingDate,
               item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise, totalQuantity, receipt.freeQuantity, item.gstPercent)
         : db.prepare(`INSERT INTO pharmacy_inventory (vendor_id, product_id, batch_number, expiry_date, manufacturing_date,
             dosage, purchase_price_paise, sale_price_paise, mrp_paise, quantity, free_quantity, gst_percent, quarantine_status, active)
@@ -1071,57 +1443,108 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
               item.dosage, item.purchasePricePaise, item.salePricePaise, item.mrpPaise, totalQuantity, receipt.freeQuantity, item.gstPercent),
     );
     guardedUpdateResultIndexes.push(statements.length);
+    const invBranchFilter = hasInventoryBranch && hasBranchBatchUidx && targetBranchIdD1
+      ? `AND branch_id = ${targetBranchIdD1}`
+      : "";
+    const invJoinBranchFilter = hasInventoryBranch && hasBranchBatchUidx && targetBranchIdD1
+      ? `AND inventory.branch_id = ${targetBranchIdD1}`
+      : "";
+    const poPackSetSql = hasPoPackCol ? ", received_pack_count = CAST((received_quantity + ?) / ? AS INTEGER)" : "";
+    const poPackBinds = hasPoPackCol ? [receipt.quantity, unitsPerPack] : [];
     statements.push(db.prepare(`UPDATE purchase_order_items SET
-        inventory_id = (SELECT id FROM pharmacy_inventory WHERE vendor_id = ? AND product_id = ? AND batch_number = ?),
-        received_quantity = received_quantity + ?, received_free_quantity = received_free_quantity + ?
+        inventory_id = (SELECT id FROM pharmacy_inventory WHERE vendor_id = ? ${invBranchFilter} AND product_id = ? AND batch_number = ?),
+        received_quantity = received_quantity + ?, received_free_quantity = received_free_quantity + ?${poPackSetSql}
         WHERE id = ? AND purchase_order_id = ?
           AND EXISTS (SELECT 1 FROM pharmacy_inventory inventory
-            WHERE inventory.vendor_id = ? AND inventory.product_id = ? AND inventory.batch_number = ?
+            WHERE inventory.vendor_id = ? ${invJoinBranchFilter} AND inventory.product_id = ? AND inventory.batch_number = ?
               AND COALESCE(inventory.expiry_date, '') = COALESCE(purchase_order_items.expiry_date, '')
               AND (inventory.manufacturing_date IS NULL OR purchase_order_items.manufacturing_date IS NULL
                 OR inventory.manufacturing_date = purchase_order_items.manufacturing_date))`)
         .bind(vendorId, item.productId, item.batchNumber, receipt.quantity, receipt.freeQuantity,
-          item.id, purchaseOrderId, vendorId, item.productId, item.batchNumber));
+          ...poPackBinds, item.id, purchaseOrderId, vendorId, item.productId, item.batchNumber));
     statements.push(
-      db.prepare(`INSERT INTO purchase_receipt_items
-        (purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
-         purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
-        SELECT receipt.id, item.id,
-          CASE WHEN EXISTS (SELECT 1 FROM pharmacy_inventory inventory
-            WHERE inventory.id = item.inventory_id
-              AND inventory.vendor_id = ? AND inventory.product_id = item.product_id
-              AND inventory.batch_number = item.batch_number
-              AND COALESCE(inventory.expiry_date, '') = COALESCE(item.expiry_date, '')
-              AND (inventory.manufacturing_date IS NULL OR item.manufacturing_date IS NULL
-                OR inventory.manufacturing_date = item.manufacturing_date))
-            THEN item.inventory_id ELSE NULL END,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-        FROM purchase_receipts receipt JOIN purchase_order_items item ON item.id = ?
-        WHERE receipt.id = ? AND item.purchase_order_id = ?`)
-        .bind(
-          vendorId, receipt.quantity, receipt.freeQuantity,
-          item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise,
-          item.id, receiptId, purchaseOrderId,
-        ),
-      hasLedgerBranch
-        ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta,
-            balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
-            SELECT ?, inventory.branch_id, item.inventory_id, 'purchase_received', inventory.quantity - ?, ?, inventory.quantity,
+      hasReceiptPackCol
+        ? db.prepare(`INSERT INTO purchase_receipt_items
+            (purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
+             received_pack_count, units_per_pack,
+             purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
+            SELECT receipt.id, item.id,
+              CASE WHEN EXISTS (SELECT 1 FROM pharmacy_inventory inventory
+                WHERE inventory.id = item.inventory_id
+                  AND inventory.vendor_id = ? AND inventory.product_id = item.product_id
+                  AND inventory.batch_number = item.batch_number
+                  AND COALESCE(inventory.expiry_date, '') = COALESCE(item.expiry_date, '')
+                  AND (inventory.manufacturing_date IS NULL OR item.manufacturing_date IS NULL
+                    OR inventory.manufacturing_date = item.manufacturing_date))
+                THEN item.inventory_id ELSE NULL END,
+              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            FROM purchase_receipts receipt JOIN purchase_order_items item ON item.id = ?
+            WHERE receipt.id = ? AND item.purchase_order_id = ?`)
+            .bind(
+              vendorId, receipt.quantity, receipt.freeQuantity, receivedPackInc, Number(item.unitsPerPack ?? 1),
+              item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise,
+              item.id, receiptId, purchaseOrderId,
+            )
+        : db.prepare(`INSERT INTO purchase_receipt_items
+            (purchase_receipt_id, purchase_order_item_id, inventory_id, quantity, free_quantity,
+             purchase_price_paise, gst_percent, taxable_paise, cgst_paise, sgst_paise, igst_paise, tax_paise, line_total_paise)
+            SELECT receipt.id, item.id,
+              CASE WHEN EXISTS (SELECT 1 FROM pharmacy_inventory inventory
+                WHERE inventory.id = item.inventory_id
+                  AND inventory.vendor_id = ? AND inventory.product_id = item.product_id
+                  AND inventory.batch_number = item.batch_number
+                  AND COALESCE(inventory.expiry_date, '') = COALESCE(item.expiry_date, '')
+                  AND (inventory.manufacturing_date IS NULL OR item.manufacturing_date IS NULL
+                    OR inventory.manufacturing_date = item.manufacturing_date))
+                THEN item.inventory_id ELSE NULL END,
+              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            FROM purchase_receipts receipt JOIN purchase_order_items item ON item.id = ?
+            WHERE receipt.id = ? AND item.purchase_order_id = ?`)
+            .bind(
+              vendorId, receipt.quantity, receipt.freeQuantity,
+              item.purchasePricePaise, item.gstPercent, lineTaxablePaise, cgstPaise, sgstPaise, igstPaise, lineTaxPaise, lineTotalPaise,
+              item.id, receiptId, purchaseOrderId,
+            ),
+      ledgerCaps.hasGroup2Snapshots
+        ? db.prepare(`INSERT INTO stock_ledger (
+              vendor_id, branch_id, inventory_id, product_id, movement_type,
+              quantity_before, quantity_delta, balance_after,
+              physical_before, physical_after,
+              reserved_before, reserved_after,
+              available_before, available_after,
+              batch_number, reference_type, reference_id, reason, actor_profile_id
+            )
+            SELECT ?, inventory.branch_id, item.inventory_id, inventory.product_id, 'purchase_received',
+              inventory.quantity - ?, ?, inventory.quantity,
+              inventory.quantity - ?, inventory.quantity,
+              inventory.reserved_quantity, inventory.reserved_quantity,
+              (inventory.quantity - ?) - inventory.reserved_quantity, inventory.quantity - inventory.reserved_quantity,
               inventory.batch_number, 'purchase_receipt', ?, ?, ?
             FROM purchase_order_items item
             JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
             WHERE item.id = ? AND item.purchase_order_id = ?`)
-            .bind(vendorId, totalQuantity, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
+            .bind(vendorId, totalQuantity, totalQuantity, totalQuantity, totalQuantity,
+              receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
               item.id, purchaseOrderId)
-        : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
-            balance_after, reference_type, reference_id, reason, actor_profile_id)
-            SELECT ?, item.inventory_id, 'purchase_received', ?, inventory.quantity,
-              'purchase_receipt', ?, ?, ?
-            FROM purchase_order_items item
-            JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
-            WHERE item.id = ? AND item.purchase_order_id = ?`)
-            .bind(vendorId, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
-              item.id, purchaseOrderId),
+        : ledgerCaps.hasBranchColumns
+          ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta,
+              balance_after, batch_number, reference_type, reference_id, reason, actor_profile_id)
+              SELECT ?, inventory.branch_id, item.inventory_id, 'purchase_received', inventory.quantity - ?, ?, inventory.quantity,
+                inventory.batch_number, 'purchase_receipt', ?, ?, ?
+              FROM purchase_order_items item
+              JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
+              WHERE item.id = ? AND item.purchase_order_id = ?`)
+              .bind(vendorId, totalQuantity, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
+                item.id, purchaseOrderId)
+          : db.prepare(`INSERT INTO stock_ledger (vendor_id, inventory_id, movement_type, quantity_delta,
+              balance_after, reference_type, reference_id, reason, actor_profile_id)
+              SELECT ?, item.inventory_id, 'purchase_received', ?, inventory.quantity,
+                'purchase_receipt', ?, ?, ?
+              FROM purchase_order_items item
+              JOIN pharmacy_inventory inventory ON inventory.id = item.inventory_id
+              WHERE item.id = ? AND item.purchase_order_id = ?`)
+              .bind(vendorId, totalQuantity, receiptId, `Goods receipt for ${purchase.purchaseNumber}`, actorProfileId,
+                item.id, purchaseOrderId),
     );
   }
   statements.push(
@@ -1129,7 +1552,12 @@ export async function receivePurchaseOrder(input: PurchaseReceiptInput) {
         WHEN NOT EXISTS (SELECT 1 FROM purchase_order_items item
           WHERE item.purchase_order_id = purchase_orders.id
             AND (item.received_quantity < item.quantity OR item.received_free_quantity < item.free_quantity))
-        THEN 'received' ELSE 'partially_received' END,
+        THEN 'received' ELSE 'partially_received' END,${hasGroup3Workflow ? `
+      intake_stage = CASE
+        WHEN NOT EXISTS (SELECT 1 FROM purchase_order_items item
+          WHERE item.purchase_order_id = purchase_orders.id
+            AND (item.received_quantity < item.quantity OR item.received_free_quantity < item.free_quantity))
+        THEN 'received' ELSE 'partially_received' END,` : ""}
       posted_at = CASE WHEN NOT EXISTS (SELECT 1 FROM purchase_order_items item
           WHERE item.purchase_order_id = purchase_orders.id
             AND (item.received_quantity < item.quantity OR item.received_free_quantity < item.free_quantity))

@@ -6,6 +6,7 @@ import { asPositiveInteger, orderNumber } from "../../../lib/money";
 import { hasTableColumn } from "../../../lib/gl-shared";
 import { allocateFefo, calculateGst } from "../../../lib/order-controls";
 import { nextDeliveryStatuses, type DeliveryMethod, type WorkflowRole } from "../../../lib/order-workflow";
+import { detectStockLedgerCapabilities, insertStockLedgerFromInventoryPg } from "../../../lib/stock-ledger";
 import {
   enqueueTransactionalEmailInTransaction,
   prepareTransactionalEmailEnqueueStatement,
@@ -23,6 +24,52 @@ import { requireVendorPermission } from "../../../lib/vendor-access";
 
 const privateResponseHeaders = { "Cache-Control": "private, no-store" };
 
+async function sha256Hex(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizeCheckoutIdempotencyKey(raw: unknown): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length < 8 || trimmed.length > 128) {
+    throw new OrderCheckoutRouteError("Idempotency key must be between 8 and 128 characters", 400);
+  }
+  return trimmed;
+}
+
+type ExistingIdempotentOrderRow = {
+  id: number;
+  orderNumber: string;
+  subtotalPaise: number;
+  taxPaise: number;
+  deliveryFeePaise: number;
+  totalPaise: number;
+  paymentMethod: string;
+  prescriptionStatus: string;
+  reservationExpiresAt: string | null;
+  requestFingerprint: string;
+};
+
+function serializeExistingOrderResponse(row: ExistingIdempotentOrderRow) {
+  return {
+    duplicate: true,
+    order: {
+      id: Number(row.id),
+      orderNumber: row.orderNumber,
+      subtotalPaise: Number(row.subtotalPaise),
+      taxPaise: Number(row.taxPaise),
+      deliveryFeePaise: Number(row.deliveryFeePaise),
+      totalPaise: Number(row.totalPaise),
+      paymentMethod: row.paymentMethod,
+      prescriptionStatus: row.prescriptionStatus,
+      reservationExpiresAt: row.reservationExpiresAt,
+      requiresPrescriptionReview: row.prescriptionStatus === "pending_review",
+    },
+  };
+}
+
 function isPgClient(value: D1Database | DbClient | DbTransaction): value is DbClient | DbTransaction {
   return Boolean(value && typeof value === "object" && "engine" in value && value.engine === "postgres");
 }
@@ -38,7 +85,7 @@ class OrderCheckoutRouteError extends Error {
 
 type OrderItemInput = { inventoryId?: unknown; quantity?: unknown };
 type SelectedOffer = {
-  inventoryId: number; vendorId: number; productId: number; productName: string; prescriptionRequired: number | boolean;
+  inventoryId: number; vendorId: number; branchId?: number | null; productId: number; productName: string; prescriptionRequired: number | boolean;
 };
 type AllocationBatch = {
   inventoryId: number; productId: number; productName: string; batchNumber: string; expiryDate: string;
@@ -224,26 +271,92 @@ export async function POST(request: Request) {
     if (!Number.isInteger(customerAddressId) || customerAddressId < 1) return Response.json({ error: "Select a saved delivery address" }, { status: 400 });
 
     const requestedByInventory = new Map<number, number>();
-    for (const item of items) {
-      const inventoryId = asPositiveInteger(item.inventoryId, "Inventory item", 1000000000);
-      const quantity = asPositiveInteger(item.quantity, "Quantity", 100);
-      requestedByInventory.set(inventoryId, (requestedByInventory.get(inventoryId) ?? 0) + quantity);
+    try {
+      for (const item of items) {
+        const inventoryId = asPositiveInteger(item.inventoryId, "Inventory item", 1000000000);
+        const quantity = asPositiveInteger(item.quantity, "Quantity", 100);
+        requestedByInventory.set(inventoryId, (requestedByInventory.get(inventoryId) ?? 0) + quantity);
+      }
+    } catch (error) {
+      return Response.json(
+        { error: error instanceof Error ? error.message : "Invalid order item payload" },
+        { status: 400 },
+      );
     }
     if ([...requestedByInventory.values()].some((quantity) => quantity > 100)) return Response.json({ error: "A medicine quantity cannot exceed 100 units" }, { status: 400 });
+
+    let idempotencyKey = "";
+    try {
+      idempotencyKey = normalizeCheckoutIdempotencyKey(
+        body.idempotencyKey ?? request.headers.get("idempotency-key") ?? "",
+      );
+    } catch (error) {
+      if (error instanceof OrderCheckoutRouteError) {
+        return Response.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
+    }
+    const requestFingerprint = idempotencyKey
+      ? await sha256Hex(JSON.stringify({
+          customerProfileId: profile.id,
+          customerAddressId,
+          deliveryMethod,
+          paymentMethod,
+          placeOfSupplyStateCode,
+          prescriptionId: body.prescriptionId ?? null,
+          refillReminderId: body.refillReminderId ?? null,
+          branchId: body.branchId ?? null,
+          items: [...requestedByInventory.entries()].sort((a, b) => a[0] - b[0]),
+        }))
+      : "";
 
     const outcome = await withDomainDb(async (conn) => {
       await releaseExpiredReservations(conn);
 
       if (isPgClient(conn)) {
         const pgOperationalVendor = currentOperationalVendorPredicate("v", { dialect: "postgres" });
-        const [hasReservedFree, hasOrderItemAlloc, hasReservationAlloc] = await Promise.all([
+        const requestedBranchId = body.branchId !== undefined && body.branchId !== null && String(body.branchId).trim() !== ""
+          ? Number(body.branchId)
+          : null;
+        if (requestedBranchId !== null && (!Number.isInteger(requestedBranchId) || requestedBranchId < 1)) {
+          return Response.json({ error: "Selected branchId is invalid" }, { status: 400 });
+        }
+        const [hasReservedFree, hasOrderItemAlloc, hasReservationAlloc, hasOrderBranch, hasOrderIdempotency, hasPrescriptionBranch, ledgerCaps] = await Promise.all([
           hasTableColumn(conn, "pharmacy_inventory", "reserved_free_quantity"),
           hasTableColumn(conn, "order_items", "paid_quantity"),
           hasTableColumn(conn, "inventory_reservations", "paid_quantity"),
+          hasTableColumn(conn, "orders", "branch_id"),
+          hasTableColumn(conn, "orders", "idempotency_key"),
+          hasTableColumn(conn, "prescriptions", "branch_id"),
+          detectStockLedgerCapabilities(conn),
         ]);
+
+        const lookupPgDuplicate = async (tx: DbClient | DbTransaction) => {
+          if (!idempotencyKey || !hasOrderIdempotency) return null;
+          const existing = await tx.queryOne<ExistingIdempotentOrderRow>(
+            `
+              SELECT id, order_number AS "orderNumber", subtotal_paise AS "subtotalPaise",
+                tax_paise AS "taxPaise", delivery_fee_paise AS "deliveryFeePaise", total_paise AS "totalPaise",
+                payment_method AS "paymentMethod", prescription_status AS "prescriptionStatus",
+                reservation_expires_at::text AS "reservationExpiresAt",
+                COALESCE(request_fingerprint, '') AS "requestFingerprint"
+              FROM orders
+              WHERE customer_profile_id = $1 AND idempotency_key = $2
+              LIMIT 1
+            `,
+            [profile.id, idempotencyKey],
+          );
+          if (!existing) return null;
+          if (existing.requestFingerprint !== requestFingerprint) {
+            throw new OrderCheckoutRouteError("Idempotency-Key was already used for a different order request", 409);
+          }
+          return serializeExistingOrderResponse(existing);
+        };
 
         try {
           return await (conn as DbClient).transaction(async (tx) => {
+            const duplicateResponse = await lookupPgDuplicate(tx);
+            if (duplicateResponse) return duplicateResponse;
             const customerAddress = await tx.queryOne<{
               id: number; address: string; latitude: string; longitude: string;
             }>(
@@ -256,7 +369,7 @@ export async function POST(request: Request) {
 
             const selectedRes = await tx.query<SelectedOffer>(
               `
-                SELECT i.id AS "inventoryId", i.vendor_id AS "vendorId", i.product_id AS "productId",
+                SELECT i.id AS "inventoryId", i.vendor_id AS "vendorId", i.branch_id AS "branchId", i.product_id AS "productId",
                   p.name AS "productName", p.prescription_required AS "prescriptionRequired"
                 FROM pharmacy_inventory i
                 JOIN products p ON p.id = i.product_id
@@ -278,6 +391,38 @@ export async function POST(request: Request) {
             if (selected.some((row) => row.vendorId !== vendorId)) {
               throw new OrderCheckoutRouteError("Place separate orders for different pharmacies", 400);
             }
+            const itemBranchIds = [
+              ...new Set(
+                selected
+                  .map((row) => (row.branchId !== null && row.branchId !== undefined ? Number(row.branchId) : null))
+                  .filter((id): id is number => id !== null),
+              ),
+            ];
+            if (itemBranchIds.length > 1) {
+              throw new OrderCheckoutRouteError("Place separate orders for items from different pharmacy branches", 400);
+            }
+            if (requestedBranchId !== null) {
+              const validBranch = await tx.queryOne<{ id: number }>(
+                `SELECT id FROM vendor_branches WHERE id = $1 AND vendor_id = $2 AND status = 'active' LIMIT 1`,
+                [requestedBranchId, vendorId],
+              );
+              if (!validBranch) {
+                throw new OrderCheckoutRouteError("The selected pharmacy branch was not found or is inactive", 404);
+              }
+              if (itemBranchIds.length === 1 && itemBranchIds[0] !== requestedBranchId) {
+                throw new OrderCheckoutRouteError("Selected medicines belong to another pharmacy branch", 400);
+              }
+            }
+            const defaultBranch = hasOrderBranch
+              ? await tx.queryOne<{ id: number }>(
+                  `SELECT id FROM vendor_branches WHERE vendor_id = $1 AND status = 'active' ORDER BY is_default DESC, id ASC LIMIT 1`,
+                  [vendorId],
+                )
+              : null;
+            const resolvedBranchId: number | null = requestedBranchId ?? itemBranchIds[0] ?? (defaultBranch ? Number(defaultBranch.id) : null);
+            const isResolvedDefaultBranch = Boolean(defaultBranch && resolvedBranchId !== null && Number(defaultBranch.id) === resolvedBranchId);
+            const hasAnyNullSelectedItem = selected.some((row) => row.branchId === null || row.branchId === undefined);
+            const allowNullBranchFallback = isResolvedDefaultBranch || (hasAnyNullSelectedItem && requestedBranchId === null);
 
             const productRequests = new Map<number, { productName: string; quantity: number; prescriptionRequired: boolean }>();
             for (const item of selected) {
@@ -416,6 +561,7 @@ export async function POST(request: Request) {
                 FROM pharmacy_inventory i
                 JOIN products p ON p.id = i.product_id
                 WHERE i.vendor_id = $1 AND i.product_id = ANY($2::bigint[])
+                  AND ($3::bigint IS NULL OR ${allowNullBranchFallback ? "COALESCE(i.branch_id, $3) = $3" : "i.branch_id = $3"})
                   AND i.active = TRUE AND p.active = TRUE
                   AND i.quarantine_status = 'available' AND i.expiry_date IS NOT NULL
                   AND i.cold_chain_status IN ('not_applicable', 'within_range')
@@ -424,7 +570,7 @@ export async function POST(request: Request) {
                 ORDER BY i.id ASC
                 FOR UPDATE OF i
               `,
-              [vendorId, [...productRequests.keys()]],
+              [vendorId, [...productRequests.keys()], resolvedBranchId],
             );
 
             const batchesByProduct = new Map<number, AllocationBatch[]>();
@@ -481,14 +627,14 @@ export async function POST(request: Request) {
             const savedOrder = await tx.queryOne<{ id: number }>(
               `
                 INSERT INTO orders (
-                  order_number, customer_profile_id, vendor_id, prescription_id,
+                  order_number, customer_profile_id, vendor_id, ${hasOrderBranch ? "branch_id, " : ""}${hasOrderIdempotency ? "idempotency_key, request_fingerprint, " : ""}prescription_id,
                   subtotal_paise, tax_paise, delivery_fee_paise, total_paise,
                   payment_method, payment_status, delivery_method, order_status,
                   delivery_status, prescription_status, place_of_supply_state_code,
                   customer_name, customer_phone, delivery_address, latitude, longitude,
                   inventory_status, reservation_expires_at
                 )
-                SELECT $1, $2, $3, $4,
+                SELECT $1, $2, $3, ${hasOrderBranch ? `$${23}::bigint, ` : ""}${hasOrderIdempotency ? `$${hasOrderBranch ? 24 : 23}, $${hasOrderBranch ? 25 : 24}, ` : ""}$4,
                   $5, $6, $7, $8,
                   $9, $10, $11, $12,
                   $13, $14, $15,
@@ -535,6 +681,8 @@ export async function POST(request: Request) {
                 longitude,
                 paymentMethod === "online" ? "reserved" : "committed",
                 reservationExpiry,
+                ...(hasOrderBranch ? [resolvedBranchId] : []),
+                ...(hasOrderIdempotency ? [idempotencyKey, requestFingerprint] : []),
               ],
             );
             if (!savedOrder) {
@@ -620,9 +768,25 @@ export async function POST(request: Request) {
                   expiresAt: reservationExpiry!,
                   trackPaidFree: hasReservationAlloc && hasOrderItemAlloc,
                 });
+                if (ledgerCaps.hasGroup2Snapshots) {
+                  await insertStockLedgerFromInventoryPg(tx, {
+                    vendorId,
+                    inventoryId: line.inventoryId,
+                    branchId: resolvedBranchId,
+                    productId: line.productId,
+                    batchNumber: line.batchNumber,
+                    movementType: "order_reserve",
+                    physicalDelta: 0,
+                    reservedDelta: line.allocatedQuantity,
+                    referenceType: "order",
+                    referenceId: savedOrder.id,
+                    reason: "Online order stock reservation",
+                    actorProfileId: profile.id,
+                  });
+                }
               } else {
                 const updatedBatch = hasReservedFree
-                  ? await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
+                  ? await tx.queryOne<{ quantity: number; reservedQuantity: number; branchId: number | null; batchNumber: string }>(
                       `
                         UPDATE pharmacy_inventory
                         SET free_quantity = GREATEST(0, free_quantity - $1),
@@ -633,11 +797,11 @@ export async function POST(request: Request) {
                           AND (quantity - reserved_quantity) >= $2
                           AND (free_quantity - reserved_free_quantity) >= $1
                           AND ((quantity - free_quantity) - (reserved_quantity - reserved_free_quantity)) >= $4
-                        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
+                        RETURNING quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
                       `,
                       [line.freeQuantityAllocated, line.allocatedQuantity, line.inventoryId, line.paidQuantity],
                     )
-                  : await tx.queryOne<{ quantity: number; branchId: number | null; batchNumber: string }>(
+                  : await tx.queryOne<{ quantity: number; reservedQuantity: number; branchId: number | null; batchNumber: string }>(
                       `
                         UPDATE pharmacy_inventory
                         SET free_quantity = GREATEST(0, free_quantity - GREATEST(0, $1 - GREATEST(quantity - free_quantity, 0))),
@@ -646,23 +810,42 @@ export async function POST(request: Request) {
                         WHERE id = $2 AND active = TRUE AND quarantine_status = 'available'
                           AND expiry_date IS NOT NULL AND expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
                           AND (quantity - reserved_quantity) >= $1
-                        RETURNING quantity, branch_id AS "branchId", batch_number AS "batchNumber"
+                        RETURNING quantity, reserved_quantity AS "reservedQuantity", branch_id AS "branchId", batch_number AS "batchNumber"
                       `,
                       [line.allocatedQuantity, line.inventoryId],
                     );
                 if (!updatedBatch) {
                   throw new OrderCheckoutRouteError("Stock changed while the order was being placed. Refresh and try again.", 409);
                 }
-                await tx.execute(
-                  `
-                    INSERT INTO stock_ledger (
-                      vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-                      batch_number, reference_type, reference_id, reason, actor_profile_id
-                    )
-                    VALUES ($1, $2, $3, 'online_sale', $4, $5, $6, $7, 'order', $8, 'Atomic FEFO allocation', $9)
-                  `,
-                  [vendorId, updatedBatch.branchId, line.inventoryId, updatedBatch.quantity + line.allocatedQuantity, -line.allocatedQuantity, updatedBatch.quantity, updatedBatch.batchNumber, savedOrder.id, profile.id],
-                );
+                if (ledgerCaps.hasGroup2Snapshots) {
+                  await insertStockLedgerFromInventoryPg(tx, {
+                    vendorId,
+                    inventoryId: line.inventoryId,
+                    branchId: updatedBatch.branchId,
+                    productId: line.productId,
+                    batchNumber: updatedBatch.batchNumber,
+                    movementType: "online_sale",
+                    physicalDelta: -line.allocatedQuantity,
+                    reservedDelta: 0,
+                    referenceType: "order",
+                    referenceId: savedOrder.id,
+                    reason: "Atomic FEFO allocation",
+                    actorProfileId: profile.id,
+                    physicalAfter: updatedBatch.quantity,
+                    reservedAfter: updatedBatch.reservedQuantity,
+                  });
+                } else {
+                  await tx.execute(
+                    `
+                      INSERT INTO stock_ledger (
+                        vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                        batch_number, reference_type, reference_id, reason, actor_profile_id
+                      )
+                      VALUES ($1, $2, $3, 'online_sale', $4, $5, $6, $7, 'order', $8, 'Atomic FEFO allocation', $9)
+                    `,
+                    [vendorId, updatedBatch.branchId, line.inventoryId, updatedBatch.quantity + line.allocatedQuantity, -line.allocatedQuantity, updatedBatch.quantity, updatedBatch.batchNumber, savedOrder.id, profile.id],
+                  );
+                }
               }
             }
 
@@ -684,6 +867,13 @@ export async function POST(request: Request) {
               payload: { orderNumber: number, totalPaise, taxPaise },
               dedupeKey: `order_placed:${number}`,
             });
+
+            if (prescriptionId !== null && resolvedBranchId !== null && hasPrescriptionBranch) {
+              await tx.execute(
+                `UPDATE prescriptions SET branch_id = COALESCE(branch_id, $1) WHERE id = $2`,
+                [resolvedBranchId, prescriptionId],
+              );
+            }
 
             if (refillReminderId) {
               const refillUpdated = await tx.queryOne<{ id: number }>(
@@ -750,6 +940,16 @@ export async function POST(request: Request) {
           if (error instanceof OrderCheckoutRouteError) {
             return Response.json({ error: error.message }, { status: error.status });
           }
+          if (idempotencyKey && hasOrderIdempotency) {
+            try {
+              const dup = await lookupPgDuplicate(conn);
+              if (dup) return dup;
+            } catch (dupError) {
+              if (dupError instanceof OrderCheckoutRouteError) {
+                return Response.json({ error: dupError.message }, { status: dupError.status });
+              }
+            }
+          }
           const message = error instanceof Error ? error.message : "";
           if (/stock_unavailable|fefo_violation|expired_stock|quarantined_stock|reservation_stock_unavailable|inventory_allocation_bounds_invalid/i.test(message)) {
             return Response.json({ error: "Stock changed while the order was being placed. Refresh and try again." }, { status: 409 });
@@ -759,6 +959,37 @@ export async function POST(request: Request) {
       }
 
       const db = conn as D1Database;
+      const requestedBranchId = body.branchId !== undefined && body.branchId !== null && String(body.branchId).trim() !== ""
+        ? Number(body.branchId)
+        : null;
+      if (requestedBranchId !== null && (!Number.isInteger(requestedBranchId) || requestedBranchId < 1)) {
+        return Response.json({ error: "Selected branchId is invalid" }, { status: 400 });
+      }
+      const [hasOrderBranch, hasInventoryBranch, hasOrderIdempotency, hasPrescriptionBranch, ledgerCaps] = await Promise.all([
+        hasTableColumn(db, "orders", "branch_id"),
+        hasTableColumn(db, "pharmacy_inventory", "branch_id"),
+        hasTableColumn(db, "orders", "idempotency_key"),
+        hasTableColumn(db, "prescriptions", "branch_id"),
+        detectStockLedgerCapabilities(db),
+      ]);
+      const lookupD1Duplicate = async () => {
+        if (!idempotencyKey || !hasOrderIdempotency) return null;
+        const existing = await db.prepare(`
+          SELECT id, order_number AS orderNumber, subtotal_paise AS subtotalPaise,
+            tax_paise AS taxPaise, delivery_fee_paise AS deliveryFeePaise, total_paise AS totalPaise,
+            payment_method AS paymentMethod, prescription_status AS prescriptionStatus,
+            reservation_expires_at AS reservationExpiresAt,
+            COALESCE(request_fingerprint, '') AS requestFingerprint
+          FROM orders WHERE customer_profile_id = ? AND idempotency_key = ? LIMIT 1
+        `).bind(profile.id, idempotencyKey).first<ExistingIdempotentOrderRow>();
+        if (!existing) return null;
+        if (existing.requestFingerprint !== requestFingerprint) {
+          return Response.json({ error: "Idempotency-Key was already used for a different order request" }, { status: 409 });
+        }
+        return serializeExistingOrderResponse(existing);
+      };
+      const initialDuplicate = await lookupD1Duplicate();
+      if (initialDuplicate) return initialDuplicate;
       const operationalVendor = currentOperationalVendorPredicate("v");
       const customerAddress = await db.prepare(`SELECT id,address,latitude,longitude FROM customer_addresses
         WHERE id=? AND profile_id=? LIMIT 1`).bind(customerAddressId, profile.id).first<{
@@ -768,8 +999,8 @@ export async function POST(request: Request) {
       const selected: Array<SelectedOffer & { requestedQuantity: number }> = [];
       for (const [inventoryId, requestedQuantity] of requestedByInventory) {
         const row = await db.prepare(`
-          SELECT i.id AS inventoryId, i.vendor_id AS vendorId, i.product_id AS productId,
-            p.name AS productName, p.prescription_required AS prescriptionRequired
+          SELECT i.id AS inventoryId, i.vendor_id AS vendorId, ${hasInventoryBranch ? "i.branch_id" : "NULL"} AS branchId,
+            i.product_id AS productId, p.name AS productName, p.prescription_required AS prescriptionRequired
           FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
           JOIN vendors v ON v.id = i.vendor_id
           WHERE i.id = ? AND p.active = 1 AND ${operationalVendor} LIMIT 1
@@ -779,6 +1010,38 @@ export async function POST(request: Request) {
       }
       const vendorId = selected[0].vendorId;
       if (selected.some((row) => row.vendorId !== vendorId)) return Response.json({ error: "Place separate orders for different pharmacies" }, { status: 400 });
+      const itemBranchIds = [
+        ...new Set(
+          selected
+            .map((row) => (row.branchId !== null && row.branchId !== undefined ? Number(row.branchId) : null))
+            .filter((id): id is number => id !== null),
+        ),
+      ];
+      if (itemBranchIds.length > 1) {
+        return Response.json({ error: "Place separate orders for items from different pharmacy branches" }, { status: 400 });
+      }
+      if (requestedBranchId !== null) {
+        const validBranch = await db
+          .prepare(`SELECT id FROM vendor_branches WHERE id = ? AND vendor_id = ? AND status = 'active' LIMIT 1`)
+          .bind(requestedBranchId, vendorId)
+          .first<{ id: number }>();
+        if (!validBranch) {
+          return Response.json({ error: "The selected pharmacy branch was not found or is inactive" }, { status: 404 });
+        }
+        if (itemBranchIds.length === 1 && itemBranchIds[0] !== requestedBranchId) {
+          return Response.json({ error: "Selected medicines belong to another pharmacy branch" }, { status: 400 });
+        }
+      }
+      const defaultBranch = hasOrderBranch
+        ? await db
+            .prepare(`SELECT id FROM vendor_branches WHERE vendor_id = ? AND status = 'active' ORDER BY is_default DESC, id ASC LIMIT 1`)
+            .bind(vendorId)
+            .first<{ id: number }>()
+        : null;
+      const resolvedBranchId: number | null = requestedBranchId ?? itemBranchIds[0] ?? (defaultBranch ? Number(defaultBranch.id) : null);
+      const isResolvedDefaultBranch = Boolean(defaultBranch && resolvedBranchId !== null && Number(defaultBranch.id) === resolvedBranchId);
+      const hasAnyNullSelectedItem = selected.some((row) => row.branchId === null || row.branchId === undefined);
+      const allowNullBranchFallback = isResolvedDefaultBranch || (hasAnyNullSelectedItem && requestedBranchId === null);
 
       const productRequests = new Map<number, { productName: string; quantity: number; prescriptionRequired: boolean }>();
       for (const item of selected) {
@@ -828,6 +1091,12 @@ export async function POST(request: Request) {
 
       const allocationBatches: Array<AllocationBatch & { allocatedQuantity: number }> = [];
       for (const [productId, productRequest] of productRequests) {
+        const branchClause = resolvedBranchId !== null
+          ? (allowNullBranchFallback ? " AND COALESCE(i.branch_id, ?) = ?" : " AND i.branch_id = ?")
+          : "";
+        const branchBinds = resolvedBranchId !== null
+          ? (allowNullBranchFallback ? [resolvedBranchId, resolvedBranchId] : [resolvedBranchId])
+          : [];
         const batches = await db.prepare(`
           SELECT i.id AS inventoryId, i.product_id AS productId, p.name AS productName,
             i.batch_number AS batchNumber, i.expiry_date AS expiryDate, i.sale_price_paise AS salePricePaise,
@@ -837,12 +1106,12 @@ export async function POST(request: Request) {
             i.quantity, COALESCE(i.free_quantity, 0) AS freeQuantity,
             ${hasReservedFree ? "COALESCE(i.reserved_free_quantity, 0)" : "0"} AS reservedFreeQuantity
           FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
-          WHERE i.vendor_id = ? AND i.product_id = ? AND i.active = 1 AND p.active = 1
+          WHERE i.vendor_id = ? AND i.product_id = ?${branchClause} AND i.active = 1 AND p.active = 1
             AND i.quarantine_status = 'available' AND i.expiry_date IS NOT NULL
             AND i.cold_chain_status IN ('not_applicable','within_range')
             AND date(i.expiry_date) >= date('now') AND (i.quantity - i.reserved_quantity) > 0
           ORDER BY date(i.expiry_date), i.id
-        `).bind(vendorId, productId).all<AllocationBatch>();
+        `).bind(vendorId, productId, ...branchBinds).all<AllocationBatch>();
         try {
           allocationBatches.push(...allocateFefo(productRequest.quantity, batches.results));
         } catch {
@@ -922,26 +1191,38 @@ export async function POST(request: Request) {
 
       const number = orderNumber();
       const reservationExpiry = paymentMethod === "online" ? reservationExpiresAt() : null;
+      const orderInsertCols = [
+        "order_number", "customer_profile_id", "vendor_id",
+        ...(hasOrderBranch ? ["branch_id"] : []),
+        ...(hasOrderIdempotency ? ["idempotency_key", "request_fingerprint"] : []),
+        "prescription_id", "subtotal_paise", "tax_paise",
+        "delivery_fee_paise", "total_paise", "payment_method", "payment_status", "delivery_method", "order_status",
+        "delivery_status", "prescription_status", "place_of_supply_state_code", "customer_name", "customer_phone",
+        "delivery_address", "latitude", "longitude", "inventory_status", "reservation_expires_at",
+      ];
+      const orderInsertBinds = [
+        number, profile.id, vendorId,
+        ...(hasOrderBranch ? [resolvedBranchId] : []),
+        ...(hasOrderIdempotency ? [idempotencyKey, requestFingerprint] : []),
+        prescriptionId, subtotalPaise, taxPaise, deliveryFeePaise, totalPaise,
+        paymentMethod, paymentMethod === "cod" ? "cod_due" : "pending", deliveryMethod,
+        prescriptionStatus === "pending_review" ? "awaiting_prescription_review" : paymentMethod === "online" ? "awaiting_payment" : "placed",
+        prescriptionStatus === "pending_review" ? "pharmacist_review" : "awaiting_confirmation", prescriptionStatus,
+        placeOfSupplyStateCode, customerName, customerPhone, deliveryAddress, latitude, longitude,
+        paymentMethod === "online" ? "reserved" : "committed", reservationExpiry,
+        vendorId, prescriptionId, prescriptionId, profile.id, vendorId,
+      ];
       const statements = [
-        db.prepare(`INSERT INTO orders (order_number, customer_profile_id, vendor_id, prescription_id, subtotal_paise, tax_paise,
-          delivery_fee_paise, total_paise, payment_method, payment_status, delivery_method, order_status,
-          delivery_status, prescription_status, place_of_supply_state_code, customer_name, customer_phone,
-          delivery_address, latitude, longitude, inventory_status, reservation_expires_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-          FROM vendors checkout_vendor
-          WHERE checkout_vendor.id = ? AND ${currentOperationalVendorPredicate("checkout_vendor")}
-            AND (? IS NULL OR EXISTS (SELECT 1 FROM prescriptions eligible_prescription
-            WHERE eligible_prescription.id=? AND eligible_prescription.customer_profile_id=?
-              AND eligible_prescription.vendor_id=? AND eligible_prescription.status IN ('uploaded','approved')
-              AND NOT EXISTS (SELECT 1 FROM orders used_order
-                WHERE used_order.prescription_id=eligible_prescription.id)))`)
-          .bind(number, profile.id, vendorId, prescriptionId, subtotalPaise, taxPaise, deliveryFeePaise, totalPaise,
-            paymentMethod, paymentMethod === "cod" ? "cod_due" : "pending", deliveryMethod,
-            prescriptionStatus === "pending_review" ? "awaiting_prescription_review" : paymentMethod === "online" ? "awaiting_payment" : "placed",
-            prescriptionStatus === "pending_review" ? "pharmacist_review" : "awaiting_confirmation", prescriptionStatus,
-            placeOfSupplyStateCode, customerName, customerPhone, deliveryAddress, latitude, longitude,
-            paymentMethod === "online" ? "reserved" : "committed", reservationExpiry,
-            vendorId, prescriptionId, prescriptionId, profile.id, vendorId),
+        db.prepare(`INSERT INTO orders (${orderInsertCols.join(", ")})
+            SELECT ${orderInsertCols.map(() => "?").join(", ")}
+            FROM vendors checkout_vendor
+            WHERE checkout_vendor.id = ? AND ${currentOperationalVendorPredicate("checkout_vendor")}
+              AND (? IS NULL OR EXISTS (SELECT 1 FROM prescriptions eligible_prescription
+              WHERE eligible_prescription.id=? AND eligible_prescription.customer_profile_id=?
+                AND eligible_prescription.vendor_id=? AND eligible_prescription.status IN ('uploaded','approved')
+                AND NOT EXISTS (SELECT 1 FROM orders used_order
+                  WHERE used_order.prescription_id=eligible_prescription.id)))`)
+          .bind(...orderInsertBinds),
         ...allocatedLines.flatMap((line) => {
           const lineStatements = [
             hasOrderItemAlloc
@@ -967,6 +1248,22 @@ export async function POST(request: Request) {
               expiresAt: reservationExpiry!,
               trackPaidFree: hasReservationAlloc && hasOrderItemAlloc,
             }));
+            if (ledgerCaps.hasGroup2Snapshots) {
+              lineStatements.push(
+                db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, product_id, movement_type,
+                  quantity_before, quantity_delta, balance_after,
+                  physical_before, physical_after, reserved_before, reserved_after, available_before, available_after,
+                  batch_number, reference_type, reference_id, reason, actor_profile_id)
+                  SELECT i.vendor_id, COALESCE(i.branch_id, o.branch_id), i.id, i.product_id, 'order_reserve',
+                    i.quantity, 0, i.quantity,
+                    i.quantity, i.quantity,
+                    i.reserved_quantity - ?, i.reserved_quantity,
+                    i.quantity - (i.reserved_quantity - ?), i.quantity - i.reserved_quantity,
+                    i.batch_number, 'order', o.id, 'Online order stock reservation', o.customer_profile_id
+                  FROM pharmacy_inventory i JOIN orders o ON o.order_number = ? WHERE i.id = ?`)
+                  .bind(line.allocatedQuantity, line.allocatedQuantity, number, line.inventoryId),
+              );
+            }
           } else {
             lineStatements.push(
               hasReservedFree
@@ -991,11 +1288,24 @@ export async function POST(request: Request) {
                   AND (quantity - reserved_quantity) >= ?
                   AND EXISTS (SELECT 1 FROM orders placed_order WHERE placed_order.order_number=?)`)
                     .bind(line.allocatedQuantity, line.allocatedQuantity, line.inventoryId, line.allocatedQuantity, number),
-              db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
-            batch_number, reference_type, reference_id, reason, actor_profile_id)
-            SELECT i.vendor_id, i.branch_id, i.id, 'online_sale', i.quantity - ?, ?, i.quantity, i.batch_number, 'order', o.id, 'Atomic FEFO allocation', o.customer_profile_id
-            FROM pharmacy_inventory i JOIN orders o ON o.order_number = ? WHERE i.id = ?`)
-                .bind(-line.allocatedQuantity, -line.allocatedQuantity, number, line.inventoryId),
+              ledgerCaps.hasGroup2Snapshots
+                ? db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, product_id, movement_type,
+                    quantity_before, quantity_delta, balance_after,
+                    physical_before, physical_after, reserved_before, reserved_after, available_before, available_after,
+                    batch_number, reference_type, reference_id, reason, actor_profile_id)
+                    SELECT i.vendor_id, i.branch_id, i.id, i.product_id, 'online_sale',
+                      i.quantity + ?, ?, i.quantity,
+                      i.quantity + ?, i.quantity,
+                      i.reserved_quantity, i.reserved_quantity,
+                      (i.quantity + ?) - i.reserved_quantity, i.quantity - i.reserved_quantity,
+                      i.batch_number, 'order', o.id, 'Atomic FEFO allocation', o.customer_profile_id
+                    FROM pharmacy_inventory i JOIN orders o ON o.order_number = ? WHERE i.id = ?`)
+                    .bind(line.allocatedQuantity, -line.allocatedQuantity, line.allocatedQuantity, line.allocatedQuantity, number, line.inventoryId)
+                : db.prepare(`INSERT INTO stock_ledger (vendor_id, branch_id, inventory_id, movement_type, quantity_before, quantity_delta, balance_after,
+                    batch_number, reference_type, reference_id, reason, actor_profile_id)
+                    SELECT i.vendor_id, i.branch_id, i.id, 'online_sale', i.quantity - ?, ?, i.quantity, i.batch_number, 'order', o.id, 'Atomic FEFO allocation', o.customer_profile_id
+                    FROM pharmacy_inventory i JOIN orders o ON o.order_number = ? WHERE i.id = ?`)
+                    .bind(-line.allocatedQuantity, -line.allocatedQuantity, number, line.inventoryId),
             );
           }
           return lineStatements;
@@ -1012,6 +1322,13 @@ export async function POST(request: Request) {
         dedupeKey: `order_placed:${number}`,
         whenPreviousStatementChanged: true,
       }));
+      if (prescriptionId !== null && resolvedBranchId !== null && hasPrescriptionBranch) {
+        statements.push(
+          db.prepare(`UPDATE prescriptions SET branch_id = COALESCE(branch_id, ?) WHERE id = ?
+            AND EXISTS (SELECT 1 FROM orders placed_order WHERE placed_order.order_number = ?)`)
+            .bind(resolvedBranchId, prescriptionId, number),
+        );
+      }
       if (refillReminderId) {
         statements.push(db.prepare(`UPDATE refill_reminders SET status = 'completed', repeat_order_id =
           (SELECT id FROM orders WHERE order_number = ?), snoozed_until = NULL, updated_at = CURRENT_TIMESTAMP
@@ -1023,6 +1340,10 @@ export async function POST(request: Request) {
         await db.batch(statements);
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
+        if (/orders_customer_idempotency_uidx|UNIQUE constraint failed: orders\.customer_profile_id, orders\.idempotency_key/i.test(message)) {
+          const dup = await lookupD1Duplicate();
+          if (dup) return dup;
+        }
         if (/stock_unavailable|fefo_violation|expired_stock|quarantined_stock|reservation_stock_unavailable|inventory_allocation_bounds_invalid/i.test(message)) {
           return Response.json({ error: "Stock changed while the order was being placed. Refresh and try again." }, { status: 409 });
         }
@@ -1036,7 +1357,7 @@ export async function POST(request: Request) {
     });
 
     if (outcome instanceof Response) return outcome;
-    return Response.json(outcome, { status: 201 });
+    return Response.json(outcome, { status: "duplicate" in outcome && outcome.duplicate ? 200 : 201 });
   } catch (error) {
     return errorResponse(error);
   }
