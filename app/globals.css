@@ -557,10 +557,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .requirements-sidebar .back-marketplace svg { transform: none; }
 
 .vendor-sidebar { background: var(--ink); border-right-color: var(--ink); }
-.vendor-sidebar .portal-role-card { margin-top: 4px; border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.06); }
-.vendor-sidebar .portal-role-card > span { background: var(--teal); }
-.vendor-sidebar .portal-role-card small { color: rgba(255,255,255,.55); }
-.vendor-sidebar .portal-role-card strong { color: #fff; }
+.vendor-sidebar .requirements-nav { margin-top: 4px; }
 .vendor-sidebar .requirements-nav button { color: rgba(255,255,255,.62); }
 .vendor-sidebar .requirements-nav button:hover { color: #fff; background: rgba(255,255,255,.08); }
 .vendor-sidebar .requirements-nav button.active { color: #fff; background: var(--teal); }
