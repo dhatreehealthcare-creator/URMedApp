@@ -557,7 +557,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .requirements-sidebar .back-marketplace svg { transform: none; }
 
 .vendor-sidebar { background: var(--ink); border-right-color: var(--ink); }
-.vendor-sidebar .portal-role-card { border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.06); }
+.vendor-sidebar .portal-role-card { margin-top: 4px; border-color: rgba(255,255,255,.14); background: rgba(255,255,255,.06); }
 .vendor-sidebar .portal-role-card > span { background: var(--teal); }
 .vendor-sidebar .portal-role-card small { color: rgba(255,255,255,.55); }
 .vendor-sidebar .portal-role-card strong { color: #fff; }
@@ -581,11 +581,12 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
   justify-content: flex-start;
   gap: 18px;
   min-height: 60px;
-  background: rgba(255,255,255,.94);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(15, 83, 73, .1);
+  background: #eef2f6;
+  border-bottom: 1px solid #dde6ec;
 }
-.protected-route-vendor .protected-session-heading { flex: 0 0 auto; margin: 0; padding-right: 18px; border-right: 1px solid #e3eae8; }
+.protected-route-vendor .protected-session-heading { flex: 0 0 auto; display: flex; align-items: center; gap: 16px; margin: 0; padding-right: 18px; border-right: 1px solid #d7e0e6; }
+.protected-route-vendor .protected-session-brand { display: inline-flex; align-items: center; }
+.protected-route-vendor .protected-session-brand .brand-logo { width: 112px; }
 .protected-route-vendor .auth-live-card {
   flex: 1;
   display: flex;

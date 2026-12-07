@@ -5,6 +5,7 @@ import { ArrowLeft, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { isRoleSessionAuthorized, isWorkspaceRoleAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
 import { AuthPanel } from "./auth-panel";
+import { BrandLogo } from "./brand-logo";
 import { DeliveryOperationsCenter } from "./operations-centers";
 import { RequirementsPortal } from "./requirements-portal";
 import { VendorSetup } from "./vendor-setup";
@@ -28,6 +29,7 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   const sessionSection = (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
       <div className="protected-session-heading">
+        {role === "vendor" && <Link className="protected-session-brand" href="/" aria-label="Medby home"><BrandLogo /></Link>}
         <Link href="/"><ArrowLeft size={16} /> Marketplace</Link>
         {!sessionAuthorized && <div><span><ShieldCheck size={18} /></span><div><small>PROTECTED WORKSPACE</small><h1>{workspaceLabels[role]}</h1><p>Sign in with an active {role} account. Other account roles cannot open this workspace.</p></div></div>}
         {sessionAuthorized && role === "vendor" && !authorized && <div><span><ShieldCheck size={18} /></span><div><small>RESTRICTED ONBOARDING</small><h1>Complete vendor verification</h1><p>{profile?.vendorAccessStatus === "review_pending" ? "Your verified registration is under administrator review. Pharmacy operations remain locked until approval." : "Verify both identity factors and submit the pharmacy registration before operational access is enabled."}</p></div></div>}
