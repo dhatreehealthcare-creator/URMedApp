@@ -168,7 +168,7 @@ export function AdminOperationalReports() {
           <label><span>Max fee (₹)</span><input max="1000000" min="0" onChange={(event) => setMaxFeeRupees(event.target.value)} step="0.01" type="number" value={maxFeeRupees}/></label>
         </>}
       </div>
-      {data && <div className={styles.metrics}>{Object.entries(data.summary).slice(0, 6).map(([key, value]) => <article key={key}><small>{key.replaceAll(/([A-Z])/g, " $1")}</small><strong>{key.endsWith("Paise") ? money(Number(value ?? 0)) : number(value)}</strong></article>)}</div>}
+      {data && <div className={styles.metrics}>{Object.entries(data.summary).slice(0, 6).map(([key, value]) => <article key={key}><small>{key.replace(/Paise$/, "").replaceAll(/([A-Z])/g, " $1").replace(/\bSla\b/g, "SLA").replace(/\bCod\b/g, "COD").trim()}</small><strong>{key.endsWith("Paise") ? money(Number(value ?? 0)) : number(value)}</strong></article>)}</div>}
       {data?.distanceBasis === "straight_line_estimate" && <div className={styles.note}>Distance is an approximate straight-line distance between stored origin and destination points. SLA uses the selected target and is not a contractual routing metric.</div>}
       <div className={styles.tableWrap}><table><thead><tr>{columns[report].map(([, label]) => <th key={label}>{label}</th>)}</tr></thead><tbody>
         {!loading && !data?.rows.length && <tr><td colSpan={columns[report].length}>No records matched these filters.</td></tr>}

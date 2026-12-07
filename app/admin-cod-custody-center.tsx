@@ -416,7 +416,7 @@ export function AdminCodCustodyCenter() {
             <span className="portal-kicker">FINANCE & COD RECONCILIATION (STAGE 2C.2D)</span>
             <h2>Rider custody, deposit verification & discrepancy ledger</h2>
             <p>
-              Account `1120` clears strictly upon Admin bank/cash verification. Excess deposits (`Verified &gt; Allocated`) are blocked with `409`; shortages remain in `1120` until recovered or Admin-written-off (`5320`).
+              Account 1120 clears strictly upon Admin bank/cash verification. Excess deposits (Verified &gt; Allocated) are blocked with HTTP 409; shortages remain in 1120 until recovered or Admin-written-off (5320).
             </p>
           </div>
           <button className="portal-outline" disabled={loading || busy} onClick={() => void load()} type="button">
@@ -433,7 +433,7 @@ export function AdminCodCustodyCenter() {
             <div>
               <small>Platform GL 1120 Custody</small>
               <strong>{inr(data.totals.totalGl1120Paise)}</strong>
-              <em>{data.totals.allRidersReconciled ? "GL 1120 === Subledger" : "RECONCILIATION MISMATCH"}</em>
+              <em>{data.totals.allRidersReconciled ? "GL 1120 matches Subledger" : "RECONCILIATION MISMATCH"}</em>
             </div>
           </article>
           <article>
@@ -441,7 +441,7 @@ export function AdminCodCustodyCenter() {
             <div>
               <small>Inter-entity 2200 clearing</small>
               <strong>{inr(data.totals.vendorClearing2200DebitPaise)}</strong>
-              <em>{data.totals.clearing2200Reconciled ? "Vendor Dr === Platform Cr" : "Clearing out of balance"}</em>
+              <em>{data.totals.clearing2200Reconciled ? "Vendor Dr = Platform Cr" : "Clearing out of balance"}</em>
             </div>
           </article>
           <article>

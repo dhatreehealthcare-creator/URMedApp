@@ -406,7 +406,7 @@ export function AdminRazorpaySettlementCenter() {
           <div>
             <span className="portal-kicker">STAGE 2C.2E · PLATFORM GATEWAY CLEARING</span>
             <h2>Razorpay Settlement &amp; MDR Reconciliation</h2>
-            <p>Ingest gateway settlements (API sync, webhook, CSV/JSON), verify MDR GST evidence, and post bank credits (`1012`) cleanly from `1110`.</p>
+            <p>Ingest gateway settlements (API sync, webhook, CSV/JSON), verify MDR GST evidence, and post bank credits (1012) cleanly from 1110.</p>
           </div>
           <button className="portal-outline" disabled={loading || busy} onClick={() => void load()} type="button">
             <RefreshCw size={15} /> Refresh
@@ -429,26 +429,36 @@ export function AdminRazorpaySettlementCenter() {
         {summary && (
           <div className="portal-metrics">
             <article>
-              <span><Landmark size={16} /> GL 1110 Platform Clearing</span>
-              <strong>{formatInr(summary.gl1110PlatformBalancePaise)}</strong>
-              <small>
-                Expected open: {formatInr(summary.expectedOpen1110Paise)} · {summary.reconciled1110 ? "Reconciled" : "Variance Detected"}
-              </small>
+              <span className={summary.reconciled1110 ? "green" : "red"}><Landmark size={18} /></span>
+              <div>
+                <small>GL 1110 Platform Clearing</small>
+                <strong>{formatInr(summary.gl1110PlatformBalancePaise)}</strong>
+                <em>Expected open: {formatInr(summary.expectedOpen1110Paise)} · {summary.reconciled1110 ? "Reconciled" : "Variance detected"}</em>
+              </div>
             </article>
             <article>
-              <span><IndianRupee size={16} /> Settled Net to Bank (1012)</span>
-              <strong>{formatInr(summary.settledNetBankPaise)}</strong>
-              <small>Unsettled captures: {summary.unsettledCapturesCount} ({formatInr(summary.unsettledCapturesPaise)})</small>
+              <span className="blue"><IndianRupee size={18} /></span>
+              <div>
+                <small>Settled Net to Bank (1012)</small>
+                <strong>{formatInr(summary.settledNetBankPaise)}</strong>
+                <em>Unsettled captures: {summary.unsettledCapturesCount} ({formatInr(summary.unsettledCapturesPaise)})</em>
+              </div>
             </article>
             <article>
-              <span><CheckCircle2 size={16} /> MDR (5310) &amp; Provisional GST</span>
-              <strong>{formatInr(summary.settledMdrFeePaise)}</strong>
-              <small>Provisional ITC (152x): {formatInr(summary.settledFeeGstPaise)}</small>
+              <span className="green"><CheckCircle2 size={18} /></span>
+              <div>
+                <small>MDR (5310) &amp; Provisional GST</small>
+                <strong>{formatInr(summary.settledMdrFeePaise)}</strong>
+                <em>Provisional ITC (152x): {formatInr(summary.settledFeeGstPaise)}</em>
+              </div>
             </article>
             <article>
-              <span><ShieldAlert size={16} /> Open Recon Exceptions</span>
-              <strong>{summary.openExceptionCount}</strong>
-              <small>Unsettled refunds: {summary.unsettledRefundsCount} ({formatInr(summary.unsettledRefundsPaise)})</small>
+              <span className={summary.openExceptionCount > 0 ? "amber" : "green"}><ShieldAlert size={18} /></span>
+              <div>
+                <small>Open Recon Exceptions</small>
+                <strong>{summary.openExceptionCount}</strong>
+                <em>Unsettled refunds: {summary.unsettledRefundsCount} ({formatInr(summary.unsettledRefundsPaise)})</em>
+              </div>
             </article>
           </div>
         )}
@@ -458,34 +468,34 @@ export function AdminRazorpaySettlementCenter() {
         <div className="portal-panel-heading compact">
           <div>
             <span className="portal-kicker">GST &amp; INGESTION SETTINGS</span>
-            <h3>Platform State (`36` Telangana), Authoritative Supplier GSTIN &amp; Ingestion</h3>
+            <h3>Platform State (36 Telangana), Authoritative Supplier GSTIN &amp; Ingestion</h3>
           </div>
         </div>
         <form className="portal-form-grid" onSubmit={(e) => void handleSaveConfig(e)}>
-          <label>
+          <label className="portal-field">
             <span>Platform GST State Code</span>
             <input maxLength={2} onChange={(e) => setPlatformStateInput(e.target.value)} value={platformStateInput} />
           </label>
-          <label>
+          <label className="portal-field">
             <span>Verified Razorpay Supplier GSTIN (empty until verified)</span>
             <input maxLength={15} onChange={(e) => setSupplierGstinInput(e.target.value)} placeholder="e.g. 29AAHCR..." value={supplierGstinInput} />
           </label>
-          <label className="checkbox-row">
+          <label className="checkbox-row wide">
             <input checked={autoSyncInput} onChange={(e) => setAutoSyncInput(e.target.checked)} type="checkbox" />
             <span>Enable scheduled background sync (off by default)</span>
           </label>
-          <div>
+          <div className="wide">
             <button className="portal-primary" disabled={busy} type="submit">Save GST Config</button>
           </div>
         </form>
 
-        <div className="portal-form-grid" style={{ marginTop: "1rem" }}>
-          <form onSubmit={(e) => void handleApiSync(e)}>
-            <label>
+        <div className="portal-form-grid" style={{ marginTop: "4px", alignItems: "start" }}>
+          <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleApiSync(e)}>
+            <label className="portal-field">
               <span>Settlement ID (optional)</span>
               <input onChange={(e) => setSyncSettlementId(e.target.value)} placeholder="setl_..." value={syncSettlementId} />
             </label>
-            <label>
+            <label className="portal-field">
               <span>Settlement Date</span>
               <input onChange={(e) => setSyncDate(e.target.value)} type="date" value={syncDate} />
             </label>
@@ -494,8 +504,8 @@ export function AdminRazorpaySettlementCenter() {
             </button>
           </form>
 
-          <form onSubmit={(e) => void handleCsvImport(e)}>
-            <label>
+          <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleCsvImport(e)}>
+            <label className="portal-field">
               <span>Manual Settlement CSV Import</span>
               <textarea
                 onChange={(e) => setCsvText(e.target.value)}
@@ -510,9 +520,12 @@ export function AdminRazorpaySettlementCenter() {
           </form>
         </div>
         {config && (
-          <small style={{ display: "block", marginTop: "0.5rem" }}>
-            ITC Policy: <strong>{config.mdrGstAccountMode}</strong> (provisional only; requires verified invoice / supplier GSTIN).
-          </small>
+          <div className="portal-note">
+            <span>
+              <strong>ITC Policy: {config.mdrGstAccountMode}</strong>
+              <small>Provisional only; requires verified invoice / supplier GSTIN.</small>
+            </span>
+          </div>
         )}
       </section>
 
@@ -522,16 +535,19 @@ export function AdminRazorpaySettlementCenter() {
             <span className="portal-kicker">SETTLEMENT BATCHES</span>
             <h3>Bank Payout Batches</h3>
           </div>
-          <select onChange={(e) => setStatusFilter(e.target.value)} value={statusFilter}>
-            <option value="all">All statuses</option>
-            <option value="exceptions_open">Exceptions open</option>
-            <option value="ready_to_verify">Ready to verify</option>
-            <option value="verified_posted">Verified (GL posted)</option>
-            <option value="verified_legacy">Verified (Legacy)</option>
-            <option value="rejected">Rejected</option>
-          </select>
+          <div className="panel-actions">
+            <select onChange={(e) => setStatusFilter(e.target.value)} value={statusFilter}>
+              <option value="all">All statuses</option>
+              <option value="exceptions_open">Exceptions open</option>
+              <option value="ready_to_verify">Ready to verify</option>
+              <option value="verified_posted">Verified (GL posted)</option>
+              <option value="verified_legacy">Verified (Legacy)</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
         </div>
 
+        <div className="portal-table-wrap">
         <table className="portal-table">
           <thead>
             <tr>
@@ -571,6 +587,7 @@ export function AdminRazorpaySettlementCenter() {
             )}
           </tbody>
         </table>
+        </div>
       </section>
 
       {selectedDetail && (
@@ -585,6 +602,7 @@ export function AdminRazorpaySettlementCenter() {
             </div>
           </div>
 
+          <div className="portal-table-wrap">
           <table className="portal-table">
             <thead>
               <tr>
@@ -611,19 +629,20 @@ export function AdminRazorpaySettlementCenter() {
               ))}
             </tbody>
           </table>
+          </div>
 
           {!["verified_posted", "verified_legacy", "rejected"].includes(selectedDetail.settlement.status) && (
             <div className="portal-form-grid" style={{ marginTop: "1rem" }}>
-              <form onSubmit={(e) => void handleVerifyBatch(e)}>
-                <label>
+              <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleVerifyBatch(e)}>
+                <label className="portal-field">
                   <span>Bank Statement / UTR Credit Ref</span>
                   <input onChange={(e) => setBankRefInput(e.target.value)} placeholder="HDFC-STMT-..." required value={bankRefInput} />
                 </label>
-                <label>
+                <label className="portal-field">
                   <span>Verification Date</span>
                   <input onChange={(e) => setVerificationDateInput(e.target.value)} type="date" value={verificationDateInput} />
                 </label>
-                <label>
+                <label className="portal-field">
                   <span>Razorpay Tax Invoice #</span>
                   <input onChange={(e) => setVerifyInvoiceNo(e.target.value)} value={verifyInvoiceNo} />
                 </label>
@@ -674,6 +693,7 @@ export function AdminRazorpaySettlementCenter() {
             <h3>Open Discrepancies, Holdbacks &amp; Missing Tax Evidence</h3>
           </div>
         </div>
+        <div className="portal-table-wrap">
         <table className="portal-table">
           <thead>
             <tr>
@@ -702,10 +722,11 @@ export function AdminRazorpaySettlementCenter() {
             ))}
           </tbody>
         </table>
+        </div>
 
         {resolvingExcId && (
           <form className="portal-form-grid" onSubmit={(e) => void handleResolveException(e)} style={{ marginTop: "1rem" }}>
-            <label>
+            <label className="portal-field">
               <span>Resolution Action</span>
               <select onChange={(e) => setResolutionAction(e.target.value)} value={resolutionAction}>
                 <option value="gst_evidence_verified">Verify Supplier GSTIN / Tax Evidence</option>
@@ -764,16 +785,17 @@ export function AdminRazorpaySettlementCenter() {
         <div className="portal-panel-heading compact">
           <div>
             <span className="portal-kicker">RZP-OD-06 · READ-ONLY VIEW (PAYOUTS DEFERRED TO STAGE 2C.2F)</span>
-            <h3>Inter-Entity Clearing (`2200`) Summary</h3>
-            <p>Platform payable (`2200` Cr net): <strong>{formatInr(platformPayable2200)}</strong></p>
+            <h3>Inter-Entity Clearing (2200) Summary</h3>
+            <p>Platform payable (2200 Cr net): <strong>{formatInr(platformPayable2200)}</strong></p>
           </div>
         </div>
+        <div className="portal-table-wrap">
         <table className="portal-table">
           <thead>
             <tr>
               <th>Vendor ID</th>
               <th>Pharmacy Name</th>
-              <th>Vendor `2200` Receivable (COD + Online)</th>
+              <th>Vendor 2200 Receivable (COD + Online)</th>
             </tr>
           </thead>
           <tbody>
@@ -789,6 +811,7 @@ export function AdminRazorpaySettlementCenter() {
             )}
           </tbody>
         </table>
+        </div>
       </section>
     </div>
   );

@@ -11,15 +11,15 @@
 .tabs button { min-width: 0; min-height: 64px; padding: 10px; display: flex; align-items: center; gap: 9px; border: 1px solid #e0e9e6; border-radius: 11px; color: var(--ink); background: #fbfdfc; font: inherit; text-align: left; cursor: pointer; }
 .tabs button.active { border-color: #94c6ba; color: var(--teal-dark); background: #eff9f6; }
 .tabs span { min-width: 0; display: grid; gap: 3px; }
-.tabs strong { font-size: 9px; }.tabs small { overflow: hidden; color: var(--muted); font-size: 7px; text-overflow: ellipsis; white-space: nowrap; }
+.tabs strong { font-size: 9px; }.tabs small { color: var(--muted); font-size: 7px; line-height: 1.35; }
 .filters { padding: 14px 20px; display: grid; grid-template-columns: repeat(4,minmax(135px,1fr)); gap: 9px; border-block: 1px solid #edf2f0; background: #fbfdfc; }
 .filters form { grid-column: span 2; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7px; }
-.filters label { min-width: 0; display: grid; gap: 4px; position: relative; }
+.filters label { min-width: 0; display: grid; align-content: start; gap: 4px; position: relative; }
 .filters label > span { color: #647771; font-size: 7px; font-weight: 850; text-transform: uppercase; letter-spacing: .04em; }
 .filters form label { display: flex; align-items: center; }.filters form svg { position: absolute; left: 10px; color: #78908a; }
 .filters input,.filters select { width: 100%; min-width: 0; height: 38px; padding: 0 9px; border: 1px solid #dbe5e2; border-radius: 9px; color: var(--ink); background: #fff; font: inherit; font-size: 8px; }
 .filters form input { padding-left: 32px; }
-.metrics { padding: 14px 20px; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px; }
+.metrics { padding: 14px 20px; display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 8px; }
 .metrics article { min-width: 0; padding: 11px; display: grid; gap: 5px; border: 1px solid #e1e9e7; border-radius: 10px; background: #fbfdfc; }
 .metrics small { overflow: hidden; color: var(--muted); font-size: 7px; text-transform: capitalize; text-overflow: ellipsis; white-space: nowrap; }.metrics strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .note { margin: 0 20px 14px; padding: 9px 11px; border: 1px solid #ead9ac; border-radius: 9px; color: #725716; background: #fffbf1; font-size: 8px; line-height: 1.5; }
