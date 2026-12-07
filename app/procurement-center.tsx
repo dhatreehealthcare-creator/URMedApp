@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Building2, CheckCircle2, PackagePlus, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, ClipboardList, PackagePlus, Plus, RefreshCw, Search, Trash2, Truck, Wallet } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { PurchaseLifecycleCenter } from "./purchase-lifecycle-center";
 import { SupplierDirectory, type SupplierRecord } from "./supplier-directory";
@@ -13,6 +13,7 @@ type Manufacturer = { id: number; name: string; linkedProducts: number };
 type Ledger = { id: number; accountCode: string; entryDate: string; description: string; debitPaise: number; creditPaise: number; referenceId: number };
 type CatalogProduct = { legacyId: number; name: string; composition: string; manufacturer: string; gstPercent: number };
 type PurchaseRow = { key: string; query: string; legacyId: number | null; batchNumber: string; expiryDate: string; manufacturingDate: string; dosage: string; purchasePrice: string; salePrice: string; mrp: string; quantity: string; freeQuantity: string; gstPercent: string };
+type PurchaseSummaryKpis = { totalPosThisMonth: number; pendingDeliveries: number; supplierPaymentsDuePaise: number; recentGrnsThisMonth: number };
 
 const blankRow = (key = "row-1"): PurchaseRow => ({ key, query: "", legacyId: null, batchNumber: "", expiryDate: "", manufacturingDate: "", dosage: "", purchasePrice: "", salePrice: "", mrp: "", quantity: "1", freeQuantity: "0", gstPercent: "5" });
 
@@ -50,6 +51,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   const [purchaseRefreshVersion, setPurchaseRefreshVersion] = useState(0);
   const [branches, setBranches] = useState<VendorBranchDto[]>([]);
   const [activeBranchId, setActiveBranchId] = useState<number>(0);
+  const [purchaseKpis, setPurchaseKpis] = useState<PurchaseSummaryKpis | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -58,9 +60,10 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
       const masters = await payload<{ suppliers: Supplier[]; manufacturers: Manufacturer[] }>(masterResponse);
       setSuppliers(masters.suppliers); setManufacturers(masters.manufacturers);
       if (mode === "purchase") {
-        const [purchaseResponse, branchResponse] = await Promise.all([
+        const [purchaseResponse, branchResponse, kpiResponse] = await Promise.all([
           authenticatedFetch("/api/purchases", { cache: "no-store" }),
           authenticatedFetch("/api/vendor/branches", { cache: "no-store" }),
+          authenticatedFetch("/api/vendor/purchases/summary", { cache: "no-store" }),
         ]);
         const purchaseData = await payload<{ ledger: Ledger[] }>(purchaseResponse);
         setLedger(purchaseData.ledger);
@@ -69,6 +72,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
           setBranches(bData.branches ?? []);
           setActiveBranchId((prev) => prev || bData.activeBranchId || 0);
         }
+        if (kpiResponse.ok) setPurchaseKpis(await kpiResponse.json() as PurchaseSummaryKpis);
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Procurement data is unavailable"); }
     finally { setLoading(false); }
@@ -161,6 +165,12 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   </div><SupplierDirectory onEdit={setEditingSupplier} refreshVersion={supplierRefreshVersion} /></div>;
 
   return <div className="portal-stack procurement-live"><Notice error={error} message={message} />
+    {purchaseKpis && <div className="portal-metrics">
+      <article><span className="blue"><ClipboardList size={20} /></span><div><small>Total POs this month</small><strong>{purchaseKpis.totalPosThisMonth.toLocaleString("en-IN")}</strong><em>Draft through received</em></div></article>
+      <article><span className="amber"><Truck size={20} /></span><div><small>Pending deliveries</small><strong>{purchaseKpis.pendingDeliveries.toLocaleString("en-IN")}</strong><em>Approved or partially received</em></div></article>
+      <article><span className="red"><Wallet size={20} /></span><div><small>Supplier payments due</small><strong>{money(purchaseKpis.supplierPaymentsDuePaise)}</strong><em>Unpaid or partly paid</em></div></article>
+      <article><span className="green"><CheckCircle2 size={20} /></span><div><small>Recent GRNs processed</small><strong>{purchaseKpis.recentGrnsThisMonth.toLocaleString("en-IN")}</strong><em>This month</em></div></article>
+    </div>}
     {branches.length > 0 && (
       <div className="branch-switcher-bar">
         <div>

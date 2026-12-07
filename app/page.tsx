@@ -313,6 +313,8 @@ export default function Home() {
             <Link href="/customer?section=prescriptions">Upload Rx</Link>
             <a href="#pharmacies">Pharmacies</a>
             <Link className="workspace-link" href="/vendor">Partner console</Link>
+            <Link className="workspace-link" href="/admin">Admin</Link>
+            <Link className="workspace-link" href="/delivery">Delivery</Link>
           </nav>
 
           <div className="nav-actions">

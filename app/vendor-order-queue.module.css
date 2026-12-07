@@ -235,6 +235,12 @@
   white-space: nowrap;
 }
 
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .green { color: #2d7967; background: #e8f6f1; }
 .amber { color: #a76b29; background: #fff1dd; }
 .red { color: #a95049; background: #fdeeed; }

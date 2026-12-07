@@ -29,7 +29,8 @@
     "pg": "^8.23.1",
     "pg-cloudflare": "^1.4.1",
     "react": "19.2.9",
-    "react-dom": "19.2.9"
+    "react-dom": "19.2.9",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.37.1",

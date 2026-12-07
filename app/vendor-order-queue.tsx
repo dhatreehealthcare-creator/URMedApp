@@ -239,6 +239,7 @@ export function VendorOrderQueue() {
   const [codConfirmed, setCodConfirmed] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
 
   const loadDetail = useCallback(async (orderId: number, signal?: AbortSignal) => {
     setDetailLoading(true);
@@ -302,6 +303,26 @@ export function VendorOrderQueue() {
     setMessage("");
     setError("");
     await loadDetail(orderId);
+  };
+
+  const quickAccept = async (order: QueueOrder) => {
+    setRowBusyId(order.id);
+    setError("");
+    setMessage("");
+    try {
+      const response = await authenticatedFetch(`/api/orders/${order.id}/tracking`, {
+        method: "POST",
+        body: JSON.stringify({ status: "confirmed", note: "Order accepted" }),
+      });
+      await payload<{ updated: boolean }>(response);
+      setMessage(`${order.orderNumber} accepted.`);
+      setRefreshVersion((current) => current + 1);
+      if (selectedId === order.id) await loadDetail(order.id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The order could not be accepted");
+    } finally {
+      setRowBusyId(null);
+    }
   };
 
   const searchOrders = (event: FormEvent) => {
@@ -427,7 +448,7 @@ export function VendorOrderQueue() {
           <td><span className={styles.cell}><strong>{money(order.totalPaise)}</strong><small>{words(order.paymentMethod)} · {words(order.paymentStatus)}</small></span></td>
           <td><span className={styles.cell}><strong>{deliveryLabel(order.deliveryMethod)}</strong><small>{order.inventoryStatus === "reserved" ? "Stock reserved" : words(order.inventoryStatus)}</small></span></td>
           <td><span className={`${styles.badge} ${statusTone(order.deliveryStatus)}`}>{statusLabel(order.deliveryStatus)}</span></td>
-          <td><button className={styles.reviewButton} onClick={() => void openOrder(order.id)} type="button">Review</button></td>
+          <td><span className={styles.rowActions}>{order.nextStatuses.includes("confirmed") && <button className={`${styles.reviewButton} ${styles.primaryAction}`} disabled={rowBusyId === order.id} onClick={() => void quickAccept(order)} type="button">{rowBusyId === order.id ? "Accepting…" : "Accept"}</button>}<button className={styles.reviewButton} onClick={() => void openOrder(order.id)} type="button">Review</button></span></td>
         </tr>)}</tbody>
       </table></div> : <div className={styles.empty}><PackageSearch size={24} /><strong>No orders match these filters</strong><span>Clear the search or choose another queue status.</span></div>}
       <div className={styles.pagination}><span>Page {queue.pagination.page} of {queue.pagination.totalPages} · {queue.pagination.total.toLocaleString("en-IN")} matching orders</span><div><button className={styles.pageButton} disabled={loading || page <= 1} onClick={() => { setPage((current) => Math.max(1, current - 1)); clearDetail(); }} type="button"><ChevronLeft size={14} /> Previous</button><button className={styles.pageButton} disabled={loading || page >= queue.pagination.totalPages} onClick={() => { setPage((current) => current + 1); clearDetail(); }} type="button">Next <ChevronRight size={14} /></button></div></div>
