@@ -30,7 +30,6 @@ import { BrandLogo } from "./brand-logo";
 import { VendorSetup } from "./vendor-setup";
 import { VendorOrderQueue } from "./vendor-order-queue";
 import { VendorPublicLocation } from "./vendor-public-location";
-import { VendorNotificationInbox } from "./vendor-notification-inbox";
 import { NotificationPreferences } from "./notification-preferences";
 import { VendorPrescriptionDashboard } from "./vendor-prescription-dashboard";
 import { VendorDashboard } from "./vendor-dashboard";
@@ -84,10 +83,6 @@ const vendorNavGroups: { key: string; label: string; icon: typeof LayoutDashboar
   { key: "reports", label: "Reports", icon: FileText, children: [{ section: "reports", label: "Reports & reminders" }] },
   { key: "settings", label: "Store Settings", icon: Store, children: [{ section: "registration", label: "Registration & login" }, { section: "profile", label: "Profile & bank" }, { section: "branches", label: "Branches & stock ledger" }] },
 ];
-
-function VendorOverview({ setSection }: { setSection: (section: VendorSection) => void }) {
-  return <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">LIVE WORKSPACE</span><h2>Pharmacy operations</h2><p>Open a live, tenant-scoped module to review current orders, prescriptions, inventory controls, purchases, and reports.</p></div><VendorNotificationInbox onNavigate={setSection} /></div><div className="priority-list"><button onClick={() => setSection("prescriptions")} type="button"><ShieldCheck size={18} /><span><strong>Review customer prescriptions</strong><small>Inspect uploaded Rx copies, claim verification locks, and release order holds</small></span></button><button onClick={() => setSection("orders")} type="button"><ShoppingBag size={18} /><span><strong>Review online orders</strong><small>Open the live order queue and fulfilment controls</small></span></button><button onClick={() => setSection("reports")} type="button"><AlertTriangle size={18} /><span><strong>Review stock and expiry alerts</strong><small>Open current batch, sales, and statutory records</small></span></button><button onClick={() => setSection("purchase")} type="button"><PackagePlus size={18} /><span><strong>Manage procurement</strong><small>Create and receive purchase orders from approved suppliers</small></span></button></div></section>;
-}
 
 function ReportsView() {
   return <VendorReports />;
@@ -226,7 +221,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut 
   const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "Medby administration";
   let content: React.ReactNode;
   if (role === "vendor") {
-    content = vendorSection === "overview" ? <div className="portal-stack"><VendorDashboard /><VendorOverview setSection={setVendorSection} /><NotificationPreferences /><LiveMarketplace role="vendor" /></div> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "inventory" ? <VendorInventory /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
+    content = vendorSection === "overview" ? <VendorDashboard /> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "inventory" ? <VendorInventory /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
   } else if (role === "customer") {
     if (customerSection === "orders") content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} reorderRequest={customerReorder} role="customer" />;
     else if (customerSection === "prescriptions") content = <PrescriptionCenter role="customer" />;
