@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { ArrowLeft, BellRing, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { isRoleSessionAuthorized, isWorkspaceRoleAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
-import { AuthPanel } from "./auth-panel";
+import { AuthPanel, signOutCurrentSession } from "./auth-panel";
 import { BrandLogo } from "./brand-logo";
 import { DeliveryOperationsCenter } from "./operations-centers";
 import { RequirementsPortal } from "./requirements-portal";
@@ -26,17 +26,13 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   }, [role]);
 
   const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor");
-  const vendorTopBar = role === "vendor" && authorized;
-  const sessionSection = vendorTopBar ? (
-    <section className="protected-session authenticated vendor-topbar">
-      <Link aria-label="Medby home" className="vendor-topbar-brand" href="/"><BrandLogo onDark /></Link>
-      <div className="vendor-topbar-controls">
-        <span className="vendor-topbar-name">{profile?.name ?? "Vendor"}</span>
-        <span className="vendor-topbar-spacer" />
-        <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
-        <AuthPanel compact onProfileChange={updateProfile} role={role} />
-      </div>
-    </section>
+  const vendorDashboard = role === "vendor" && authorized;
+  const handleSignOut = useCallback(async () => {
+    await signOutCurrentSession();
+    setProfile(null);
+  }, []);
+  const sessionSection = vendorDashboard ? (
+    <AuthPanel hidden onProfileChange={updateProfile} role={role} />
   ) : (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
       <div className="protected-session-heading">
@@ -59,6 +55,11 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
     {sessionAuthorized && role === "vendor" && !authorized && <main className="vendor-onboarding-route-main"><VendorSetup registrationMode /></main>}
     {authorized && (role === "delivery"
       ? <main className="delivery-route-main"><DeliveryOperationsCenter /></main>
-      : <RequirementsPortal initialRole={role} onBack={() => window.location.assign("/")} />)}
+      : <RequirementsPortal
+          initialRole={role}
+          onBack={() => window.location.assign("/")}
+          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : undefined}
+          onSignOut={role === "vendor" ? handleSignOut : undefined}
+        />)}
   </div>;
 }

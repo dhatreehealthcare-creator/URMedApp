@@ -201,7 +201,7 @@ function AdminPortal({ section }: { section: AdminSection }) {
   return <AdminOperationalReports />;
 }
 
-export function RequirementsPortal({ initialRole, onBack }: { initialRole: PortalRole; onBack: () => void }) {
+export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut }: { initialRole: PortalRole; onBack: () => void; vendorName?: string; onSignOut?: () => void }) {
   const role = initialRole;
   const [vendorSection, setVendorSection] = useState<VendorSection>(initialRole === "vendor" ? "overview" : "overview");
   const [customerSection, setCustomerSection] = useState<CustomerSection>("account");
@@ -237,5 +237,26 @@ export function RequirementsPortal({ initialRole, onBack }: { initialRole: Porta
 
   const activeVendorGroup = role === "vendor" ? vendorNavGroups.find((group) => group.children.some((child) => child.section === vendorSection)) : undefined;
 
-  return <main className="requirements-shell"><aside className={role === "vendor" ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>{role !== "vendor" && <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo /></button>}{role !== "vendor" && <div className="portal-role-card"><span>{role === "customer" ? <UserRound size={18} /> : <ShieldCheck size={18} />}</span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}<nav className="requirements-nav">{role === "vendor" ? vendorNavGroups.map((group) => { const active = group.children.some((child) => child.section === vendorSection); const Icon = group.icon; return <button className={active ? "active" : ""} key={group.key} onClick={() => { if (!active) setVendorSection(group.children[0].section); }} type="button"><Icon size={17} /><span>{group.label}</span></button>; }) : portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>{role !== "vendor" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}</aside><section className="requirements-main">{role !== "vendor" && <header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>Medby Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> {role === "admin" ? "AD" : "CU"}</button></div></header>}{activeVendorGroup && activeVendorGroup.children.length > 1 && <div className="vendor-subtabs">{activeVendorGroup.children.map((child) => <button className={vendorSection === child.section ? "active" : ""} key={child.section} onClick={() => setVendorSection(child.section)} type="button">{child.label}</button>)}</div>}{content}</section></main>;
+  return <main className="requirements-shell">
+    <aside className={role === "vendor" ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
+      <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={role === "vendor"} /></button>
+      {role !== "vendor" && <div className="portal-role-card"><span>{role === "customer" ? <UserRound size={18} /> : <ShieldCheck size={18} />}</span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
+      <nav className="requirements-nav">{role === "vendor" ? vendorNavGroups.map((group) => { const active = group.children.some((child) => child.section === vendorSection); const Icon = group.icon; return <button className={active ? "active" : ""} key={group.key} onClick={() => { if (!active) setVendorSection(group.children[0].section); }} type="button"><Icon size={17} /><span>{group.label}</span></button>; }) : portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>
+      {role !== "vendor" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}
+    </aside>
+    <section className="requirements-main">
+      {role === "vendor" ? (
+        <header className="vendor-main-header">
+          <span className="vendor-main-header-name">{vendorName ?? "Vendor"}</span>
+          <span className="vendor-main-header-spacer" />
+          <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
+          <button aria-label="Sign out" className="vendor-main-header-avatar" onClick={onSignOut} type="button"><UserRound size={18} /></button>
+        </header>
+      ) : (
+        <header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>Medby Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> {role === "admin" ? "AD" : "CU"}</button></div></header>
+      )}
+      {activeVendorGroup && activeVendorGroup.children.length > 1 && <div className="vendor-subtabs">{activeVendorGroup.children.map((child) => <button className={vendorSection === child.section ? "active" : ""} key={child.section} onClick={() => setVendorSection(child.section)} type="button">{child.label}</button>)}</div>}
+      {content}
+    </section>
+  </main>;
 }

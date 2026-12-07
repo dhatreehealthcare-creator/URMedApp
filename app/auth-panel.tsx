@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, KeyRound, LogOut, MailCheck, MessageSquareText, ShieldCheck, UserRound } from "lucide-react";
+import { CheckCircle2, KeyRound, LogOut, MailCheck, MessageSquareText, ShieldCheck } from "lucide-react";
 import { isRoleSessionAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
 import { isProviderIdentityConflict, SAFE_EMAIL_REGISTRATION_NOTICE, verifiedContactConflictMessage } from "../lib/auth-identity-messages";
 import { customerVerificationReturnUrl, getCustomerOnboardingStatus } from "../lib/customer-registration";
@@ -16,7 +16,19 @@ const roleLabels: Record<WorkspaceRole, string> = {
   delivery: "Delivery agent",
 };
 
-export function AuthPanel({ role, onProfileChange, compact = false }: { role: WorkspaceRole; onProfileChange?: (profile: WorkspaceProfile | null) => void; compact?: boolean }) {
+export async function signOutCurrentSession(): Promise<void> {
+  const testToken = getTestAccessToken();
+  if (testToken) {
+    await fetch("/api/auth/local-test-login", {
+      method: "DELETE", headers: { Authorization: `Bearer ${testToken}` }, cache: "no-store",
+    }).catch(() => {});
+    clearTestAccessToken();
+  }
+  const client = await getAuthClient();
+  await client?.auth.signOut();
+}
+
+export function AuthPanel({ role, onProfileChange, hidden = false }: { role: WorkspaceRole; onProfileChange?: (profile: WorkspaceProfile | null) => void; hidden?: boolean }) {
   const provisionedRole = role === "admin" || role === "delivery";
   const mounted = useRef(false);
   const initializationStarted = useRef(false);
@@ -252,22 +264,13 @@ export function AuthPanel({ role, onProfileChange, compact = false }: { role: Wo
   };
 
   const signOut = async () => {
-    const testToken = getTestAccessToken();
-    if (testToken) {
-      await fetch("/api/auth/local-test-login", {
-        method: "DELETE", headers: { Authorization: `Bearer ${testToken}` }, cache: "no-store",
-      }).catch(() => {});
-      clearTestAccessToken();
-    }
-    const client = await getAuthClient();
-    await client?.auth.signOut();
+    await signOutCurrentSession();
     setProfile(null); onProfileChange?.(null); setMessage("Signed out securely.");
   };
 
+  if (hidden) return <div className="auth-panel-hidden" aria-hidden="true" />;
+
   if (profile) {
-    if (compact) {
-      return <button aria-label="Sign out" className="auth-compact-signout" onClick={() => void signOut()} title="Sign out" type="button"><UserRound size={18} /></button>;
-    }
     const vendorState = profile.role === "vendor" ? profile.vendorAccessStatus : null;
     const customerState = profile.role === "customer" ? getCustomerOnboardingStatus(profile) : null;
     return <section className={`auth-live-card ${customerState && customerState !== "operational" ? "customer-onboarding-card" : ""}`}><span><CheckCircle2 size={28} /></span><div><small>AUTHENTICATED {profile.role.toUpperCase()}</small><h3>{profile.name}</h3><p>{profile.email || profile.phone} · Account {profile.status}</p>{(profile.role === "vendor" || profile.role === "customer") && <div className="identity-state-list"><span className={profile.emailVerified ? "complete" : "pending"}>{profile.emailVerified ? "Email verified" : "Email verification pending"}</span><span className={profile.phoneVerified ? "complete" : "pending"}>{profile.phoneVerified ? "Phone verified" : "Phone verification pending"}</span>{profile.role === "vendor" ? <span className={vendorState === "operational" ? "complete" : "pending"}>{vendorState === "registration_draft" ? "Registration draft" : vendorState === "review_pending" ? "Registration submitted · administrator review pending" : vendorState === "operational" ? "Operational access approved" : "Identity verification incomplete"}</span> : <span className={customerState === "operational" ? "complete" : "pending"}>{customerState === "operational" ? "Customer access active" : "Customer access restricted"}</span>}</div>}{profile.role === "vendor" && <a className="auth-status-link" href="/vendor/registration/status">View detailed registration status</a>}{customerState && customerState !== "operational" && <div className="customer-verification-step"><strong>{customerState === "email_pending" ? "Verify the account email first" : "Verify your mobile number"}</strong><p>{customerState === "email_pending" ? "Open the secure verification email, then return and sign in. Mobile OTP verification becomes available only after the provider confirms the email." : "Customer ordering and account operations stay locked until the required mobile OTP is confirmed on this same email/password account."}</p>{message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}{customerState === "phone_pending" && <div className="customer-phone-verification"><label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>{!otpSent ? <button className="portal-primary" disabled={busy} onClick={() => void sendCustomerPhoneVerification()} type="button">{busy ? "Sending…" : "Send mobile OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><input inputMode="numeric" maxLength={6} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{6}" required value={otp} /></label><button className="portal-primary" disabled={busy || otp.length !== 6} onClick={() => void confirmCustomerPhoneVerification()} type="button">{busy ? "Verifying…" : "Verify mobile and activate"}</button></>}</div>}</div>}</div><button onClick={() => void signOut()} type="button"><LogOut size={16} /> Sign out</button></section>;
