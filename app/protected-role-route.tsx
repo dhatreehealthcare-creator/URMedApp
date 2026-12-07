@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BellRing, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { isRoleSessionAuthorized, isWorkspaceRoleAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
 import { AuthPanel } from "./auth-panel";
@@ -26,7 +26,18 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   }, [role]);
 
   const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor");
-  const sessionSection = (
+  const vendorTopBar = role === "vendor" && authorized;
+  const sessionSection = vendorTopBar ? (
+    <section className="protected-session authenticated vendor-topbar">
+      <Link aria-label="Medby home" className="vendor-topbar-brand" href="/"><BrandLogo onDark /></Link>
+      <div className="vendor-topbar-controls">
+        <span className="vendor-topbar-name">{profile?.name ?? "Vendor"}</span>
+        <span className="vendor-topbar-spacer" />
+        <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
+        <AuthPanel compact onProfileChange={updateProfile} role={role} />
+      </div>
+    </section>
+  ) : (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
       <div className="protected-session-heading">
         {role === "vendor" && <Link className="protected-session-brand" href="/" aria-label="Medby home"><BrandLogo /></Link>}
