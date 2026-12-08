@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "./brand-logo";
+import { SiteHeader } from "./site-header";
 import {
   STOREFRONT_CATEGORY_QUERIES,
   STOREFRONT_POPULAR_SEARCHES,
@@ -21,10 +22,8 @@ import type { CatalogItemDto, CatalogSearchMode, CatalogSuggestion } from "../li
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 import {
   ArrowRight,
-  BadgeIndianRupee,
   Baby,
-  ChevronDown,
-  Clock3,
+  BadgeIndianRupee,
   FileUp,
   HeartPulse,
   MapPin,
@@ -32,18 +31,25 @@ import {
   Pill,
   Search,
   ShieldCheck,
-  ShoppingCart,
   Sparkles,
   Stethoscope,
   Truck,
   UserRound,
+  Zap,
 } from "lucide-react";
 
 const categories = [
-  { name: "Medicines", note: "Prescription & OTC", icon: Pill, tone: "teal" },
-  { name: "Wellness", note: "Everyday health", icon: HeartPulse, tone: "blue" },
-  { name: "Baby care", note: "Gentle essentials", icon: Baby, tone: "amber" },
-  { name: "Devices", note: "Health monitoring", icon: Stethoscope, tone: "violet" },
+  { name: "Medicines", note: "Prescription & OTC medicines", icon: Pill, tone: "mint" },
+  { name: "Wellness", note: "Vitamins, immunity & daily health", icon: HeartPulse, tone: "green" },
+  { name: "Baby Care", note: "Nutrition, diapers & baby essentials", icon: Baby, tone: "amber" },
+  { name: "Health Devices", note: "Thermometers, BP monitors, oximeters & more", icon: Stethoscope, tone: "violet" },
+];
+
+const trustIndicators = [
+  { icon: ShieldCheck, label: "Licensed Pharmacies", note: "Only verified, local pharmacies" },
+  { icon: UserRound, label: "Pharmacist-Reviewed", note: "Prescriptions checked by pharmacists" },
+  { icon: BadgeIndianRupee, label: "Transparent Unit Pricing", note: "Compare exact alternatives & prices" },
+  { icon: Truck, label: "PIN-Checked Delivery", note: "Serviceable in your location" },
 ];
 
 type StorefrontProduct = {
@@ -334,120 +340,70 @@ export default function Home() {
 
   return (
     <main className="site-shell">
-      <header className="topbar">
-        <div className="nav-wrap">
-          <a className="brand" href="#top" aria-label="Medby home"><BrandLogo /></a>
-
-          <button
-            aria-expanded={locationOpen}
-            className="location-control"
-            onClick={() => setLocationOpen((current) => !current)}
-            type="button"
-          >
-            <MapPin size={18} />
-            <span>
-              <small>Delivery area / PIN</small>
-              {activePincode ? `PIN ${activePincode} selected` : "Choose your saved address at checkout"}
-            </span>
-            <ChevronDown size={16} />
-          </button>
-
-          <form
-            className="header-search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
-            }}
-            role="search"
-          >
-            <Search size={16} />
+      <SiteHeader
+        cartCount={cartCount}
+        deliveryLabel={activePincode ? `PIN ${activePincode}` : undefined}
+        onDeliveryClick={() => setLocationOpen((current) => !current)}
+        onSearchQueryChange={(value) => { setQuery(value); setCatalogPage(1); }}
+        onSearchSubmit={() => document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" })}
+        onSelectCategory={(label) => selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}
+        searchQuery={query}
+      />
+      {locationOpen && (
+        <div className="content-section pin-popover" role="region" aria-label="Delivery PIN code and saved addresses">
+          <div className="pin-checker-inline">
+            <MapPin size={16} />
             <input
-              aria-label="Search medicines by brand name, generic, or composition"
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setCatalogPage(1);
-              }}
-              placeholder="Search medicines, brands, or compositions"
-              value={query}
+              aria-label="Enter 6-digit delivery PIN code"
+              inputMode="numeric"
+              maxLength={6}
+              onChange={(event) => setPincodeInput(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="6-digit PIN (e.g. 500081)"
+              value={pincodeInput}
             />
-            <button type="submit">Search</button>
-          </form>
-
-          <nav className="main-nav" aria-label="Primary navigation">
-            <a href="#medicines">Medicines</a>
-            <Link href="/customer?section=prescriptions">Upload Rx</Link>
-            <a href="#pharmacies">Pharmacies</a>
-            <Link className="workspace-link" href="/vendor">Partner console</Link>
-            <Link className="workspace-link" href="/admin">Admin</Link>
-            <Link className="workspace-link" href="/delivery">Delivery</Link>
-          </nav>
-
-          <div className="nav-actions">
-            <Link className="icon-button" href="/customer" aria-label="Customer account">
-              <UserRound size={20} />
-            </Link>
-            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart">
-              <ShoppingCart size={20} />
-              <span>Live cart{cartCount > 0 ? ` (${cartCount})` : ""}</span>
-            </Link>
-          </div>
-        </div>
-        {locationOpen && (
-          <div className="nav-wrap pin-popover" role="region" aria-label="Delivery PIN code and saved addresses">
-            <div className="pin-checker-inline">
-              <MapPin size={16} />
-              <input
-                aria-label="Enter 6-digit delivery PIN code"
-                inputMode="numeric"
-                maxLength={6}
-                onChange={(event) => setPincodeInput(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6-digit PIN (e.g. 500081)"
-                value={pincodeInput}
-              />
-              <button onClick={applyPincode} type="button">Apply PIN</button>
-              {activePincode && (
-                <>
-                  <label className="pin-serviceable-toggle">
-                    <input
-                      checked={serviceableOnly}
-                      onChange={(event) => {
-                        setServiceableOnly(event.target.checked);
-                        setCatalogPage(1);
-                      }}
-                      type="checkbox"
-                    />
-                    Deliverable to PIN {activePincode} only
-                  </label>
-                  <button
-                    className="pin-clear"
-                    onClick={() => {
-                      setPincodeInput("");
-                      setActivePincode("");
-                      saveStoredCustomerPincode("");
-                      setServiceableOnly(false);
+            <button onClick={applyPincode} type="button">Apply PIN</button>
+            {activePincode && (
+              <>
+                <label className="pin-serviceable-toggle">
+                  <input
+                    checked={serviceableOnly}
+                    onChange={(event) => {
+                      setServiceableOnly(event.target.checked);
                       setCatalogPage(1);
                     }}
-                    type="button"
-                  >
-                    Clear
-                  </button>
-                </>
-              )}
-            </div>
-            <p>
-              Delivery eligibility &amp; pharmacy branch serviceability check against active PIN mappings.{" "}
-              <Link className="pin-popover-link" href="/customer?section=orders">Open saved addresses &amp; checkout</Link>
-            </p>
+                    type="checkbox"
+                  />
+                  Deliverable to PIN {activePincode} only
+                </label>
+                <button
+                  className="pin-clear"
+                  onClick={() => {
+                    setPincodeInput("");
+                    setActivePincode("");
+                    saveStoredCustomerPincode("");
+                    setServiceableOnly(false);
+                    setCatalogPage(1);
+                  }}
+                  type="button"
+                >
+                  Clear
+                </button>
+              </>
+            )}
           </div>
-        )}
-      </header>
+          <p>
+            Delivery eligibility &amp; pharmacy branch serviceability check against active PIN mappings.{" "}
+            <Link className="pin-popover-link" href="/customer?section=orders">Open saved addresses &amp; checkout</Link>
+          </p>
+        </div>
+      )}
 
       <section className="hero" id="top">
         <div className="hero-content">
           <div className="hero-copy">
-            <div className="eyebrow"><Sparkles size={15} /> Trusted neighbourhood pharmacies, transparent pricing</div>
-            <h1>Your medicines,<br /><span>closer than ever.</span></h1>
-            <p>Search by brand name or salt composition, compare verified exact-match alternatives by unit price, or upload a prescription for pharmacist review.</p>
+            <div className="eyebrow"><Sparkles size={15} /> Your neighbourhood pharmacy</div>
+            <h1>Order Medicines Online<br /><span>from Trusted Local Pharmacies</span></h1>
+            <p>Genuine medicines · Pharmacist-reviewed prescriptions · Fast delivery</p>
 
             <div className="search-mode-tabs" role="group" aria-label="Search type">
               {([
@@ -566,10 +522,12 @@ export default function Home() {
               )}
             </div>
 
+            <div className="hero-or-divider"><span /><em>or</em><span /></div>
+
             <div className="hero-cta-row">
               <Link className="upload-rx-hero-cta" href="/customer?section=prescriptions">
                 <FileUp size={18} />
-                <span><strong>Upload Prescription</strong><small>Camera capture, JPG, PNG or PDF · Pharmacist reviewed</small></span>
+                <span><strong>Upload Prescription</strong><small>Get your prescription reviewed by a pharmacist</small></span>
                 <ArrowRight size={17} />
               </Link>
             </div>
@@ -589,12 +547,6 @@ export default function Home() {
                 </a>
               ))}
             </div>
-
-            <div className="trust-row">
-              <div><ShieldCheck size={20} /><span><strong>Verified</strong> equivalent comparisons</span></div>
-              <div><Truck size={20} /><span><strong>PIN-checked</strong> local delivery</span></div>
-              <div><BadgeIndianRupee size={20} /><span><strong>Unit price</strong> transparency</span></div>
-            </div>
           </div>
 
           <div className="hero-visual" aria-label="Medby medicine delivery service">
@@ -612,30 +564,29 @@ export default function Home() {
                 <span className="route-rider"><Navigation size={18} /></span>
                 <span className="route-end"><MapPin size={17} /></span>
               </div>
-              <div className="delivery-meta">
-                <div><Clock3 size={17} /><span><small>At checkout</small><strong>Stock revalidated</strong></span></div>
-                <div className="rider-stack"><i>Rx</i><span><small>Prescription medicines</small><strong>Pharmacist review</strong></span></div>
-              </div>
             </div>
 
-            <div className="floating-card prescription-card">
-              <ShieldCheck size={19} />
-              <span><strong>Prescription verified</strong><small>Reviewed by pharmacist</small></span>
-            </div>
-            <div className="floating-card rating-card"><ShoppingCart size={18} /><span><strong>Compare alternatives</strong><small>Same salt, strength &amp; form</small></span></div>
+            <div className="hero-indicator-chip chip-one"><Zap size={18} /><span><strong>Fast Delivery</strong><small>in Your Area</small></span></div>
+            <div className="hero-indicator-chip chip-two"><ShieldCheck size={18} /><span><strong>Genuine</strong><small>Medicines</small></span></div>
+            <div className="hero-indicator-chip chip-three"><UserRound size={18} /><span><strong>Pharmacist</strong><small>Reviewed</small></span></div>
           </div>
         </div>
       </section>
 
+      <section className="content-section trust-strip" aria-label="Why choose Medby">
+        {trustIndicators.map(({ icon: Icon, label, note }) => (
+          <div className="trust-strip-item" key={label}>
+            <Icon size={20} />
+            <span><strong>{label}</strong><small>{note}</small></span>
+          </div>
+        ))}
+      </section>
+
       <section className="content-section categories-section" aria-labelledby="category-title">
-        <div className="section-heading">
-          <div><span className="section-kicker">EXPLORE</span><h2 id="category-title">Shop by category</h2></div>
-          <a href="#medicines">View all categories <ArrowRight size={17} /></a>
-        </div>
         <div className="category-grid">
           {categories.map(({ name, note, icon: Icon, tone }) => (
             <a
-              className="category-card"
+              className={`category-card category-${tone}`}
               href="#medicines"
               key={name}
               onClick={(event) => {
@@ -643,9 +594,9 @@ export default function Home() {
                 selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[name] ?? name);
               }}
             >
-              <span className={`category-icon ${tone}`}><Icon size={26} /></span>
-              <span><strong>{name}</strong><small>{note}</small></span>
-              <ArrowRight size={18} />
+              <span className={`category-icon ${tone}`}><Icon size={24} /></span>
+              <strong>{name}</strong>
+              <small>{note}</small>
             </a>
           ))}
         </div>
@@ -783,12 +734,22 @@ export default function Home() {
 
       <section className="how-section" id="how-it-works">
         <div className="content-section">
-          <span className="section-kicker">SIMPLE. SAFE. TRACKED.</span>
-          <h2>From search to doorstep</h2>
+          <h2>How Medby Works</h2>
           <div className="steps-grid">
-            <div><span>01</span><Search size={23} /><strong>Find your medicine</strong><p>Search by brand or composition and compare unit prices safely.</p></div>
-            <div><span>02</span><ShieldCheck size={23} /><strong>Pharmacist confirms</strong><p>Prescription medicines are reviewed before fulfilment.</p></div>
-            <div><span>03</span><Truck size={23} /><strong>Choose delivery</strong><p>Pharmacy delivery or a Medby partner—tracked end to end.</p></div>
+            <div className="step-item">
+              <span className="step-icon"><Search size={22} /></span>
+              <div><strong>1. Search &amp; Choose</strong><p>Find medicines by brand, name or salt composition.</p></div>
+            </div>
+            <ArrowRight className="step-arrow" size={20} />
+            <div className="step-item">
+              <span className="step-icon"><FileUp size={22} /></span>
+              <div><strong>2. Upload Prescription (if required)</strong><p>Get it reviewed by a pharmacist.</p></div>
+            </div>
+            <ArrowRight className="step-arrow" size={20} />
+            <div className="step-item">
+              <span className="step-icon"><Truck size={22} /></span>
+              <div><strong>3. Get it Delivered</strong><p>Receive genuine medicines from a trusted local pharmacy.</p></div>
+            </div>
           </div>
         </div>
       </section>

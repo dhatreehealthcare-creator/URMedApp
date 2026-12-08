@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
-import { Manrope, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 
-const manrope = Manrope({
+const manrope = Inter({
   variable: "--font-manrope",
   subsets: ["latin"],
 });
 
-const jakarta = Plus_Jakarta_Sans({
+const jakarta = Inter({
   variable: "--font-jakarta",
   subsets: ["latin"],
 });

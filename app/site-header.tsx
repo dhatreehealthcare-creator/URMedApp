@@ -1,0 +1,164 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { BrandLogo } from "./brand-logo";
+import {
+  Boxes,
+  ChevronDown,
+  ClipboardList,
+  HeartPulse,
+  Home,
+  MapPin,
+  Menu,
+  Package,
+  Pill,
+  Search,
+  ShoppingCart,
+  Sparkles,
+  Stethoscope,
+  Tag,
+  UserRound,
+} from "lucide-react";
+
+export type SiteHeaderCategory = { label: string; icon: typeof Pill };
+
+export const SITE_HEADER_CATEGORIES: SiteHeaderCategory[] = [
+  { label: "Medicines", icon: Pill },
+  { label: "Wellness", icon: HeartPulse },
+  { label: "Baby Care", icon: Package },
+  { label: "Health Devices", icon: Stethoscope },
+  { label: "Personal Care", icon: Sparkles },
+  { label: "Hospital Essentials", icon: Boxes },
+];
+
+export function SiteHeader({
+  deliveryLabel,
+  onDeliveryClick,
+  searchQuery,
+  onSearchQueryChange,
+  onSearchSubmit,
+  searchPlaceholder = "Search for medicines, brands or salt composition...",
+  cartCount = 0,
+  onSelectCategory,
+  activeNav,
+}: {
+  deliveryLabel?: string;
+  onDeliveryClick?: () => void;
+  searchQuery: string;
+  onSearchQueryChange: (value: string) => void;
+  onSearchSubmit: () => void;
+  searchPlaceholder?: string;
+  cartCount?: number;
+  onSelectCategory?: (label: string) => void;
+  activeNav?: string;
+}) {
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  return (
+    <header className="site-header">
+      <div className="site-header-top">
+        <Link className="site-header-brand" href="/" aria-label="Medby home"><BrandLogo /></Link>
+
+        <button
+          className="site-header-delivery"
+          onClick={onDeliveryClick}
+          type="button"
+        >
+          <MapPin size={17} />
+          <span>
+            <small>Deliver to</small>
+            <strong>{deliveryLabel || "Choose your location"}</strong>
+          </span>
+          <ChevronDown size={15} />
+        </button>
+
+        <form
+          className="site-header-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSearchSubmit();
+          }}
+          role="search"
+        >
+          <Search size={17} />
+          <input
+            aria-label="Search for medicines, brands or salt composition"
+            onChange={(event) => onSearchQueryChange(event.target.value)}
+            placeholder={searchPlaceholder}
+            value={searchQuery}
+          />
+          <button type="submit">Search</button>
+        </form>
+
+        <div className="site-header-actions">
+          <Link className="site-header-action" href="/customer?section=history">
+            <ClipboardList size={19} />
+            <span>Orders</span>
+          </Link>
+          <Link className="site-header-action" href="/customer">
+            <UserRound size={19} />
+            <span>Sign In</span>
+          </Link>
+          <Link className="site-header-action site-header-cart" href="/customer?section=orders">
+            <span className="site-header-cart-icon">
+              <ShoppingCart size={19} />
+              <b>{cartCount}</b>
+            </span>
+            <span>Cart</span>
+          </Link>
+        </div>
+
+        <button
+          aria-expanded={mobileOpen}
+          aria-label="Open menu"
+          className="site-header-burger"
+          onClick={() => setMobileOpen((current) => !current)}
+          type="button"
+        >
+          <Menu size={22} />
+        </button>
+      </div>
+
+      <nav className={`site-header-nav ${mobileOpen ? "open" : ""}`} aria-label="Category navigation">
+        <div className="site-header-categories">
+          <button
+            aria-expanded={categoriesOpen}
+            className="site-header-categories-trigger"
+            onClick={() => setCategoriesOpen((current) => !current)}
+            type="button"
+          >
+            <Menu size={16} /> All Categories <ChevronDown size={14} />
+          </button>
+          {categoriesOpen && (
+            <div className="site-header-categories-menu" role="menu">
+              {SITE_HEADER_CATEGORIES.map(({ label, icon: Icon }) => (
+                <button
+                  key={label}
+                  onClick={() => {
+                    setCategoriesOpen(false);
+                    setMobileOpen(false);
+                    onSelectCategory?.(label);
+                  }}
+                  role="menuitem"
+                  type="button"
+                >
+                  <Icon size={16} /> {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <Link className={activeNav === "medicines" ? "active" : ""} href="/#medicines">Medicines</Link>
+        <button className={activeNav === "wellness" ? "active" : ""} onClick={() => onSelectCategory?.("Wellness")} type="button">Wellness</button>
+        <button className={activeNav === "baby" ? "active" : ""} onClick={() => onSelectCategory?.("Baby Care")} type="button">Baby Care</button>
+        <button className={activeNav === "devices" ? "active" : ""} onClick={() => onSelectCategory?.("Health Devices")} type="button">Health Devices</button>
+        <button onClick={() => onSelectCategory?.("Personal Care")} type="button">Personal Care</button>
+        <button onClick={() => onSelectCategory?.("Hospital Essentials")} type="button">Hospital Essentials</button>
+        <Link className="site-header-nav-offers" href="/#medicines"><Tag size={14} /> Offers</Link>
+        <Link className="site-header-nav-mobile-only" href="/"><Home size={15} /> Home</Link>
+      </nav>
+    </header>
+  );
+}

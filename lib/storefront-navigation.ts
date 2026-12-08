@@ -8,7 +8,11 @@ export const STOREFRONT_CATEGORY_QUERIES: Record<string, string> = {
   Medicines: "",
   Wellness: "vitamin",
   "Baby care": "baby",
+  "Baby Care": "baby",
   Devices: "monitor",
+  "Health Devices": "monitor",
+  "Personal Care": "care",
+  "Hospital Essentials": "surgical",
 };
 
 export function storefrontAddToCartUrl(inventoryId: number): string {
