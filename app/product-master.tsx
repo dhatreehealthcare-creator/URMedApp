@@ -5,7 +5,7 @@ import { CheckCircle2, Pencil, RefreshCw, Search, ShieldCheck, XCircle } from "l
 import { authenticatedFetch } from "./marketplace-client";
 import { ProductAlternates } from "./product-alternates";
 import { ManufacturerMaster } from "./manufacturer-master";
-import { MedicineNameAutocomplete } from "./catalog-autocomplete";
+import { ManufacturerNameAutocomplete, MedicineNameAutocomplete } from "./catalog-autocomplete";
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 
 const drugScheduleOptions = ["UNCLASSIFIED", "OTC", "G", "H", "H1", "X", "NDPS"];
@@ -212,7 +212,7 @@ export function ProductMaster({ role }: { role: ProductRole }) {
         <label className="portal-field"><span>Trade name *</span><MedicineNameAutocomplete disabled={role === "admin" && !form.id} maxLength={240} onChange={(value) => field("tradeName", value)} onSelect={applyCatalogSuggestion} placeholder="Start typing a brand or medicine name" required value={form.tradeName} /></label>
         {catalogNotice && <div className="portal-note wide catalog-autocomplete-notice"><span>{catalogNotice}</span></div>}
         <label className="portal-field"><span>Dosage form *</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("dosageFormId", event.target.value)} required value={form.dosageFormId}><option value="">Choose form</option>{data?.dosageForms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className="portal-field"><span>Find manufacturer</span><input disabled={role === "admin" && !form.id} onChange={(event) => setManufacturerQuery(event.target.value)} placeholder="Type manufacturer name" value={manufacturerQuery} /></label>
+        <label className="portal-field"><span>Find manufacturer</span><ManufacturerNameAutocomplete disabled={role === "admin" && !form.id} onChange={setManufacturerQuery} onSelect={(suggestion) => setManufacturerQuery(suggestion.name)} placeholder="Type manufacturer name" value={manufacturerQuery} /></label>
         <label className="portal-field"><span>Manufacturer *</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("manufacturerId", event.target.value)} required value={form.manufacturerId}><option value="">Choose manufacturer</option>{data?.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="portal-field"><span>Strength value *</span><input disabled={role === "admin" && !form.id} inputMode="decimal" onChange={(event) => field("strengthValue", event.target.value)} placeholder="650" required value={form.strengthValue} /></label>
         <label className="portal-field"><span>Strength unit *</span><input disabled={role === "admin" && !form.id} onChange={(event) => field("strengthUnit", event.target.value)} placeholder="mg or mg/5ml" required value={form.strengthUnit} /></label>

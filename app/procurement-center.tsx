@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Building2, CheckCircle2, ClipboardList, PackagePlus, Plus, RefreshCw, Search, Trash2, Truck, Wallet } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { ManufacturerNameAutocomplete } from "./catalog-autocomplete";
 import { PurchaseLifecycleCenter } from "./purchase-lifecycle-center";
 import { SupplierDirectory, type SupplierRecord } from "./supplier-directory";
 import { VendorPurchaseUpload } from "./vendor-purchase-upload";
@@ -52,6 +53,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   const [branches, setBranches] = useState<VendorBranchDto[]>([]);
   const [activeBranchId, setActiveBranchId] = useState<number>(0);
   const [purchaseKpis, setPurchaseKpis] = useState<PurchaseSummaryKpis | null>(null);
+  const [proposedManufacturerName, setProposedManufacturerName] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -123,10 +125,9 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
   const saveManufacturer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setBusy("manufacturer"); setError(""); setMessage("");
     try {
-      const form = event.currentTarget; const values = Object.fromEntries(new FormData(form).entries());
-      const response = await authenticatedFetch("/api/vendor/masters", { method: "POST", body: JSON.stringify({ action: "manufacturer", ...values }) });
+      const response = await authenticatedFetch("/api/vendor/masters", { method: "POST", body: JSON.stringify({ action: "manufacturer", name: proposedManufacturerName }) });
       const data = await payload<{ suppliers: Supplier[]; manufacturers: Manufacturer[] }>(response);
-      setSuppliers(data.suppliers); setManufacturers(data.manufacturers); form.reset(); setMessage("Manufacturer submitted for administrator governance review.");
+      setSuppliers(data.suppliers); setManufacturers(data.manufacturers); setProposedManufacturerName(""); setMessage("Manufacturer submitted for administrator governance review.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Manufacturer could not be saved"); }
     finally { setBusy(""); }
   };
@@ -159,7 +160,7 @@ export function ProcurementCenter({ mode }: { mode: "purchase" | "masters" }) {
       </form>
     </section>
     <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">MANUFACTURER MASTER</span><h2>Manufacturers</h2><p>Products use canonical manufacturer IDs. New names require administrator governance approval.</p></div><PackagePlus size={21} /></div>
-      <form className="portal-form-grid one" onSubmit={saveManufacturer}><label className="portal-field"><span>Proposed business name *</span><input name="name" required /></label><button className="portal-secondary wide" disabled={Boolean(busy)} type="submit">{busy === "manufacturer" ? "Submitting…" : "Propose manufacturer"}</button></form>
+      <form className="portal-form-grid one" onSubmit={saveManufacturer}><label className="portal-field"><span>Proposed business name *</span><ManufacturerNameAutocomplete onChange={setProposedManufacturerName} onSelect={(suggestion) => setProposedManufacturerName(suggestion.name)} placeholder="Start typing a manufacturer name" required value={proposedManufacturerName} /></label><button className="portal-secondary wide" disabled={Boolean(busy)} type="submit">{busy === "manufacturer" ? "Submitting…" : "Propose manufacturer"}</button></form>
       <div className="master-list live-master-list">{manufacturers.map((manufacturer) => <article key={manufacturer.id}><span>{manufacturer.name.slice(0, 2).toUpperCase()}</span><div><strong>{manufacturer.name}</strong><small>{Number(manufacturer.linkedProducts).toLocaleString("en-IN")} linked products</small></div></article>)}</div>
     </section>
   </div><SupplierDirectory onEdit={setEditingSupplier} refreshVersion={supplierRefreshVersion} /></div>;

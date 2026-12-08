@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Factory, RefreshCw, Search, XCircle } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { ManufacturerNameAutocomplete } from "./catalog-autocomplete";
 
 type Manufacturer = { id: number; name: string; linkedProducts: number; aliases: string | null };
 type ManufacturerRequest = {
@@ -83,7 +84,7 @@ export function ManufacturerMaster({ role }: { role: "vendor" | "admin" }) {
       <label className="portal-field"><span>Change type *</span><select value={requestType} onChange={(event) => setRequestType(event.target.value as typeof requestType)}><option value="new">New manufacturer</option><option value="rename">Rename canonical manufacturer</option><option value="merge">Merge duplicate manufacturer</option></select></label>
       {requestType !== "new" && <label className="portal-field"><span>{requestType === "merge" ? "Duplicate/source manufacturer" : "Manufacturer"} *</span><select value={sourceId} onChange={(event) => setSourceId(event.target.value)} required><option value="">Choose source</option>{data.manufacturers.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
       {requestType === "merge" && <label className="portal-field"><span>Canonical target *</span><select value={targetId} onChange={(event) => setTargetId(event.target.value)} required><option value="">Choose target</option>{data.manufacturers.filter((item) => String(item.id) !== sourceId).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}
-      {requestType !== "merge" && <label className="portal-field"><span>{requestType === "new" ? "Proposed name" : "New canonical name"} *</span><input value={proposedName} onChange={(event) => setProposedName(event.target.value)} maxLength={180} required /></label>}
+      {requestType !== "merge" && <label className="portal-field"><span>{requestType === "new" ? "Proposed name" : "New canonical name"} *</span><ManufacturerNameAutocomplete maxLength={180} onChange={setProposedName} onSelect={(suggestion) => setProposedName(suggestion.name)} placeholder="Start typing a manufacturer name" required value={proposedName} /></label>}
       <div className="wide"><button className="portal-primary" type="submit">Submit for governance</button></div>
     </form>}
     <form className="product-master-filters" onSubmit={(event) => { event.preventDefault(); void load(); }}><label><Search size={15}/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Canonical name, alias or vendor" /></label><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">All requests</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="withdrawn">Withdrawn</option></select><button className="portal-outline" type="submit">Search</button></form>

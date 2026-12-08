@@ -117,12 +117,16 @@ export function ManufacturerNameAutocomplete({
   onSelect,
   placeholder,
   disabled,
+  required,
+  maxLength,
 }: {
   value: string;
   onChange: (value: string) => void;
   onSelect: (suggestion: CatalogManufacturerSuggestion) => void;
   placeholder?: string;
   disabled?: boolean;
+  required?: boolean;
+  maxLength?: number;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -140,12 +144,14 @@ export function ManufacturerNameAutocomplete({
     <div className="catalog-autocomplete" ref={containerRef}>
       <input
         disabled={disabled}
+        maxLength={maxLength}
         onChange={(event) => {
           onChange(event.target.value);
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
         placeholder={placeholder}
+        required={required}
         value={value}
       />
       {open && suggestions.length > 0 && (
