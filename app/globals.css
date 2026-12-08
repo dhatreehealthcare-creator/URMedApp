@@ -358,13 +358,20 @@ footer { background: var(--ink); color: white; }
 .option-grid button span { display: grid; }
 .option-grid button strong { color: var(--ink); font-size: 10px; }
 .option-grid button small { margin-top: 3px; color: var(--muted); font-size: 8px; line-height: 1.35; }
-.bill-summary { margin-top: 25px; padding: 15px; display: grid; gap: 9px; border-radius: 14px; background: #f7f9f8; }
+.bill-summary { margin-top: 25px; padding: 15px; display: grid; gap: 9px; border-radius: var(--radius-md); background: var(--page-bg); }
 .bill-summary span { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
 .bill-summary strong { color: var(--ink); }
 .bill-summary .bill-total { margin-top: 3px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 800; }
-.place-order { width: 100%; height: 51px; margin-top: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 14px; color: white; background: var(--teal); font-size: 12px; font-weight: 850; cursor: pointer; }
+.place-order { width: 100%; height: 51px; margin-top: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: var(--radius-md); color: white; background: var(--brand-green); font-size: 12px; font-weight: 850; cursor: pointer; }
 .place-order:disabled { opacity: .5; cursor: not-allowed; }
 .checkout-note { margin: 10px 0 0; color: #82908e; font-size: 8px; text-align: center; }
+
+.checkout-steps { display: grid; gap: 16px; margin-top: 16px; }
+.checkout-step { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); }
+.checkout-step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.checkout-step-head.review { margin-top: 18px; }
+.checkout-step-head h3 { margin: 0; font-family: var(--font-jakarta), sans-serif; font-size: 15px; color: var(--brand-navy); }
+.checkout-step-num { width: 24px; height: 24px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: var(--mint); color: var(--brand-green); font-size: 12px; font-weight: 800; }
 .order-success { min-height: calc(100vh - 130px); padding: 70px 25px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .order-success > span { width: 72px; height: 72px; display: grid; place-items: center; border-radius: 50%; color: var(--teal); background: var(--mint); }
 .order-success h3 { margin: 24px 0 8px; font-family: var(--font-jakarta); font-size: 25px; }
@@ -1138,7 +1145,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .geo-coordinate-grid { padding: 10px 12px 4px; display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: 10px; }
 .geo-coordinate-grid .portal-field input { background: #fff; }
 .geo-coordinate-grid > a { min-height: 38px; padding: 0 11px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #bfd9d3; border-radius: 9px; color: var(--teal); background: #fff; font-size: 8px; font-weight: 800; }
-.delivery-zone { min-height: 54px; padding: 10px 12px; display: flex; align-items: center; gap: 9px; border-radius: 11px; }
+.delivery-zone { min-height: 54px; padding: 10px 12px; display: flex; align-items: center; gap: 9px; border-radius: var(--radius-md); }
 .delivery-zone.inside { color: #08705f; background: #e9f8f2; border: 1px solid #bee4d8; }
 .delivery-zone.outside { color: #a14b31; background: #fff3ed; border: 1px solid #f3c9ba; }
 .delivery-zone span { display: grid; gap: 2px; }
@@ -1532,6 +1539,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
   .baseline-metrics { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
   .card-cta-pair { justify-content: stretch; }
   .floating-card { position: static; margin-top: 10px; box-shadow: 0 6px 16px rgba(19,80,70,.08); }
+  .checkout-step { padding: 14px; border-radius: var(--radius-md); }
 }
 
 /* Medby Group 3: Vendor Portal Upload, OCR Review, Purchase Lifecycle & Inventory */
@@ -1590,7 +1598,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .suggestion-row-reference:hover { opacity: 1; }
 .suggestion-right em.match-reference { background: #fef3c7; color: #92400e; }
 .results-count-pill { display: inline-block; margin-left: 10px; padding: 3px 9px; border-radius: 999px; background: #eef7f4; color: var(--teal); font-size: 12px; font-weight: 700; vertical-align: middle; }
-.guest-checkout-prompt { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px dashed #cddbd7; border-radius: 14px; color: #087f5b; background: #f9fbfa; flex-wrap: wrap; }
+.guest-checkout-prompt { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px dashed #cddbd7; border-radius: var(--radius-md); color: var(--brand-green); background: var(--page-bg); flex-wrap: wrap; }
 .guest-checkout-prompt > span { display: grid; gap: 3px; flex: 1; min-width: 180px; }
 .guest-checkout-prompt strong { color: #153f38; font-size: 13px; }
 .guest-checkout-prompt small { color: #637772; font-size: 11px; line-height: 1.5; }
