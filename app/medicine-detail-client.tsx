@@ -14,13 +14,12 @@ import {
   MapPin,
   Package,
   Pill,
-  Search,
   ShieldAlert,
   ShoppingCart,
   Truck,
 } from "lucide-react";
-import { BrandLogo } from "./brand-logo";
-import { medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
+import { SiteHeader } from "./site-header";
+import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
 import { addCustomerCartLine, loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerCart, saveStoredCustomerPincode } from "../lib/customer-cart";
 import type {
   CatalogAlternativeEntry,
@@ -69,6 +68,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   const [cartCount, setCartCount] = useState(0);
   const [addedInventoryId, setAddedInventoryId] = useState(0);
   const [headerQuery, setHeaderQuery] = useState("");
+  const [pinPopoverOpen, setPinPopoverOpen] = useState(false);
 
   useEffect(() => {
     if (initialPincode) {
@@ -165,26 +165,17 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
 
   return (
     <main className="site-shell">
-      <header className="topbar">
-        <div className="nav-wrap">
-          <Link className="brand" href="/" aria-label="Medby home"><BrandLogo /></Link>
-          <form
-            className="header-search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              router.push(headerQuery.trim() ? `/?q=${encodeURIComponent(headerQuery.trim())}` : "/");
-            }}
-            role="search"
-          >
-            <Search size={16} />
-            <input
-              aria-label="Search medicines by brand name, generic, or composition"
-              onChange={(e) => setHeaderQuery(e.target.value)}
-              placeholder="Search medicines, brands, or compositions"
-              value={headerQuery}
-            />
-            <button type="submit">Search</button>
-          </form>
+      <SiteHeader
+        cartCount={cartCount}
+        deliveryLabel={pincode ? `PIN ${pincode}` : undefined}
+        onDeliveryClick={() => setPinPopoverOpen((current) => !current)}
+        onSearchQueryChange={setHeaderQuery}
+        onSearchSubmit={() => router.push(headerQuery.trim() ? `/?q=${encodeURIComponent(headerQuery.trim())}` : "/")}
+        onSelectCategory={(label) => router.push(`/?q=${encodeURIComponent(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}#medicines`)}
+        searchQuery={headerQuery}
+      />
+      {pinPopoverOpen && (
+        <div className="content-section pin-popover" role="region" aria-label="Check PIN code availability">
           <form className="pin-checker-inline" onSubmit={applyPincode}>
             <MapPin size={16} />
             <input
@@ -197,12 +188,8 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
             />
             <button type="submit">Check PIN</button>
           </form>
-          <div className="nav-actions">
-            <Link className="workspace-link" href="/customer?section=prescriptions"><FileUp size={15} /> Upload Rx</Link>
-            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart"><ShoppingCart size={18} /> <span>Live cart{cartCount > 0 ? ` (${cartCount})` : ""}</span></Link>
-          </div>
         </div>
-      </header>
+      )}
 
       <div className="medicine-detail-wrap">
         <div className="detail-breadcrumb">

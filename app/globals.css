@@ -1386,7 +1386,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .detail-breadcrumb a { display: inline-flex; align-items: center; gap: 6px; color: var(--teal); text-decoration: none; font-weight: 600; font-size: 14px; }
 .pin-active-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; background: #e8f7f1; color: var(--teal); font-size: 12px; font-weight: 600; }
 
-.medicine-hero-card, .detail-panel { min-width: 0; max-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 22px; }
+.medicine-hero-card, .detail-panel { min-width: 0; max-width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 22px; box-shadow: var(--shadow-card); }
 .medicine-hero-card { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 26px; }
 .medicine-hero-card > *, .detail-panel > *, .non-eq-panel, .non-eq-item, .clinical-grid > * { min-width: 0; }
 .medicine-hero-info h1, .detail-panel-head h2, .clinical-grid p, .non-eq-item strong, .non-eq-item small { overflow-wrap: anywhere; }
