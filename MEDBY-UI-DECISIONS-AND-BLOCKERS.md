@@ -13,6 +13,9 @@ Running log of judgment calls made during the redesign and any external blockers
 3. **Global theme application (Inter font, color tokens) intentionally affects vendor/admin/delivery pages too.**
    Per the user's explicit mid-session instruction ("make sure all our application now use the same theme and layouts exactly same"), and because the font (`app/layout.tsx`) and color tokens (`app/globals.css` `:root`) live in shared root files, updating them for the customer redesign unavoidably (and intentionally) changes typography/colors everywhere, including vendor and admin surfaces. Vendor/admin page **layouts** are explicitly NOT being restructured, per the original brief's exclusion — only the shared tokens/typography are inherited.
 
+3. **`.portal-panel-heading` mobile layout gap — pre-existing, not touched this session.**
+   At narrow viewports (checked at 375px on `/customer` registration view), the heading icon (e.g. the `ShieldCheck` in the account panel) wraps onto its own line with a large empty gap above it. This is caused by `.portal-panel-heading`'s existing `flex-wrap: wrap` + `justify-content: space-between` rule (`app/globals.css`, not modified in this session) — pre-dates all redesign work here. Flagged for a future responsive-polish pass; out of scope for the customer-page token/structure work done in Phases 1-6 since this class is shared with vendor/admin headers too.
+
 ## Blockers
 
 1. **Cloudflare D1 free-tier daily row-read quota exhaustion (external, not a code regression).**
