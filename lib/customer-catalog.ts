@@ -12,6 +12,7 @@ import {
 } from "./medicine-matching.ts";
 import { currentOperationalVendorPredicate } from "./operational-vendor.ts";
 import { attachPublishedVendorLocation } from "./vendor-public-location.ts";
+import { searchCatalogMedicines, type CatalogMedicineSuggestion } from "./medicine-catalog-search.ts";
 
 export type CatalogSearchMode = "all" | "brand" | "generic" | "composition";
 
@@ -863,11 +864,11 @@ export async function suggestCatalogMedicines(
   pincodeRaw = "",
   limitRaw = 8,
   searchMode: CatalogSearchMode = "all",
-): Promise<{ query: string; pincode: string; suggestions: CatalogSuggestion[] }> {
+): Promise<{ query: string; pincode: string; suggestions: CatalogSuggestion[]; referenceSuggestions: CatalogMedicineSuggestion[] }> {
   const query = normalizeCatalogQuery(queryRaw);
   const pincode = normalizePincode(pincodeRaw);
   const limit = Math.min(Math.max(limitRaw || 8, 1), 12);
-  if (!query) return { query: "", pincode, suggestions: [] };
+  if (!query) return { query: "", pincode, suggestions: [], referenceSuggestions: [] };
 
   const items = await searchCatalogOffers(conn, { query, pincode, searchMode, limit });
   const suggestions: CatalogSuggestion[] = items.map((item) => {
@@ -898,7 +899,17 @@ export async function suggestCatalogMedicines(
       matchType,
     };
   });
-  return { query, pincode, suggestions };
+
+  let referenceSuggestions: CatalogMedicineSuggestion[] = [];
+  if (suggestions.length < 3) {
+    const knownNames = new Set(suggestions.map((item) => normalizeCatalogQuery(item.name)));
+    const referenceMatches = await searchCatalogMedicines(conn, query, 6);
+    referenceSuggestions = referenceMatches
+      .filter((match) => !knownNames.has(normalizeCatalogQuery(match.name)))
+      .slice(0, 5);
+  }
+
+  return { query, pincode, suggestions, referenceSuggestions };
 }
 
 function toMatchProfile(item: CatalogItemDto): MedicineMatchProfile {

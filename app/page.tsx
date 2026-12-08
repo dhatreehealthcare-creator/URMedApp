@@ -16,6 +16,7 @@ import {
   saveStoredCustomerPincode,
 } from "../lib/customer-cart";
 import type { CatalogItemDto, CatalogSearchMode, CatalogSuggestion } from "../lib/customer-catalog";
+import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 import {
   ArrowRight,
   BadgeIndianRupee,
@@ -107,6 +108,7 @@ export default function Home() {
   const [serviceableOnly, setServiceableOnly] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
+  const [referenceSuggestions, setReferenceSuggestions] = useState<CatalogMedicineSuggestion[]>([]);
   const [settledSuggestQuery, setSettledSuggestQuery] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [catalogResults, setCatalogResults] = useState<StorefrontProduct[]>([]);
@@ -148,8 +150,9 @@ export default function Home() {
         if (activePincode) params.set("pincode", activePincode);
         const response = await fetch(`/api/catalog/suggest?${params}`, { signal: controller.signal });
         if (!response.ok) return;
-        const payload = (await response.json()) as { suggestions: CatalogSuggestion[] };
+        const payload = (await response.json()) as { suggestions: CatalogSuggestion[]; referenceSuggestions?: CatalogMedicineSuggestion[] };
         setSuggestions(payload.suggestions ?? []);
+        setReferenceSuggestions(payload.referenceSuggestions ?? []);
       } catch {
         // Silent suggestion abort/network recovery
       } finally {
@@ -473,6 +476,29 @@ export default function Home() {
                         </span>
                       </Link>
                     ))
+                  )}
+                  {referenceSuggestions.length > 0 && (
+                    <div className="suggestion-reference-group">
+                      <div className="suggestion-reference-heading">Also found in the medicine reference database (not stocked near you yet)</div>
+                      {referenceSuggestions.map((item) => (
+                        <button
+                          className="suggestion-row suggestion-row-reference"
+                          key={item.id}
+                          onClick={() => setQuery(item.name)}
+                          type="button"
+                        >
+                          <div>
+                            <strong>{item.name}</strong>
+                            <small>
+                              {[item.composition, item.manufacturerName].filter(Boolean).join(" · ")}
+                            </small>
+                          </div>
+                          <span className="suggestion-right">
+                            <em className="match-reference">Not available to order</em>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}

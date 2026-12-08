@@ -97,9 +97,10 @@ export async function searchCatalogMedicines(
              pack_type, packaging, schedule, mrp_paise, gst_percent, hsn_code,
              india_status, status_detail
       FROM catalog_medicines
-      WHERE normalized_name LIKE $1 OR normalized_brand LIKE $1
+      WHERE normalized_name LIKE $1 OR normalized_brand LIKE $1 OR lower(composition) LIKE $1
       ORDER BY
         (normalized_name LIKE $2 OR normalized_brand LIKE $2) DESC,
+        (lower(composition) LIKE $2) DESC,
         length(name) ASC,
         name ASC
       LIMIT $3
@@ -114,9 +115,10 @@ export async function searchCatalogMedicines(
            pack_type, packaging, schedule, mrp_paise, gst_percent, hsn_code,
            india_status, status_detail
     FROM catalog_medicines
-    WHERE normalized_name LIKE ?1 OR normalized_brand LIKE ?1
+    WHERE normalized_name LIKE ?1 OR normalized_brand LIKE ?1 OR lower(composition) LIKE ?1
     ORDER BY
       (normalized_name LIKE ?2 OR normalized_brand LIKE ?2) DESC,
+      (lower(composition) LIKE ?2) DESC,
       length(name) ASC,
       name ASC
     LIMIT ?3
