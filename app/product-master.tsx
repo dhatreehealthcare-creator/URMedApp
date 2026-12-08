@@ -5,6 +5,25 @@ import { CheckCircle2, Pencil, RefreshCw, Search, ShieldCheck, XCircle } from "l
 import { authenticatedFetch } from "./marketplace-client";
 import { ProductAlternates } from "./product-alternates";
 import { ManufacturerMaster } from "./manufacturer-master";
+import { MedicineNameAutocomplete } from "./catalog-autocomplete";
+import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
+
+const drugScheduleOptions = ["UNCLASSIFIED", "OTC", "G", "H", "H1", "X", "NDPS"];
+const gstPercentOptions = [0, 5, 12, 18, 28];
+
+function parseComposition(composition: string) {
+  const firstIngredient = composition.split(",")[0]?.trim() ?? "";
+  const match = firstIngredient.match(/^(.*?)\(([\d.]+)\s*([a-zA-Z/%]+)\)\s*$/);
+  if (match) {
+    return { genericName: match[1].trim(), strengthValue: match[2], strengthUnit: match[3] };
+  }
+  return { genericName: firstIngredient || composition.trim(), strengthValue: "", strengthUnit: "" };
+}
+
+function nearestGstPercent(value: number | null) {
+  if (value === null) return null;
+  return gstPercentOptions.reduce((closest, option) => (Math.abs(option - value) < Math.abs(closest - value) ? option : closest));
+}
 
 type ProductRole = "vendor" | "admin";
 
@@ -97,6 +116,7 @@ export function ProductMaster({ role }: { role: ProductRole }) {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [alternateBase, setAlternateBase] = useState<ProductRow | null>(null);
+  const [catalogNotice, setCatalogNotice] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -122,6 +142,27 @@ export function ProductMaster({ role }: { role: ProductRole }) {
 
   const field = (name: keyof typeof emptyForm, value: string | number) => setForm((current) => ({ ...current, [name]: value }));
 
+  const applyCatalogSuggestion = (suggestion: CatalogMedicineSuggestion) => {
+    const { genericName, strengthValue, strengthUnit } = parseComposition(suggestion.composition);
+    setForm((current) => ({
+      ...current,
+      tradeName: suggestion.name,
+      genericName: genericName || current.genericName,
+      strengthValue: strengthValue || current.strengthValue,
+      strengthUnit: strengthUnit || current.strengthUnit,
+      packType: suggestion.packType || current.packType,
+      hsnCode: suggestion.hsnCode || current.hsnCode,
+      gstPercent: nearestGstPercent(suggestion.gstPercent) !== null ? String(nearestGstPercent(suggestion.gstPercent)) : current.gstPercent,
+      drugSchedule: drugScheduleOptions.includes(suggestion.schedule) ? suggestion.schedule : current.drugSchedule,
+    }));
+    setManufacturerQuery(suggestion.manufacturerName);
+    setCatalogNotice(
+      suggestion.isAvailable
+        ? ""
+        : `Reference catalogue flags this product as "${suggestion.indiaStatus}"${suggestion.statusDetail ? ` — ${suggestion.statusDetail}` : ""}. Review before submitting.`,
+    );
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
@@ -135,6 +176,7 @@ export function ProductMaster({ role }: { role: ProductRole }) {
     }
     setMessage(role === "vendor" ? payload.message ?? "Submission is pending governance review." : "Global product changes saved and audit logged.");
     setForm(emptyForm);
+    setCatalogNotice("");
     await load();
   };
 
@@ -155,7 +197,7 @@ export function ProductMaster({ role }: { role: ProductRole }) {
       return;
     }
     setMessage(`Product ${action === "approve" ? "approved" : action === "withdraw" ? "withdrawn" : `${action}ed`}.`);
-    if (form.id === product.id) setForm(emptyForm);
+    if (form.id === product.id) { setForm(emptyForm); setCatalogNotice(""); }
     await load();
   };
 
@@ -167,7 +209,8 @@ export function ProductMaster({ role }: { role: ProductRole }) {
       <form className="portal-form-grid" onSubmit={submit}>
         {role === "admin" && !form.id && <div className="portal-note wide"><ShieldCheck size={18} /><span><strong>Select a record below</strong><small>Administrators edit governed records; vendors originate new submissions.</small></span></div>}
         <label className="portal-field"><span>Drug / generic name *</span><input disabled={role === "admin" && !form.id} maxLength={180} onChange={(event) => field("genericName", event.target.value)} required value={form.genericName} /></label>
-        <label className="portal-field"><span>Trade name *</span><input disabled={role === "admin" && !form.id} maxLength={240} onChange={(event) => field("tradeName", event.target.value)} required value={form.tradeName} /></label>
+        <label className="portal-field"><span>Trade name *</span><MedicineNameAutocomplete disabled={role === "admin" && !form.id} maxLength={240} onChange={(value) => field("tradeName", value)} onSelect={applyCatalogSuggestion} placeholder="Start typing a brand or medicine name" required value={form.tradeName} /></label>
+        {catalogNotice && <div className="portal-note wide catalog-autocomplete-notice"><span>{catalogNotice}</span></div>}
         <label className="portal-field"><span>Dosage form *</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("dosageFormId", event.target.value)} required value={form.dosageFormId}><option value="">Choose form</option>{data?.dosageForms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="portal-field"><span>Find manufacturer</span><input disabled={role === "admin" && !form.id} onChange={(event) => setManufacturerQuery(event.target.value)} placeholder="Type manufacturer name" value={manufacturerQuery} /></label>
         <label className="portal-field"><span>Manufacturer *</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("manufacturerId", event.target.value)} required value={form.manufacturerId}><option value="">Choose manufacturer</option>{data?.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
@@ -183,7 +226,7 @@ export function ProductMaster({ role }: { role: ProductRole }) {
         <label className="portal-field"><span>Drug schedule</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("drugSchedule", event.target.value)} value={form.drugSchedule}>{["UNCLASSIFIED", "OTC", "G", "H", "H1", "X", "NDPS"].map((value) => <option key={value}>{value}</option>)}</select></label>
         <label className="portal-field"><span>Cold-chain required?</span><select disabled={role === "admin" && !form.id} onChange={(event) => field("coldChainRequired", event.target.value)} value={form.coldChainRequired}><option value="false">No</option><option value="true">Yes</option></select></label>
         <label className="portal-field wide"><span>Product information</span><textarea disabled={role === "admin" && !form.id} maxLength={2000} onChange={(event) => field("productInformation", event.target.value)} rows={3} value={form.productInformation} /></label>
-        {!(role === "admin" && !form.id) && <div className="wide portal-button-row"><button className="portal-primary" type="submit">{form.id ? "Save structured fields" : "Submit for governance"}</button>{form.id > 0 && <button className="portal-outline" onClick={() => setForm(emptyForm)} type="button">Cancel edit</button>}</div>}
+        {!(role === "admin" && !form.id) && <div className="wide portal-button-row"><button className="portal-primary" type="submit">{form.id ? "Save structured fields" : "Submit for governance"}</button>{form.id > 0 && <button className="portal-outline" onClick={() => { setForm(emptyForm); setCatalogNotice(""); }} type="button">Cancel edit</button>}</div>}
       </form>
     </section>
 

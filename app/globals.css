@@ -648,6 +648,15 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .portal-note strong { font-size: 8px; }
 .portal-note small { margin-top: 3px; color: #9b8160; font-size: 7px; line-height: 1.45; }
 .portal-success { grid-column: 1 / -1; padding: 13px 15px; display: flex; align-items: center; gap: 9px; border: 1px solid #b9dfd4; border-radius: 12px; color: #196d5b; background: #ebf8f3; font-size: 9px; font-weight: 750; }
+.catalog-autocomplete { position: relative; }
+.catalog-autocomplete-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 260px; overflow-y: auto; margin: 0; padding: 6px; list-style: none; background: #fff; border: 1px solid #dbe5e2; border-radius: 10px; box-shadow: 0 10px 24px rgba(10, 30, 25, .12); }
+.catalog-autocomplete-list li { margin: 0; }
+.catalog-autocomplete-list button { width: 100%; display: grid; gap: 2px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; font: inherit; }
+.catalog-autocomplete-list button:hover, .catalog-autocomplete-list button:focus { background: #f1f7f5; }
+.catalog-autocomplete-name { display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 700; color: var(--ink); }
+.catalog-autocomplete-list small { color: var(--muted); font-size: 7.5px; }
+.catalog-autocomplete-flag { font-style: normal; padding: 1px 6px; border-radius: 999px; color: #a34840; background: #fcecea; font-size: 6.5px; font-weight: 750; text-transform: uppercase; }
+.catalog-autocomplete-notice { background: #fcecea; color: #a34840; }
 .portal-step { padding: 20px; }
 .portal-step > span { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; color: var(--teal); background: var(--mint); }
 .portal-step h3 { margin: 15px 0 6px; font-size: 13px; }

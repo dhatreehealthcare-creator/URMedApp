@@ -2272,3 +2272,45 @@ export const productClinicalInfo = pgTable("product_clinical_info", {
   reviewStatus: text("review_status", { enum: ["reviewed", "needs_review"] }).notNull().default("needs_review"),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
 });
+
+// Ungoverned reference/lookup catalog imported from a third-party Indian medicine
+// database, used only to power typeahead suggestions when a vendor fills in the
+// product-master "Submit a medicine" form. Deliberately separate from the governed
+// `products`/`manufacturers` tables and their approval workflow — picking a
+// suggestion here only pre-fills form fields; the normal governance flow still applies.
+export const catalogManufacturers = pgTable("catalog_manufacturers", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  productCount: integer("product_count").notNull().default(0),
+  mainCategory: text("main_category").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("catalog_manufacturers_normalized_name_uidx").on(table.normalizedName),
+]);
+
+export const catalogMedicines = pgTable("catalog_medicines", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedByDefaultAsIdentity(),
+  sourceProductId: text("source_product_id").notNull(),
+  name: text("name").notNull(),
+  normalizedName: text("normalized_name").notNull(),
+  brand: text("brand").notNull().default(""),
+  normalizedBrand: text("normalized_brand").notNull().default(""),
+  brandFamily: text("brand_family").notNull().default(""),
+  manufacturerName: text("manufacturer_name").notNull().default(""),
+  composition: text("composition").notNull().default(""),
+  category: text("category").notNull().default(""),
+  packType: text("pack_type").notNull().default(""),
+  packaging: text("packaging").notNull().default(""),
+  schedule: text("schedule").notNull().default(""),
+  mrpPaise: integer("mrp_paise"),
+  gstPercent: integer("gst_percent"),
+  hsnCode: text("hsn_code").notNull().default(""),
+  indiaStatus: text("india_status").notNull().default(""),
+  statusDetail: text("status_detail").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("catalog_medicines_source_product_id_uidx").on(table.sourceProductId),
+  index("catalog_medicines_normalized_name_idx").on(table.normalizedName),
+  index("catalog_medicines_normalized_brand_idx").on(table.normalizedBrand),
+]);
