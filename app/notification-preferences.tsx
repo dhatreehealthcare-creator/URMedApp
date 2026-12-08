@@ -65,7 +65,7 @@ export function NotificationPreferences() {
       setBusy(null);
     }
   };
-  return <section className={`portal-panel ${styles.panel}`}><div className="portal-panel-heading"><div><span className="portal-kicker">CHANNEL CONTROL</span><h2>Notification preferences</h2><p>Essential account and safety notices stay available in-app. Reminder and marketing channels remain your choice and require their purpose consent.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
+  return <section className={`portal-panel ${styles.panel}`}><div className="portal-panel-heading"><div><span className="portal-kicker">NOTIFICATIONS</span><h2>Notification preferences</h2><p>Choose how you'd like to hear about order updates and refill reminders.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
     <p className={styles.intro}><BellRing size={14} /> Notification policy version {settings?.policyVersion?.split("-").at(-1) ?? "2026.1"}. SMS is unavailable until Medby configures a provider and a separate consent flow.</p>
     {!settings?.emailVerified && <p className={styles.notice}>Verify your account email before enabling any email channel.</p>}{error && <p className={styles.error}>{error}</p>}
     <div className={styles.grid}>{settings?.preferences.map((preference) => {

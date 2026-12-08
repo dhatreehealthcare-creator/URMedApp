@@ -89,7 +89,7 @@ function ReportsView() {
 }
 
 function CustomerPortal({ section }: { section: CustomerSection }) {
-  if (section === "account") return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">AUTHENTICATED CUSTOMER</span><h2>Your protected account</h2><p>This workspace is available only while the active customer session matches the `/customer` route.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>Customer session verified</strong><small>Orders, purchase history, saved delivery details, and pill reminders remain scoped to this account by the server APIs.</small></span></div></section><NotificationPreferences /></div>;
+  if (section === "account") return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You're signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
   return <div className="portal-stack"><RefillCenter /><CustomerSafetyCenter /></div>;
 }
 
