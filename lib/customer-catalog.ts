@@ -90,6 +90,7 @@ export type CatalogItemDto = {
   governanceStatus: string;
   active: boolean;
   inventoryId: number | null;
+  vendorId: number | null;
   branchId: number | null;
   branchName: string | null;
   pharmacyName: string | null;
@@ -415,6 +416,7 @@ export function mapRawCatalogRow(
     governanceStatus: String(raw.governanceStatus ?? "approved"),
     active: raw.active === undefined ? true : Boolean(raw.active),
     inventoryId: raw.inventoryId ? Number(raw.inventoryId) : null,
+    vendorId: raw.vendorId ? Number(raw.vendorId) : null,
     branchId,
     branchName,
     pharmacyName: raw.pharmacyName ? String(raw.pharmacyName) : null,
@@ -565,7 +567,7 @@ export async function searchCatalogPaginated(
         p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
         p.governance_status AS "governanceStatus", p.active,
         p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
-        i.id AS "inventoryId", i.branch_id AS "branchId",
+        i.id AS "inventoryId", i.vendor_id AS "vendorId", i.branch_id AS "branchId",
         COALESCE(offer_branch.name, v.business_name) AS "branchName",
         COALESCE(offer_branch.pincode, '') AS "branchPincode",
         i.sale_price_paise AS "salePricePaise",
@@ -716,7 +718,7 @@ export async function searchCatalogPaginated(
       p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
       p.governance_status AS governanceStatus, p.active,
       p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
-      i.id AS inventoryId, i.branch_id AS branchId,
+      i.id AS inventoryId, i.vendor_id AS vendorId, i.branch_id AS branchId,
       COALESCE(offer_branch.name, v.business_name) AS branchName,
       COALESCE(offer_branch.pincode, '') AS branchPincode,
       i.sale_price_paise AS salePricePaise,
@@ -1005,7 +1007,7 @@ export async function getProductCatalogDetail(
           p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
           p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
           p.product_information AS "productInformation", p.governance_status AS "governanceStatus", p.active,
-          i.id AS "inventoryId", i.branch_id AS "branchId",
+          i.id AS "inventoryId", i.vendor_id AS "vendorId", i.branch_id AS "branchId",
           COALESCE(offer_branch.name, v.business_name) AS "branchName",
           COALESCE(offer_branch.pincode, '') AS "branchPincode",
           i.sale_price_paise AS "salePricePaise",
@@ -1110,7 +1112,7 @@ export async function getProductCatalogDetail(
             p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
             p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
             p.product_information AS productInformation, p.governance_status AS governanceStatus, p.active,
-            i.id AS inventoryId, i.branch_id AS branchId,
+            i.id AS inventoryId, i.vendor_id AS vendorId, i.branch_id AS branchId,
             COALESCE(offer_branch.name, v.business_name) AS branchName,
             COALESCE(offer_branch.pincode, '') AS branchPincode,
             i.sale_price_paise AS salePricePaise,
@@ -1253,7 +1255,7 @@ export async function getProductCatalogDetail(
               p.reference_mrp_paise AS "referenceMrpPaise", p.reference_sale_price_paise AS "referenceSalePricePaise",
               p.governance_status AS "governanceStatus", p.active,
               p.strength_value AS "strengthValue", p.strength_unit AS "strengthUnit",
-              i.id AS "inventoryId", i.branch_id AS "branchId",
+              i.id AS "inventoryId", i.vendor_id AS "vendorId", i.branch_id AS "branchId",
               COALESCE(offer_branch.name, v.business_name) AS "branchName",
               COALESCE(offer_branch.pincode, '') AS "branchPincode",
               i.sale_price_paise AS "salePricePaise",
@@ -1378,7 +1380,7 @@ export async function getProductCatalogDetail(
                 p.reference_mrp_paise AS referenceMrpPaise, p.reference_sale_price_paise AS referenceSalePricePaise,
                 p.governance_status AS governanceStatus, p.active,
                 p.strength_value AS strengthValue, p.strength_unit AS strengthUnit,
-                i.id AS inventoryId, i.branch_id AS branchId,
+                i.id AS inventoryId, i.vendor_id AS vendorId, i.branch_id AS branchId,
                 COALESCE(offer_branch.name, v.business_name) AS branchName,
                 COALESCE(offer_branch.pincode, '') AS branchPincode,
                 i.sale_price_paise AS salePricePaise,

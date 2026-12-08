@@ -14,13 +14,14 @@ import {
   MapPin,
   Package,
   Pill,
+  Search,
   ShieldAlert,
   ShoppingCart,
   Truck,
 } from "lucide-react";
 import { BrandLogo } from "./brand-logo";
 import { medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
-import { loadStoredCustomerPincode, saveStoredCustomerPincode } from "../lib/customer-cart";
+import { addCustomerCartLine, loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerCart, saveStoredCustomerPincode } from "../lib/customer-cart";
 import type {
   CatalogAlternativeEntry,
   CatalogClinicalInfo,
@@ -65,6 +66,9 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   const [data, setData] = useState<DetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [cartCount, setCartCount] = useState(0);
+  const [addedInventoryId, setAddedInventoryId] = useState(0);
+  const [headerQuery, setHeaderQuery] = useState("");
 
   useEffect(() => {
     if (initialPincode) {
@@ -78,6 +82,46 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
       setPincodeInput(storedPin);
     }
   }, [initialPincode]);
+
+  useEffect(() => {
+    setCartCount(loadStoredCustomerCart().reduce((sum, item) => sum + item.quantity, 0));
+  }, []);
+
+  const addToCart = (item: CatalogItemDto) => {
+    if (!item.inventoryId || !item.vendorId || item.salePricePaise === null) {
+      router.push(storefrontAddToCartUrl(item.inventoryId ?? 0));
+      return;
+    }
+    const nextCart = addCustomerCartLine(
+      loadStoredCustomerCart(),
+      {
+        inventoryId: item.inventoryId,
+        vendorId: item.vendorId,
+        productId: item.id,
+        businessName: item.pharmacyName || "Pharmacy",
+        productName: item.name,
+        branchId: item.branchId ?? null,
+        branchName: item.branchName ?? null,
+        branchPincode: item.pincodeAvailability?.branchPincode ?? "",
+        dosageForm: item.dosageForm,
+        packLabel: item.packDescription || item.packaging,
+        unitsPerPack: item.unitsPerPack,
+        mrpPaise: item.mrpPaise,
+        unitPricePaise: item.unitPricePaise,
+        salePricePaise: item.salePricePaise,
+        gstPercent: item.gstPercent,
+        availableQuantity: item.availableQuantity ?? 0,
+        prescriptionRequired: item.prescriptionRequired,
+        homeDelivery: true,
+        publicLocation: item.publicLocation,
+      },
+      1,
+    );
+    saveStoredCustomerCart(nextCart);
+    setCartCount(nextCart.reduce((sum, line) => sum + line.quantity, 0));
+    setAddedInventoryId(item.inventoryId);
+    window.setTimeout(() => setAddedInventoryId((current) => (current === item.inventoryId ? 0 : current)), 1600);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -124,6 +168,23 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
       <header className="topbar">
         <div className="nav-wrap">
           <Link className="brand" href="/" aria-label="Medby home"><BrandLogo /></Link>
+          <form
+            className="header-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              router.push(headerQuery.trim() ? `/?q=${encodeURIComponent(headerQuery.trim())}` : "/");
+            }}
+            role="search"
+          >
+            <Search size={16} />
+            <input
+              aria-label="Search medicines by brand name, generic, or composition"
+              onChange={(e) => setHeaderQuery(e.target.value)}
+              placeholder="Search medicines, brands, or compositions"
+              value={headerQuery}
+            />
+            <button type="submit">Search</button>
+          </form>
           <form className="pin-checker-inline" onSubmit={applyPincode}>
             <MapPin size={16} />
             <input
@@ -138,7 +199,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
           </form>
           <div className="nav-actions">
             <Link className="workspace-link" href="/customer?section=prescriptions"><FileUp size={15} /> Upload Rx</Link>
-            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart"><ShoppingCart size={18} /> <span>Live cart</span></Link>
+            <Link className="cart-button" href="/customer?section=orders" aria-label="Live cart"><ShoppingCart size={18} /> <span>Live cart{cartCount > 0 ? ` (${cartCount})` : ""}</span></Link>
           </div>
         </div>
       </header>
@@ -260,10 +321,10 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                       <button
                         className="portal-primary"
                         disabled={!pinServiceable}
-                        onClick={() => router.push(storefrontAddToCartUrl(product.inventoryId!))}
+                        onClick={() => addToCart(product)}
                         type="button"
                       >
-                        <ShoppingCart size={16} /> {pinServiceable ? "Add in live cart" : `Unavailable for PIN ${pincode}`}
+                        <ShoppingCart size={16} /> {pinServiceable ? (addedInventoryId === product.inventoryId ? "Added to cart" : "Add to cart") : `Unavailable for PIN ${pincode}`}
                       </button>
                     ) : (
                       <Link className="portal-outline" href="/customer?section=prescriptions">
@@ -385,10 +446,10 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                                 <button
                                   className="portal-secondary"
                                   disabled={Boolean(pincode && !alt.pincodeAvailability?.serviceable)}
-                                  onClick={() => router.push(storefrontAddToCartUrl(alt.inventoryId!))}
+                                  onClick={() => addToCart(alt)}
                                   type="button"
                                 >
-                                  Add
+                                  {addedInventoryId === alt.inventoryId ? "Added" : "Add"}
                                 </button>
                               )}
                             </div>

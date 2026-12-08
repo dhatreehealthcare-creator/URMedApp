@@ -11,8 +11,10 @@ import {
   storefrontAddToCartUrl,
 } from "../lib/storefront-navigation";
 import {
+  addCustomerCartLine,
   loadStoredCustomerCart,
   loadStoredCustomerPincode,
+  saveStoredCustomerCart,
   saveStoredCustomerPincode,
 } from "../lib/customer-cart";
 import type { CatalogItemDto, CatalogSearchMode, CatalogSuggestion } from "../lib/customer-catalog";
@@ -68,6 +70,7 @@ type StorefrontProduct = {
   pincodeBadge: string;
   matchBadge: string;
   vendorId: number | null;
+  businessName: string;
   gstPercent: number;
   salePricePaise: number | null;
   mrpPaise: number | null;
@@ -118,6 +121,7 @@ export default function Home() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [cartCount, setCartCount] = useState(0);
+  const [addedToCartId, setAddedToCartId] = useState(0);
 
   useEffect(() => {
     const savedPin = loadStoredCustomerPincode();
@@ -127,6 +131,11 @@ export default function Home() {
       setActivePincode(savedPin);
     }
     setCartCount(loadStoredCustomerCart().reduce((sum, item) => sum + item.quantity, 0));
+    const queryFromUrl = new URLSearchParams(window.location.search).get("q");
+    if (queryFromUrl) {
+      setQuery(queryFromUrl);
+      window.setTimeout(() => document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" }), 50);
+    }
   }, []);
 
   const selectMedicineSearch = (nextQuery: string) => {
@@ -241,7 +250,8 @@ export default function Home() {
               pincodePickupAvailable: Boolean(product.pincodeAvailability?.pickupAvailable),
               pincodeBadge,
               matchBadge: classifyResultMatch(product, value, searchMode),
-              vendorId: product.publicLocation ? null : null,
+              vendorId: product.vendorId,
+              businessName: product.pharmacyName || "Pharmacy",
               gstPercent: product.gstPercent,
               salePricePaise: product.salePricePaise,
               mrpPaise: product.mrpPaise,
@@ -283,8 +293,39 @@ export default function Home() {
   };
 
   const handleAddToCart = (product: StorefrontProduct) => {
-    if (!product.inventoryId) return;
-    router.push(storefrontAddToCartUrl(product.inventoryId));
+    if (!product.inventoryId || !product.vendorId || product.salePricePaise === null) {
+      router.push(storefrontAddToCartUrl(product.inventoryId ?? 0));
+      return;
+    }
+    const nextCart = addCustomerCartLine(
+      loadStoredCustomerCart(),
+      {
+        inventoryId: product.inventoryId,
+        vendorId: product.vendorId,
+        productId: product.productId,
+        businessName: product.businessName,
+        productName: product.name,
+        branchId: product.branchId ?? null,
+        branchName: product.branchName ?? null,
+        branchPincode: product.branchPincode ?? "",
+        dosageForm: product.dosageForm,
+        packLabel: product.pack,
+        unitsPerPack: product.unitsPerPack,
+        mrpPaise: product.mrpPaise,
+        unitPricePaise: product.unitPricePaise,
+        salePricePaise: product.salePricePaise,
+        gstPercent: product.gstPercent,
+        availableQuantity: product.availableQuantity,
+        prescriptionRequired: product.rx,
+        homeDelivery: true,
+        publicLocation: product.publicLocation,
+      },
+      1,
+    );
+    saveStoredCustomerCart(nextCart);
+    setCartCount(nextCart.reduce((sum, item) => sum + item.quantity, 0));
+    setAddedToCartId(product.id);
+    window.setTimeout(() => setAddedToCartId((current) => (current === product.id ? 0 : current)), 1600);
   };
 
   const visibleSuggestions = query.trim().length >= 2 ? suggestions : [];
@@ -310,6 +351,27 @@ export default function Home() {
             </span>
             <ChevronDown size={16} />
           </button>
+
+          <form
+            className="header-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
+            }}
+            role="search"
+          >
+            <Search size={16} />
+            <input
+              aria-label="Search medicines by brand name, generic, or composition"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setCatalogPage(1);
+              }}
+              placeholder="Search medicines, brands, or compositions"
+              value={query}
+            />
+            <button type="submit">Search</button>
+          </form>
 
           <nav className="main-nav" aria-label="Primary navigation">
             <a href="#medicines">Medicines</a>
@@ -661,7 +723,9 @@ export default function Home() {
                         ? "Stock unavailable"
                         : activePincode && !product.pincodeServiceable
                           ? `PIN ${activePincode} unavailable`
-                          : "Add in live cart"}
+                          : addedToCartId === product.id
+                            ? "Added to cart"
+                            : "Add to cart"}
                     </button>
                   </div>
                 </div>

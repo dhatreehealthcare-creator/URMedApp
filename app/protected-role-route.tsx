@@ -25,13 +25,14 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
     setProfile(isRoleSessionAuthorized(nextProfile, role) ? nextProfile : null);
   }, [role]);
 
-  const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor");
+  const guestCustomer = role === "customer" && !sessionAuthorized;
+  const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor") || guestCustomer;
   const unifiedDashboard = (role === "vendor" || role === "customer") && authorized;
   const handleSignOut = useCallback(async () => {
     await signOutCurrentSession();
     setProfile(null);
   }, []);
-  const sessionSection = unifiedDashboard ? (
+  const sessionSection = unifiedDashboard || guestCustomer ? (
     <AuthPanel hidden onProfileChange={updateProfile} role={role} />
   ) : (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
@@ -53,13 +54,15 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   return <div className={`protected-route protected-route-${role}`}>
     {sessionSection}
     {sessionAuthorized && role === "vendor" && !authorized && <main className="vendor-onboarding-route-main"><VendorSetup registrationMode /></main>}
-    {authorized && (role === "delivery"
+    {(authorized || guestCustomer) && (role === "delivery"
       ? <main className="delivery-route-main"><DeliveryOperationsCenter /></main>
       : <RequirementsPortal
+          guestMode={guestCustomer}
           initialRole={role}
           onBack={() => window.location.assign("/")}
-          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : role === "customer" ? profile?.name ?? "Customer" : undefined}
+          onProfileChange={guestCustomer ? updateProfile : undefined}
           onSignOut={role === "vendor" || role === "customer" ? handleSignOut : undefined}
+          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : role === "customer" ? profile?.name ?? "Customer" : undefined}
         />)}
   </div>;
 }

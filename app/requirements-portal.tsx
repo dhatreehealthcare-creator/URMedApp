@@ -26,6 +26,8 @@ import {
   UserRound,
 } from "lucide-react";
 import { LiveMarketplace } from "./live-marketplace";
+import { AuthPanel } from "./auth-panel";
+import type { WorkspaceProfile } from "../lib/role-access";
 import { BrandLogo } from "./brand-logo";
 import { VendorSetup } from "./vendor-setup";
 import { VendorOrderQueue } from "./vendor-order-queue";
@@ -88,9 +90,18 @@ function ReportsView() {
   return <VendorReports />;
 }
 
-function CustomerPortal({ section }: { section: CustomerSection }) {
-  if (section === "account") return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You're signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
+function CustomerPortal({ section, guestMode = false, onProfileChange }: { section: CustomerSection; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
+  if (section === "account") {
+    if (guestMode) {
+      return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Login or create an account</h2><p>Sign in to save addresses, track orders, and get refill reminders. Your cart stays exactly as it is.</p></div><ShieldCheck size={22} /></div><AuthPanel onProfileChange={onProfileChange} role="customer" /></section></div>;
+    }
+    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You're signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
+  }
   return <div className="portal-stack"><RefillCenter /><CustomerSafetyCenter /></div>;
+}
+
+function CustomerSignInRequired({ onSignIn }: { onSignIn: () => void }) {
+  return <div className="portal-stack"><section className="portal-panel guest-locked"><div className="portal-panel-heading"><div><span className="portal-kicker">SIGN IN REQUIRED</span><h2>Sign in to continue</h2><p>Create an account or log in to see this.</p></div><ShieldCheck size={22} /></div><button className="portal-outline" onClick={onSignIn} type="button">Go to login</button></section></div>;
 }
 
 type RecoveryPayload = {
@@ -196,7 +207,7 @@ function AdminPortal({ section }: { section: AdminSection }) {
   return <AdminOperationalReports />;
 }
 
-export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut }: { initialRole: PortalRole; onBack: () => void; vendorName?: string; onSignOut?: () => void }) {
+export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut, guestMode = false, onProfileChange }: { initialRole: PortalRole; onBack: () => void; vendorName?: string; onSignOut?: () => void; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
   const role = initialRole;
   const [vendorSection, setVendorSection] = useState<VendorSection>(initialRole === "vendor" ? "overview" : "overview");
   const [customerSection, setCustomerSection] = useState<CustomerSection>("account");
@@ -223,10 +234,13 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut 
   if (role === "vendor") {
     content = vendorSection === "overview" ? <VendorDashboard /> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" ? <div className="portal-stack"><VendorSetup /><VendorPublicLocation /></div> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrderQueue /> : vendorSection === "inventory" ? <VendorInventory /> : vendorSection === "sales" ? <VendorOperationsCenter /> : vendorSection === "purchase" ? <ProcurementCenter mode="purchase" /> : vendorSection === "products" ? <ProductMaster role="vendor" /> : vendorSection === "masters" ? <ProcurementCenter mode="masters" /> : <ReportsView />;
   } else if (role === "customer") {
-    if (customerSection === "orders") content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} reorderRequest={customerReorder} role="customer" />;
-    else if (customerSection === "prescriptions") content = <PrescriptionCenter role="customer" />;
+    if (guestMode && customerSection !== "account" && customerSection !== "orders") {
+      content = <CustomerSignInRequired onSignIn={() => setCustomerSection("account")} />;
+    } else if (customerSection === "orders") {
+      content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} onRequireLogin={guestMode ? () => setCustomerSection("account") : undefined} reorderRequest={customerReorder} role="customer" />;
+    } else if (customerSection === "prescriptions") content = <PrescriptionCenter role="customer" />;
     else if (customerSection === "history") content = <CustomerOrderHistory onReorder={(request) => { setCustomerReorder(request); setCustomerSection("orders"); }} />;
-    else content = <CustomerPortal section={customerSection} />;
+    else content = <CustomerPortal guestMode={guestMode} onProfileChange={onProfileChange} section={customerSection} />;
   }
   else content = <AdminPortal section={adminSection} />;
 
@@ -245,10 +259,14 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut 
     <section className="requirements-main">
       {cleanHeader ? (
         <header className="vendor-main-header">
-          <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : vendorName ?? "Customer"}</span>
+          <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>
           <span className="vendor-main-header-spacer" />
           <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
-          <button aria-label="Sign out" className="vendor-main-header-avatar" onClick={onSignOut} type="button"><UserRound size={18} /></button>
+          {role === "customer" && guestMode ? (
+            <button className="guest-login-link" onClick={() => setCustomerSection("account")} type="button"><UserRound size={16} /> Login / Sign up</button>
+          ) : (
+            <button aria-label="Sign out" className="vendor-main-header-avatar" onClick={onSignOut} type="button"><UserRound size={18} /></button>
+          )}
         </header>
       ) : (
         <header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>Medby Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> {role === "admin" ? "AD" : "CU"}</button></div></header>
