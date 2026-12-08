@@ -26,12 +26,12 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   }, [role]);
 
   const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor");
-  const vendorDashboard = role === "vendor" && authorized;
+  const unifiedDashboard = (role === "vendor" || role === "customer") && authorized;
   const handleSignOut = useCallback(async () => {
     await signOutCurrentSession();
     setProfile(null);
   }, []);
-  const sessionSection = vendorDashboard ? (
+  const sessionSection = unifiedDashboard ? (
     <AuthPanel hidden onProfileChange={updateProfile} role={role} />
   ) : (
     <section className={`protected-session ${authorized ? "authenticated" : ""}`}>
@@ -58,8 +58,8 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
       : <RequirementsPortal
           initialRole={role}
           onBack={() => window.location.assign("/")}
-          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : undefined}
-          onSignOut={role === "vendor" ? handleSignOut : undefined}
+          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : role === "customer" ? profile?.name ?? "Customer" : undefined}
+          onSignOut={role === "vendor" || role === "customer" ? handleSignOut : undefined}
         />)}
   </div>;
 }

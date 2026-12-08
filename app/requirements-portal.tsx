@@ -232,17 +232,20 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut 
 
   const activeVendorGroup = role === "vendor" ? vendorNavGroups.find((group) => group.children.some((child) => child.section === vendorSection)) : undefined;
 
+  const darkSidebar = role === "vendor" || role === "customer";
+  const cleanHeader = role === "vendor" || role === "customer";
+
   return <main className="requirements-shell">
-    <aside className={role === "vendor" ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
-      <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={role === "vendor"} /></button>
-      {role !== "vendor" && <div className="portal-role-card"><span>{role === "customer" ? <UserRound size={18} /> : <ShieldCheck size={18} />}</span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
+    <aside className={darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
+      <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={darkSidebar} /></button>
+      {role === "admin" && <div className="portal-role-card"><span><ShieldCheck size={18} /></span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
       <nav className="requirements-nav">{role === "vendor" ? vendorNavGroups.map((group) => { const active = group.children.some((child) => child.section === vendorSection); const Icon = group.icon; return <button className={active ? "active" : ""} key={group.key} onClick={() => { if (!active) setVendorSection(group.children[0].section); }} type="button"><Icon size={17} /><span>{group.label}</span></button>; }) : portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>
-      {role !== "vendor" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}
+      {role === "admin" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}
     </aside>
     <section className="requirements-main">
-      {role === "vendor" ? (
+      {cleanHeader ? (
         <header className="vendor-main-header">
-          <span className="vendor-main-header-name">{vendorName ?? "Vendor"}</span>
+          <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : vendorName ?? "Customer"}</span>
           <span className="vendor-main-header-spacer" />
           <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
           <button aria-label="Sign out" className="vendor-main-header-avatar" onClick={onSignOut} type="button"><UserRound size={18} /></button>
