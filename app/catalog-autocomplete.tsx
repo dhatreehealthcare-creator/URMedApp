@@ -9,7 +9,7 @@ import type { CatalogManufacturerSuggestion, CatalogMedicineSuggestion } from ".
  * free-text name fields — picking a suggestion only pre-fills other form
  * fields via onSelect; it never bypasses the existing governance workflow.
  */
-function useCatalogSuggestions<T>(endpoint: string, query: string, minLength = 2) {
+function useCatalogSuggestions<T>(endpoint: string, query: string, minLength = 3) {
   const [suggestions, setSuggestions] = useState<T[]>([]);
   const [loading, setLoading] = useState(false);
 

@@ -25,6 +25,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { MedicineNameAutocomplete } from "./catalog-autocomplete";
 
 async function payload<T>(response: Response): Promise<T & { error?: string }> {
   const raw = await response.text();
@@ -909,9 +910,9 @@ export function VendorPrescriptionDashboard() {
                               type="number"
                               value={row.productId}
                             />
-                            <input
-                              aria-label="Medicine name"
-                              onChange={(e) => updateMedicineRow(selected.id, index, "medicineText", e.target.value)}
+                            <MedicineNameAutocomplete
+                              onChange={(value) => updateMedicineRow(selected.id, index, "medicineText", value)}
+                              onSelect={(suggestion) => updateMedicineRow(selected.id, index, "medicineText", suggestion.name)}
                               placeholder="Medicine name *"
                               value={row.medicineText}
                             />
