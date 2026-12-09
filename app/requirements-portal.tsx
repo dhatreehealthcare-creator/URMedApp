@@ -113,14 +113,16 @@ const vendorFlatNav: { section: VendorSection; label: string; icon: typeof Layou
 // narrow widths only — desktop keeps the full flat list. See VENDOR-DECISIONS-AND-BLOCKERS.md B14.
 const vendorMobilePrimarySections: VendorSection[] = ["overview", "orders", "prescriptions", "inventory"];
 
-// Flat customer account-sidebar nav — matches the account-sidebar layout shown in the new
-// customer mockups (My Account / My Purchases / My Addresses / Pill Reminders / Change
-// Password / Logout), added additively alongside the existing account/orders/prescriptions/
-// history/reminders sections. See CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md B4.
+// Flat customer account-sidebar nav — matches the mockup's account-sidebar layout EXACTLY:
+// My Account / My Purchases / My Addresses / Pill Reminders / Change Password / Logout (6
+// rows, white/light theme, avatar header). Shopping (search/cart) and prescription upload are
+// NOT in this sidebar per the mockup — they live on the main storefront (homepage search,
+// "Upload Prescription" CTA, header Cart link), all of which already deep-link into this same
+// shell via `?section=orders` / `?section=prescriptions` (see parseCustomerPortalIntent), so
+// removing them from this list does not remove the features, only this entry point to them.
+// See CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md B4 and the 2026-12-09 parity-correction notes.
 const customerFlatNav: { section: CustomerSection; label: string; icon: typeof LayoutDashboard }[] = [
   { section: "account", label: "My Account", icon: UserRound },
-  { section: "orders", label: "Shop Medicines", icon: ShoppingBag },
-  { section: "prescriptions", label: "Prescriptions & Upload", icon: FileText },
   { section: "history", label: "My Purchases", icon: History },
   { section: "addresses", label: "My Addresses", icon: MapPin },
   { section: "reminders", label: "Pill Reminders", icon: BellRing },
@@ -292,15 +294,18 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   }
   else content = <AdminPortal section={adminSection} />;
 
-  const darkSidebar = role === "vendor" || role === "customer";
+  const darkSidebar = role === "vendor";
   const cleanHeader = role === "vendor" || role === "customer";
   const isVendor = role === "vendor";
   const isCustomer = role === "customer";
+  const customerDisplayName = guestMode ? "Guest" : vendorName ?? "Customer";
+  const customerInitials = customerDisplayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "U";
 
   return <main className="requirements-shell">
-    <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : isCustomer ? "requirements-sidebar vendor-sidebar customer-portal-shell" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
+    <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : isCustomer ? "requirements-sidebar customer-sidebar" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
       <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={darkSidebar} /></button>
       {role === "admin" && <div className="portal-role-card"><span><ShieldCheck size={18} /></span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
+      {isCustomer && !guestMode && <div className="customer-sidebar-identity"><span className="customer-sidebar-avatar">{customerInitials}</span><strong>{customerDisplayName}</strong></div>}
       <nav className="requirements-nav">{isVendor ? <>
         {vendorFlatNav.map((item) => { const active = vendorSection === item.section; const Icon = item.icon; const primary = vendorMobilePrimarySections.includes(item.section); return <button className={`${active ? "active" : ""}${primary ? " vendor-nav-primary" : ""}`} key={item.section} onClick={() => { setVendorSection(item.section); setVendorMoreOpen(false); }} type="button"><Icon size={17} /><span>{item.label}</span></button>; })}
         <button aria-expanded={vendorMoreOpen} className={`vendor-nav-more${vendorMoreOpen ? " active" : ""}`} onClick={() => setVendorMoreOpen((open) => !open)} type="button"><MoreHorizontal size={17} /><span>More</span></button>
@@ -315,7 +320,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
         <header className={isVendor ? "vendor-main-header vendor-portal-header" : isCustomer ? "vendor-main-header customer-portal-header" : "vendor-main-header"}>
           {isVendor && <span className="vendor-portal-header-brand"><BrandLogo onDark={false} /></span>}
           {isVendor && <label className="vendor-header-search"><Search size={15} /><input aria-label="Search orders, products, customers" placeholder="Search orders, products, customers…" type="search" /></label>}
-          <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>
+          {!isCustomer && <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>}
           <span className="vendor-main-header-spacer" />
           <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
           {role === "customer" && guestMode ? (

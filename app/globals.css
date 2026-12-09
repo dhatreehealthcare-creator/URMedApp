@@ -718,16 +718,17 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .vendor-portal-header-brand { display: none; }
 .vendor-portal-header-brand .brand-logo { width: 96px; }
 
-/* Customer-only shell overrides (new customer UI/UX mockups, 2026-12). Applied via an
-   extra .customer-portal-shell / .customer-portal-header modifier class, additive only —
-   the base .vendor-sidebar / .vendor-main-header classes stay shared and untouched, and
-   the vendor-only .vendor-portal-shell rules above are unaffected. See
-   CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md B4. */
-.vendor-sidebar.customer-portal-shell { background: linear-gradient(180deg, #0b6b4f 0%, #065f46 55%, #054a3a 100%); border-right-color: #054a3a; }
-.vendor-sidebar.customer-portal-shell .requirements-nav { gap: 2px; }
-.vendor-sidebar.customer-portal-shell .requirements-nav button { color: rgba(255,255,255,.72); font-size: 11px; gap: 11px; min-height: 40px; border-radius: 10px; }
-.vendor-sidebar.customer-portal-shell .requirements-nav button:hover { color: #fff; background: rgba(255,255,255,.08); }
-.vendor-sidebar.customer-portal-shell .requirements-nav button.active { color: #fff; background: rgba(255,255,255,.16); box-shadow: inset 3px 0 0 #fff; }
+/* Customer-only shell (new customer UI/UX mockups, 2026-12). The mockup's account sidebar
+   (My Purchases / Pill Reminders screens) is WHITE/light with a small avatar block — NOT the
+   vendor's dark-green gradient. This uses the base light .requirements-sidebar (already white,
+   already used by the admin role) plus this additive .customer-sidebar modifier for the
+   avatar block and slightly tighter row spacing, matching the mockup exactly instead of
+   reusing vendor's dark visual language. See CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md B4 and the
+   2026-12-09 parity-correction notes in CUSTOMER-UI-IMPLEMENTATION-TRACKER.md. */
+.customer-sidebar .requirements-nav { gap: 3px; margin-top: 6px; }
+.customer-sidebar-identity { display: flex; align-items: center; gap: 10px; margin: 2px 2px 14px; padding-bottom: 14px; border-bottom: 1px solid #e3ece8; }
+.customer-sidebar-avatar { width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; border-radius: 999px; background: var(--mint); color: var(--teal-dark, var(--teal)); font-size: 12px; font-weight: 800; }
+.customer-sidebar-identity strong { font-size: 12px; color: var(--ink); }
 .vendor-main-header.customer-portal-header { background: var(--surface, #fff); border-bottom: 1px solid #e3ece8; gap: 18px; }
 
 .requirements-main { min-width: 0; padding: 30px 34px 60px; }
