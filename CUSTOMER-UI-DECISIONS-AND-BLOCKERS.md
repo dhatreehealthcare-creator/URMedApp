@@ -94,3 +94,11 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S4-5 "How Alternatives Work" lists only rules the backend enforces** (see `MISMATCH_LABELS`).
 - **Blocker:** staging DB has no governed alternative pairs, so real-card rendering needs seed data (e.g. a Crocin/Calpol-style pair) — approval needed before touching shared staging data.
 - **Open:** registration/verification mockups arrived with this message; awaiting instruction on which approved screen number they map to.
+
+## Screen 05 decisions (2026-12-09)
+- **S5-1 No migration, no new API.** The cart is client-side (`medby_customer_cart_v1`) with server-side validation at order time; this screen reuses it, `reconcileCustomerCartWithOffers` and `/api/inventory`.
+- **S5-2 One pharmacy per order is a real rule**, so a multi-pharmacy cart is grouped by pharmacy with its own summary and checkout button; "Proceed" moves that pharmacy's lines first so the existing checkout opens on it.
+- **S5-3 Totals use the existing estimate helpers and are labelled estimates.** Delivery fee (pickup 0 / pharmacy / Medby delivery) is fixed in `app/api/orders/route.ts` and not exposed to the cart; no quote endpoint exists.
+- **S5-4 Coupons: not supported anywhere in code/DB** -> panel omitted. **Recommendations: not supported** -> section omitted.
+- **Product decisions needed:** (a) build a coupon system? (b) expose a delivery-fee/ETA quote endpoint so the cart can show real delivery charges? (c) server-side cart (sync across devices) is out of scope unless approved.
+- **Input incomplete:** the Screen 05 brief ended mid-sentence in the mobile section (after "If the desktop layout uses a side-by-side cart and"). Remaining sections (e.g. testing, docs, stop rule) were assumed to match earlier screens.

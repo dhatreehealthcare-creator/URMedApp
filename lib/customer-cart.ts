@@ -18,6 +18,10 @@ export type CustomerCartLine = {
   prescriptionRequired: boolean;
   quantity: number;
   refillReminderId?: number;
+  /** Display-only fields (added for the cart screen); absent on older stored lines. */
+  imageUrl?: string;
+  manufacturer?: string;
+  composition?: string;
   homeDelivery: boolean;
   publicLocation: null | {
     label: string;

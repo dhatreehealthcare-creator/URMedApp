@@ -26,6 +26,9 @@ export function addCatalogOfferToCart(item: CatalogItemDto, quantity = 1): numbe
     gstPercent: item.gstPercent,
     availableQuantity: item.availableQuantity ?? 0,
     prescriptionRequired: item.prescriptionRequired,
+    imageUrl: item.imageUrl || undefined,
+    manufacturer: item.manufacturer || item.marketer || undefined,
+    composition: item.composition || item.genericName || undefined,
     homeDelivery: true,
     publicLocation: item.publicLocation,
   }, quantity);

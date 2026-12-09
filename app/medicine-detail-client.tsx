@@ -29,7 +29,8 @@ import {
 import { SiteHeader } from "./site-header";
 import { getAuthClient } from "./marketplace-client";
 import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
-import { addCustomerCartLine, loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerCart, saveStoredCustomerPincode } from "../lib/customer-cart";
+import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPincode } from "../lib/customer-cart";
+import { addCatalogOfferToCart } from "../lib/storefront-cart-actions";
 import type { CatalogAlternativeEntry, CatalogClinicalInfo, CatalogItemDto, CatalogSimilarNonEquivalentEntry } from "../lib/customer-catalog";
 
 type DetailPayload = {
@@ -153,33 +154,9 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   const maxQty = Math.max(1, Number(product?.availableQuantity ?? 1));
 
   const addLine = useCallback((item: CatalogItemDto, quantity: number): boolean => {
-    if (!item.inventoryId || !item.vendorId || item.salePricePaise === null) {
-      router.push(storefrontAddToCartUrl(item.inventoryId ?? 0));
-      return false;
-    }
-    const next = addCustomerCartLine(loadStoredCustomerCart(), {
-      inventoryId: item.inventoryId,
-      vendorId: item.vendorId,
-      productId: item.id,
-      businessName: item.pharmacyName || "Pharmacy",
-      productName: item.name,
-      branchId: item.branchId ?? null,
-      branchName: item.branchName ?? null,
-      branchPincode: item.pincodeAvailability?.branchPincode ?? "",
-      dosageForm: item.dosageForm,
-      packLabel: item.packDescription || item.packaging,
-      unitsPerPack: item.unitsPerPack,
-      mrpPaise: item.mrpPaise,
-      unitPricePaise: item.unitPricePaise,
-      salePricePaise: item.salePricePaise,
-      gstPercent: item.gstPercent,
-      availableQuantity: item.availableQuantity ?? 0,
-      prescriptionRequired: item.prescriptionRequired,
-      homeDelivery: true,
-      publicLocation: item.publicLocation,
-    }, quantity);
-    saveStoredCustomerCart(next);
-    setCartCount(next.reduce((s, l) => s + l.quantity, 0));
+    const count = addCatalogOfferToCart(item, quantity);
+    if (count === null) { router.push(storefrontAddToCartUrl(item.inventoryId ?? 0)); return false; }
+    setCartCount(count);
     return true;
   }, [router]);
 
@@ -444,7 +421,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
         )}
       </div>
 
-      {toast && <div className="sr-toast" role="status">{toast} <Link href="/customer?section=orders">View cart <ArrowRight size={13} /></Link></div>}
+      {toast && <div className="sr-toast" role="status">{toast} <Link href="/cart">View cart <ArrowRight size={13} /></Link></div>}
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
         <Link className="on" href="/search"><Search size={22} /><span>Search</span></Link>

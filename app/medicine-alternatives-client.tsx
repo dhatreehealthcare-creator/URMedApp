@@ -322,7 +322,7 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
         )}
       </div>
 
-      {toast && <div className="sr-toast" role="status">{toast} <Link href="/customer?section=orders">View cart</Link></div>}
+      {toast && <div className="sr-toast" role="status">{toast} <Link href="/cart">View cart</Link></div>}
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
         <Link className="on" href="/search"><Search size={22} /><span>Search</span></Link>

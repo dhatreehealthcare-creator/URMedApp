@@ -131,7 +131,7 @@ export function SiteHeader({
               </div>
             )}
           </div>
-          <Link className="site-header-action site-header-cart" href="/customer?section=orders">
+          <Link className="site-header-action site-header-cart" href="/cart">
             <span className="site-header-cart-icon">
               <ShoppingCart size={19} />
               <b>{cartCount}</b>

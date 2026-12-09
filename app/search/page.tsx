@@ -10,13 +10,8 @@ import {
   medicineDetailUrl,
   storefrontAddToCartUrl,
 } from "../../lib/storefront-navigation";
-import {
-  addCustomerCartLine,
-  loadStoredCustomerCart,
-  loadStoredCustomerPincode,
-  saveStoredCustomerCart,
-  saveStoredCustomerPincode,
-} from "../../lib/customer-cart";
+import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPincode } from "../../lib/customer-cart";
+import { addCatalogOfferToCart } from "../../lib/storefront-cart-actions";
 import type { CatalogItemDto } from "../../lib/customer-catalog";
 import { CATALOG_SORTS, type CatalogFacets, type CatalogSort } from "../../lib/catalog-refine";
 import {
@@ -234,33 +229,9 @@ export default function SearchResultsPage() {
   const clearAll = () => { setFilters(EMPTY_FILTERS); setPriceDraft(null); setPage(1); };
 
   const handleAdd = (product: CatalogItemDto) => {
-    if (!product.inventoryId || !product.vendorId || product.salePricePaise === null) {
-      router.push(storefrontAddToCartUrl(product.inventoryId ?? 0));
-      return;
-    }
-    const next = addCustomerCartLine(loadStoredCustomerCart(), {
-      inventoryId: product.inventoryId,
-      vendorId: product.vendorId,
-      productId: product.id,
-      businessName: product.pharmacyName || "Pharmacy",
-      productName: product.name,
-      branchId: product.branchId ?? null,
-      branchName: product.branchName ?? null,
-      branchPincode: product.pincodeAvailability?.branchPincode ?? "",
-      dosageForm: product.dosageForm,
-      packLabel: product.packaging || `${product.unitsPerPack} unit(s)`,
-      unitsPerPack: product.unitsPerPack,
-      mrpPaise: product.mrpPaise,
-      unitPricePaise: product.unitPricePaise,
-      salePricePaise: product.salePricePaise,
-      gstPercent: product.gstPercent,
-      availableQuantity: Number(product.availableQuantity ?? 0),
-      prescriptionRequired: Boolean(product.prescriptionRequired),
-      homeDelivery: true,
-      publicLocation: product.publicLocation,
-    }, 1);
-    saveStoredCustomerCart(next);
-    setCartCount(next.reduce((s, i) => s + i.quantity, 0));
+    const count = addCatalogOfferToCart(product, 1);
+    if (count === null) { router.push(storefrontAddToCartUrl(product.inventoryId ?? 0)); return; }
+    setCartCount(count);
     setAdded(product.id);
     setToast(`${product.name} added to cart`);
     window.setTimeout(() => { setAdded((c) => (c === product.id ? 0 : c)); setToast(""); }, 1800);
@@ -472,7 +443,7 @@ export default function SearchResultsPage() {
           </div>
         </div>
       )}
-      {toast && <div className="sr-toast" role="status">{toast} <Link href="/customer?section=orders">View cart <ArrowRight size={13} /></Link></div>}
+      {toast && <div className="sr-toast" role="status">{toast} <Link href="/cart">View cart <ArrowRight size={13} /></Link></div>}
 
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>

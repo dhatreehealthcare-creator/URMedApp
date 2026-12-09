@@ -75,3 +75,13 @@ Not validated: 1280/1024/768/360px; alternative cards with real data (staging ha
 Components: `app/medicine-alternatives-client.tsx`, `app/medicines/[id]/alternatives/page.tsx`, `lib/storefront-cart-actions.ts`; detail page now links "View All Alternatives".
 Note: the registration/verification mockups attached to the Screen 04 message were NOT implemented (assignment text is Alternatives only); they need their own approved assignment.
 Not validated: 1280/1024/768/360px; alternative cards with real DB data (staging has none; layout verified by feeding mock data in the browser only).
+
+## Screen 05 — Shopping Cart (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Cart desktop (`/cart`) | Passed (staging, 3-item cart) | Passed | 1440 only | **Awaiting approval** | Lines, qty, remove+confirm, stock, Rx notice, summary, deliver-to + Change, checkout handoff |
+| Cart mobile (390px) | Passed after one layout fix | Passed | 390 only | **Awaiting approval** | Row cards, controls under price, bottom nav (Home/Categories/Orders/Cart/Account) |
+
+Components: `app/customer-cart-client.tsx`, `app/cart/page.tsx`; optional display fields `imageUrl/manufacturer/composition` on `CustomerCartLine` (backward compatible), populated by `lib/storefront-cart-actions.ts`; header Cart link and "View cart" toasts now point to `/cart`. Search and detail pages now share the same add-to-cart helper.
+The brief was cut off mid-sentence at the end of the mobile section; everything before it was implemented. Not validated: 1280/1024/768/360px, a cart spanning several pharmacies (staging has one), real images in lines (older stored lines have none).

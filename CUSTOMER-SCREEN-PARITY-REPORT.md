@@ -62,3 +62,13 @@ Intentional differences:
 - Info icon next to heading omitted; explanation is in the description and the panel.
 - "Learn more about generic & branded medicines" link omitted (no content page).
 - Table row "Price per Tablet" is labelled "Price per Unit" (units can be tablets, ml, etc.).
+
+## Screen 05 — Cart parity (2026-12-09)
+Matches: breadcrumb, "My Cart (N items)", line cards (image, name, OTC/Rx tag, manufacturer, composition | form, pack, price, MRP, % OFF, stock, stepper, trash), Prescription Required panel with upload action, Order Summary card with mint payable row, Proceed to Checkout, deliver-to card with Change, trust row, mobile bottom nav with Cart tab.
+Intentional differences:
+- **Available Offers / coupon panel omitted** and **Frequently Bought Together omitted**: no coupon or recommendation capability exists in the app. Nothing faked.
+- **Delivery Charges shows "At checkout"; "Estimated delivery 1-2 days" omitted:** the charge depends on the delivery method chosen at checkout and is set server-side; no ETA data in the cart.
+- **Summary adds a "GST (estimated)" row and the total is labelled "Estimated Amount"**: the backend adds GST on top of the sale price, so the cart shows it instead of an unqualified "Payable Amount".
+- Mobile quantity/remove controls sit on a row under the price (the mockup's side placement left the name column ~130px wide).
+- Product images appear only for lines added after this release (older stored lines show a pill icon).
+- "Secure Payments / Reliable Delivery / Genuine Medicines" copy rewritten to statements the app can back up.
