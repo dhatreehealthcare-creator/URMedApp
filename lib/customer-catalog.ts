@@ -360,9 +360,17 @@ export function mapRawCatalogRow(
   const branchName = raw.branchName ? String(raw.branchName) : null;
   const branchPincode = String(raw.branchPincode ?? "");
   const serviceable = Boolean(raw.pincodeServiceable);
-  const pincodeAvailability: CatalogBranchAvailability | null = pincode && branchId
+  // `raw.branchId` is the inventory row's OWN branch_id column, which is often left
+  // null (meaning "any branch of this vendor"); the SQL still resolves a concrete
+  // serving branch (falling back to the vendor's default branch) to compute
+  // pincodeServiceable/deliveryAvailable/pickupAvailable. Gating on raw.branchId here
+  // used to hide real availability for every branch-agnostic offer. Gate on the
+  // resolved offer (raw.inventoryId) instead; the numeric id below is never read by
+  // callers (only serviceable/deliveryAvailable/pickupAvailable/estimatedEtaMinutes are).
+  const resolvedInventoryId = raw.inventoryId ? Number(raw.inventoryId) : null;
+  const pincodeAvailability: CatalogBranchAvailability | null = pincode && resolvedInventoryId
     ? {
-        branchId,
+        branchId: branchId ?? resolvedInventoryId,
         branchName: branchName || String(raw.pharmacyName ?? "Pharmacy Branch"),
         branchPincode,
         serviceable,
