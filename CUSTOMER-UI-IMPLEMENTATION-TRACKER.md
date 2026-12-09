@@ -116,3 +116,13 @@ Not validated: real approved / rejected / clarification records (needs a pharmac
 Components: `app/checkout-delivery-client.tsx`, `app/checkout/page.tsx`; reusable `ProgressSteps` (Delivery / Payment / Review & Place Order); `lib/delivery-fees.ts` (single source for fees, now used by `app/api/orders/route.ts`, the existing checkout preview and this screen); `lib/checkout-prefs.ts` (address + method carried to the existing payment step). Cart "Proceed to Checkout", detail "Buy Now" and the prescription page's continue now go to `/checkout`.
 Payment, place-order and prescription selection stay in the existing checkout (`/customer?section=orders`): that is Screen 09 and was not redesigned.
 Not validated: 1280/1024/768/360px, pharmacy delivery/pickup selectable states (staging pharmacy offers only Medby Delivery), out-of-radius address, multi-pharmacy cart, a prescription already approved.
+
+## Screen 09 — Payment (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Payment desktop (`/payment`) | Partial: staging screenshot taken in a narrow pane; wide 3-column layout not captured | Partial: gate, method rules, server error path verified; successful order/payment not completed on staging | 1440 only | **Awaiting approval** | Staging blockers: demo pharmacy has no GSTIN (server refuses orders), Razorpay keys off |
+| Payment mobile (390px) | Passed | Partial (same) | 390 only | **Awaiting approval** | Collapsible summary, sticky pay bar |
+
+Components: `app/payment-client.tsx`, `app/payment/page.tsx`; `ProgressSteps` reused (Delivery done, Payment active). Checkout "Continue to Payment" now opens `/payment`. No payment gateway code changed; existing `/api/orders`, `/api/payments/razorpay/{order,verify}` and the Razorpay webhook are reused unchanged.
+Supported methods (real): Online Payment via Razorpay hosted checkout (UPI/cards/net banking/wallets are chosen inside Razorpay), and Cash on Delivery. NOT supported and therefore not shown: separate UPI QR / UPI-ID panels, Medby Wallet, coupons/applied offers, PCI-DSS/"instant confirmation" claims.

@@ -100,3 +100,13 @@ Differences (driven by real rules):
 - **Addresses have a label, one free-text address and a map pin** (latitude/longitude) plus a default flag; there is no per-address name, phone or PIN field. The recipient phone shown is the account phone. Add/Edit form therefore uses label, address and map pin (GPS or coordinates), matching the existing address contract.
 - Summary shows "GST (estimated)" and "Estimated Amount" (GST is added on top; final totals are computed by the order API). Delivery charge shown is the same function the order API charges.
 - Trust copy limited to supported statements.
+
+## Screen 09 — Payment parity (2026-12-09)
+Matches: breadcrumb (Home > Cart > Checkout > Payment), wallet-icon heading + subtitle, progress (Delivery done, Payment active), Select Payment Method radio cards, selected-method panel, order summary with mint payable row, Prescription Order notice, trust row, Back to Delivery and pay button, mobile collapsible summary + sticky pay bar and Cart-tab nav.
+Differences (driven by real capability):
+- **Only two methods are shown, Online Payment and COD.** Razorpay's secure page offers UPI, cards, net banking and wallets; Medby does not render its own UPI/QR/card/bank forms and has no Medby Wallet. No fake QR, UPI ID box, card form, bank list or ₹500 wallet balance.
+- **Online Payment is disabled with a reason** when the Razorpay integration is not enabled (as on staging).
+- **No Applied Offers panel**: no coupon system exists.
+- **Trust row rewritten to supported statements** (server-verified payments, card details only on Razorpay's page, repeat clicks reuse the same order). No PCI-DSS or "instant confirmation" claim.
+- **Order is created when the customer pays/places** (existing architecture reserves stock first); "Review & Place Order" (step 3) is not a separate screen yet: the button label is "Pay ₹X & Continue" (online) or "Place Order · ₹X" (COD). Screen 10 not built.
+- A "GST state code" field remains (existing order API requires place of supply).

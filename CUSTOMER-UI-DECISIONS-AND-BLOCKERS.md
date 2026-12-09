@@ -126,3 +126,11 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S8-3 Step boundary:** this screen ends at "Continue to Payment", which opens the existing payment/place-order step with address + method preselected; no order is created here (no duplicates possible).
 - **S8-4 Rx rule:** Continue is blocked without an unused uploaded/approved prescription for the pharmacy; approval, dispatch rules and prescription selection remain in the existing flow and API.
 - **Gaps for decision:** (a) delivery time slots (needs scheduling model + rider capacity), (b) coupons/offers, (c) per-address recipient name/phone/PIN fields (address contract change), (d) a delivery quote/ETA API, (e) an address delete endpoint, (f) wide-screen 2-column desktop screenshots still to capture.
+
+## Screen 09 decisions (2026-12-09)
+- **S9-1 No migration, no new API, no gateway change.** The page only orchestrates existing endpoints (`/api/orders` with idempotency, Razorpay order/verify, webhook for reconciliation).
+- **S9-2 Show only methods that exist:** Online (Razorpay hosted checkout) when enabled, COD always per existing rules. UPI QR / UPI-ID panels, card/bank widgets and Medby Wallet would each need a new backend capability (Razorpay QR/UPI collect or a wallet ledger) and are separate approvals.
+- **S9-3 Order-before-payment is the existing rule** (stock reservation, prescription gate). Prescription orders create the order for pharmacist review; online payment is offered only after approval ("Pay now" in the existing orders timeline). The page says so and never implies approval.
+- **S9-4 Duplicate protection:** UI disables the button while busy and reuses an idempotency key kept in `sessionStorage` per cart/address/method/prescription signature; the API returns the existing order if the key repeats. COD accounting, custody and remittance code untouched; `gl_enabled` untouched.
+- **S9-5 Trust copy limited to what the code shows** (server verification, Razorpay-hosted card entry, idempotency). No PCI/encryption claims.
+- **Blockers:** staging pharmacy lacks a GSTIN (orders refused); Razorpay test keys/webhook secret absent on staging (`payments:false`). Both required to verify success/failure/cancel/expiry/webhook/reconciliation end to end. Wallet, coupons, QR/UPI-ID are product decisions.

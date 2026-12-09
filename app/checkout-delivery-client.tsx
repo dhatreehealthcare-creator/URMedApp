@@ -193,7 +193,7 @@ export function CheckoutDeliveryClient() {
     const current = loadStoredCustomerCart();
     saveStoredCustomerCart([...current.filter((l) => l.vendorId === group.vendorId), ...current.filter((l) => l.vendorId !== group.vendorId)]);
     saveCheckoutPrefs({ addressId: address.id, deliveryMethod: method, vendorId: group.vendorId });
-    router.push("/customer?section=orders");
+    router.push("/payment");
   };
 
   const itemCount = cart.reduce((s, l) => s + l.quantity, 0);
