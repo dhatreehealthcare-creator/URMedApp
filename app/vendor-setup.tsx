@@ -75,7 +75,7 @@ const licenceStateLabels: Record<LicenceDisplayState, string> = {
   rejected: "rejected",
 };
 
-export function VendorSetup({ registrationMode = false }: { registrationMode?: boolean }) {
+export function VendorSetup({ registrationMode = false, section = "all" }: { registrationMode?: boolean; section?: "all" | "profile" | "bank" | "password" }) {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -279,6 +279,22 @@ export function VendorSetup({ registrationMode = false }: { registrationMode?: b
   });
   const currentLicence = selectCurrentLicence(licences);
   const currentLicenceState = currentLicence ? licenceDisplayState(currentLicence) : null;
+  if (section === "bank") return <div className="portal-stack vendor-setup-live">
+    {message && <div className="portal-success"><CheckCircle2 size={18} /><span>{message}</span></div>}
+    {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span></div>}
+    <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">SETTLEMENT ACCOUNT</span><h2>Bank details</h2><p>The account number is encrypted before storage; only its last four digits are returned.</p></div><Landmark size={22} /></div>
+      <div className="saved-record"><Landmark size={18} /><div><strong>{bank ? `${bank.bankName} · •••• ${bank.accountLast4}` : "No settlement account submitted"}</strong><small>{setup.bankVerification.message}{bank ? ` · ${bank.accountName} · ${bank.ifscCode}` : ""}</small></div><Status value={setup.bankVerification.status} /></div>
+      <form className="portal-form-grid" onSubmit={submitBank}><label className="portal-field"><span>Bank name *</span><input defaultValue={bank?.bankName || ""} name="bankName" required /></label><label className="portal-field"><span>Account name *</span><input defaultValue={bank?.accountName || vendor.businessName} name="accountName" required /></label><label className="portal-field"><span>Account number *</span><input autoComplete="off" inputMode="numeric" maxLength={18} minLength={8} name="accountNumber" pattern="[0-9]{8,18}" required /></label><label className="portal-field"><span>IFSC code *</span><input defaultValue={bank?.ifscCode || ""} maxLength={11} name="ifscCode" pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" required /></label><button className="portal-secondary wide" disabled={Boolean(busy)} type="submit">{busy === "bank" ? "Encrypting and saving…" : "Save encrypted bank details"}</button></form>
+      <p className="portal-help-note">Submitting new bank details replaces the active settlement record and resets verification to pending. Settlement activation still requires administrator verification.</p>
+    </section>
+  </div>;
+
+  if (section === "password") return <div className="portal-stack vendor-setup-live">
+    {message && <div className="portal-success"><CheckCircle2 size={18} /><span>{message}</span></div>}
+    {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span></div>}
+    <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">ACCOUNT SECURITY</span><h2>Change password</h2><p>Request a provider reauthentication code, then use a unique password with at least 12 characters.</p></div><LockKeyhole size={21} /></div><form className="portal-form-grid" onSubmit={submitPassword}><div className="phone-verify-row wide"><button className="portal-outline" disabled={Boolean(busy)} onClick={() => void requestPasswordNonce()} type="button">{busy === "password-reauth" ? "Sending…" : passwordOtpSent ? "Resend reauthentication code" : "Send reauthentication code"}</button>{passwordOtpSent && <label className="portal-field"><span>6-digit reauthentication code *</span><input autoComplete="one-time-code" inputMode="numeric" maxLength={6} onChange={(event) => setPasswordNonce(event.target.value.replace(/\D/g, ""))} required value={passwordNonce} /></label>}</div><label className="portal-field"><span>New password *</span><input autoComplete="new-password" minLength={12} name="password" required type="password" /><small>Use uppercase, lowercase, a number and a symbol.</small></label><label className="portal-field"><span>Confirm new password *</span><input autoComplete="new-password" minLength={12} name="confirmPassword" required type="password" /></label><button className="portal-secondary wide" disabled={Boolean(busy) || !passwordOtpSent || passwordNonce.length !== 6} type="submit">{busy === "password" ? "Changing…" : "Change password securely"}</button></form></section>
+  </div>;
+
   if (registrationMode) return <div className="portal-stack vendor-registration-live">
     <section className="portal-panel setup-progress"><div><span className="portal-kicker">UNIFIED VENDOR REGISTRATION</span><h2>Register your pharmacy</h2><p>Verify the account email and mobile number, then submit business, private location, and drug licence details for administrator review.</p></div><div className="setup-statuses"><Status value={vendor.emailVerified ? "email_verified" : "email_pending"} /><Status value={vendor.phoneVerified ? "phone_verified" : "phone_pending"} /><Status value={vendor.registrationStatus} /><Status value={vendor.approvalStatus} /></div></section>
     {message && <div className="portal-success"><CheckCircle2 size={18} /><span>{message}</span></div>}

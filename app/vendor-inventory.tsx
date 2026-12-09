@@ -20,6 +20,7 @@ type InventorySummary = {
   totalStockItems: number;
   lowStockItems: number;
   nearExpiryItems: number;
+  zeroStockItems: number;
 };
 
 type InventoryRow = {
@@ -268,32 +269,40 @@ export function VendorInventory() {
     setSearch(searchInput.trim());
   };
 
-  const kpis = summary ?? { totalValuationPaise: 0, totalStockItems: 0, lowStockItems: 0, nearExpiryItems: 0 };
+  const kpis = summary ?? { totalValuationPaise: 0, totalStockItems: 0, lowStockItems: 0, nearExpiryItems: 0, zeroStockItems: 0 };
+
+  // Tab-style KPI row matching the mockup's Current Stock / Low Stock / Near Expiry / Zero
+  // Stock tabs — each tile doubles as the existing stockFilter/expiryFilter control so no
+  // new filtering logic is introduced, just a different presentation of it.
+  const isCurrentStockActive = stockFilter === "all" && expiryFilter === "all";
+  const isLowStockActive = stockFilter === "low_stock";
+  const isNearExpiryActive = expiryFilter === "near_expiry";
+  const isZeroStockActive = stockFilter === "zero_stock";
 
   return <section className={styles.wrap}>
     {error && <div className={styles.errorState}>{error}</div>}
 
     <div className={styles.kpiGrid}>
-      <article className={styles.kpiCard}>
-        <small>Total Inventory Valuation</small>
-        <strong>{formatRupees(kpis.totalValuationPaise)}</strong>
-        <span className={styles.kpiTrend}><Wallet size={11} /> Across active batches</span>
-      </article>
-      <article className={styles.kpiCard}>
-        <small>Total Stock Items</small>
+      <button className={`${styles.kpiCard} ${styles.kpiTab} ${isCurrentStockActive ? styles.kpiTabActive : ""}`} onClick={() => { setStockFilter("all"); setExpiryFilter("all"); }} type="button">
+        <small>Current Stock</small>
         <strong>{kpis.totalStockItems.toLocaleString("en-IN")}</strong>
-        <span className={styles.kpiTrend}>{rows.length.toLocaleString("en-IN")} batches listed</span>
-      </article>
-      <article className={`${styles.kpiCard} ${styles.amber}`}>
-        <small>Low Stock Items</small>
+        <span className={styles.kpiTrend}><Wallet size={11} /> {formatRupees(kpis.totalValuationPaise)} valuation</span>
+      </button>
+      <button className={`${styles.kpiCard} ${styles.kpiTab} ${styles.amber} ${isLowStockActive ? styles.kpiTabActive : ""}`} onClick={() => { setStockFilter("low_stock"); setExpiryFilter("all"); }} type="button">
+        <small>Low Stock</small>
         <strong>{kpis.lowStockItems.toLocaleString("en-IN")}</strong>
         <span className={styles.kpiWarn}><AlertTriangle size={11} /> At or below reorder level</span>
-      </article>
-      <article className={`${styles.kpiCard} ${styles.red}`}>
-        <small>Near Expiry Items</small>
+      </button>
+      <button className={`${styles.kpiCard} ${styles.kpiTab} ${styles.red} ${isNearExpiryActive ? styles.kpiTabActive : ""}`} onClick={() => { setStockFilter("all"); setExpiryFilter("near_expiry"); }} type="button">
+        <small>Near Expiry</small>
         <strong>{kpis.nearExpiryItems.toLocaleString("en-IN")}</strong>
         <span className={styles.kpiAlert}><AlertTriangle size={11} /> Expiring within 3 months</span>
-      </article>
+      </button>
+      <button className={`${styles.kpiCard} ${styles.kpiTab} ${styles.red} ${isZeroStockActive ? styles.kpiTabActive : ""}`} onClick={() => { setStockFilter("zero_stock"); setExpiryFilter("all"); }} type="button">
+        <small>Zero Stock</small>
+        <strong>{kpis.zeroStockItems.toLocaleString("en-IN")}</strong>
+        <span className={styles.kpiAlert}><AlertTriangle size={11} /> No sellable units available</span>
+      </button>
     </div>
 
     <div className={styles.actionsBar}>
@@ -316,18 +325,17 @@ export function VendorInventory() {
 
       {loading ? <div className={styles.loading}><RefreshCw size={18} /> Loading inventory…</div>
         : rows.length ? <div className={styles.tableWrap}><table className={styles.table}>
-          <thead><tr><th>Medicine Name</th><th>SKU</th><th>Batch</th><th>Available</th><th>Reserved</th><th>Expiry</th><th>MRP</th><th>Status</th></tr></thead>
+          <thead><tr><th>Product</th><th>Batch No</th><th>Expiry Date</th><th>MRP</th><th>Stock Value</th><th>Status</th></tr></thead>
           <tbody>{rows.map((row) => {
             const status = rowStatus(row);
             const rowClass = status.label === "Low Stock" ? styles.lowRow : status.label === "Near Expiry" || status.label === "Expired" ? styles.alertRow : "";
+            const unitPricePaise = row.mrpPaise ?? row.salePricePaise;
             return <tr className={rowClass} key={row.id}>
-              <td>{row.productName}</td>
-              <td>{sku(row.legacyId)}</td>
+              <td><span className={styles.cell}><strong>{row.productName}</strong><small>{sku(row.legacyId)}</small></span></td>
               <td>{row.batchNumber}</td>
-              <td>{row.availableQuantity}</td>
-              <td>{row.reservedQuantity}</td>
               <td>{row.expiryDate ?? "—"}</td>
-              <td>{formatRupees(row.mrpPaise ?? row.salePricePaise)}</td>
+              <td>{formatRupees(unitPricePaise)}</td>
+              <td><span className={styles.cell}><strong>{formatRupees(row.availableQuantity * unitPricePaise)}</strong><small>{row.availableQuantity} available · {row.reservedQuantity} reserved</small></span></td>
               <td><span className={`${styles.pill} ${status.className}`}>{status.label}</span></td>
             </tr>;
           })}</tbody>

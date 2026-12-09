@@ -1,8 +1,19 @@
 .wrap { display: grid; gap: 16px; }
 
 .kpiGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1100px) { .kpiGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 680px) { .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpiGridFour { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .kpiGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .kpiGridFour { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .kpiGrid, .kpiGridFour { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tablePanel { overflow-x: auto; } .table { min-width: 440px; } }
+
+.kpiSubtext { font-size: 8px; color: var(--muted); font-weight: 700; }
+.trendUp, .trendDown { display: inline-flex; align-items: center; gap: 3px; font-size: 8px; font-weight: 800; }
+.trendUp { color: #0f7a4c; }
+.trendDown { color: #b4232a; }
+.rangePill { padding: 4px 10px; border-radius: 999px; background: var(--mint, #E8F5EF); color: var(--teal-dark, #0f7a4c); font-size: 8px; font-weight: 800; }
+.tablePanelHead { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 10px; }
+.tablePanelHead h3 { margin: 0; font-family: var(--font-jakarta); font-size: 14px; color: var(--ink); }
+.viewAllLink { border: 0; background: none; color: var(--brand-green, #087F5B); font-size: 10px; font-weight: 800; cursor: pointer; padding: 0; }
+.viewAllLink:hover { text-decoration: underline; }
 
 .kpiCard { padding: 16px 17px; border: 1px solid #dce6e3; border-radius: 16px; background: #fff; box-shadow: 0 7px 28px rgba(18,64,57,.035); display: grid; gap: 7px; }
 .kpiCard small { color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .01em; }
@@ -30,7 +41,6 @@
 .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
 
 .tablePanel { border: 1px solid #dce6e3; border-radius: 16px; background: #fff; box-shadow: 0 7px 28px rgba(18,64,57,.035); overflow: hidden; }
-.tablePanel h3 { margin: 0; padding: 16px 18px 10px; font-family: var(--font-jakarta); font-size: 14px; color: var(--ink); }
 .table { width: 100%; border-collapse: collapse; font-size: 10px; }
 .table th { text-align: left; padding: 8px 18px; color: var(--muted); font-size: 8px; text-transform: uppercase; letter-spacing: .06em; border-top: 1px solid #edf2f0; border-bottom: 1px solid #edf2f0; }
 .table td { padding: 10px 18px; border-bottom: 1px solid #f2f6f4; color: var(--ink); }

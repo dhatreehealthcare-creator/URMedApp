@@ -295,6 +295,11 @@ export function PurchaseLifecycleCenter({
       {error && <div className="recovery-error" role="alert"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span></div>}
       {message && <div className="portal-success" role="status"><CheckCircle2 size={18} /><span>{message}</span></div>}
 
+      <div className="purchase-status-pills">
+        <button className={statusFilter === "all" ? "active" : ""} onClick={() => setStatusFilter("all")} type="button">All</button>
+        <button className={statusFilter === "draft" ? "active" : ""} onClick={() => setStatusFilter("draft")} type="button">Draft</button>
+        <button className={statusFilter === "received" ? "active" : ""} onClick={() => setStatusFilter("received")} type="button">Received</button>
+      </div>
       <div className="ledger-filters-bar">
         <label className="portal-field">
           <span>Search supplier, PO # or invoice #</span>
@@ -337,9 +342,11 @@ export function PurchaseLifecycleCenter({
           <table className="portal-table">
             <thead>
               <tr>
-                <th>Purchase / Invoice</th>
-                <th>Supplier &amp; Branch</th>
-                <th>Received / Outstanding</th>
+                <th>PO No</th>
+                <th>Supplier</th>
+                <th>Invoice No</th>
+                <th>Date</th>
+                <th>Amount</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -354,16 +361,15 @@ export function PurchaseLifecycleCenter({
                     <td>
                       <button aria-pressed={purchase.id === selectedId} className="purchase-select-button" onClick={() => setSelectedId(purchase.id)} type="button">
                         <strong>{purchase.purchaseNumber}</strong>
-                        <small>{purchase.documentType === "purchase_order" ? "PO Doc" : "Invoice"} · {purchase.invoiceNumber} · {purchase.invoiceDate}</small>
+                        <small>{purchase.branchName ?? "Main Branch"} · {purchase.lineCount ?? 0} item(s)</small>
                       </button>
                     </td>
+                    <td>{purchase.supplierName}</td>
+                    <td>{purchase.invoiceNumber}</td>
+                    <td>{purchase.invoiceDate}</td>
                     <td>
-                      <strong>{purchase.supplierName}</strong>
-                      <small>{purchase.branchName ?? "Main Branch"} · {purchase.lineCount ?? 0} item(s) · {money(purchase.totalPaise)}</small>
-                    </td>
-                    <td>
-                      <strong>{received} / {ordered}</strong>
-                      <small>{outstanding > 0 ? `${outstanding} pending` : "Complete"}</small>
+                      <strong>{money(purchase.totalPaise)}</strong>
+                      <small>{received}/{ordered} received{outstanding > 0 ? `, ${outstanding} pending` : ""}</small>
                     </td>
                     <td>
                       <span className={`portal-status ${stageTone(stage)}`}>{purchaseWorkflowStageLabel(stage)}</span>

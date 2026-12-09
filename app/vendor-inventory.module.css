@@ -8,6 +8,11 @@
 .kpiCard.red { background: #fdeeed; border-color: #f3c3c3; }
 .kpiCard small { color: var(--muted); font-size: 9px; font-weight: 700; }
 .kpiCard strong { font-size: 19px; font-family: var(--font-jakarta); color: var(--ink); }
+.kpiTab { width: 100%; text-align: left; cursor: pointer; font: inherit; }
+.kpiTabActive { border-color: var(--teal); box-shadow: 0 0 0 2px rgba(8,124,108,.18), 0 7px 28px rgba(18,64,57,.035); }
+
+.cell { display: grid; gap: 2px; }
+.cell small { color: var(--muted); font-size: 7px; }
 .kpiTrend { font-size: 8px; font-weight: 800; color: #0f7a4c; }
 .kpiWarn { font-size: 8px; font-weight: 800; color: #a3650b; display: flex; align-items: center; gap: 4px; }
 .kpiAlert { font-size: 8px; font-weight: 800; color: #b4232a; display: flex; align-items: center; gap: 4px; }

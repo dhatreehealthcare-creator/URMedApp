@@ -613,6 +613,23 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .protected-session-heading p { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .protected-session > .auth-panel-live, .protected-session > .auth-live-card { width: 100%; max-width: none; }
 .delivery-route-main { width: min(1180px, calc(100% - 40px)); margin: 0 auto; padding: 10px 0 60px; }
+
+/* Vendor-only pre-auth (register/login/OTP) card styling — scoped to .protected-route-vendor
+   .protected-session, which only wraps the signed-OUT screen (see protected-role-route.tsx).
+   The signed-in dashboard renders RequirementsPortal as a sibling, not inside .protected-session,
+   so this never touches the already-styled vendor dashboard or any customer/admin screen.
+   Matches 04_Complete_Reference_Boards' Vendor Registration / Login card look using only the
+   already-approved tokens (no new colours), per D2. */
+.protected-route-vendor { background: radial-gradient(circle at 12% 0%, var(--mint) 0, transparent 38%), var(--page-bg, #f4f7f6); }
+.protected-route-vendor .protected-session { width: min(480px, calc(100% - 32px)); padding: 44px 0 60px; }
+.protected-route-vendor .protected-session-brand { display: flex; justify-content: center; margin-bottom: 18px; }
+.protected-route-vendor .protected-session-heading > a { justify-content: center; }
+.protected-route-vendor .protected-session-heading > div { margin-top: 22px; grid-template-columns: 1fr; justify-items: center; text-align: center; }
+.protected-route-vendor .protected-session-heading > div > span { width: 52px; height: 52px; border-radius: var(--radius-md, 16px); background: var(--brand-green, var(--teal)); }
+.protected-route-vendor .protected-session-heading h1 { font-size: 23px; }
+.protected-route-vendor .protected-session-heading p { max-width: 360px; }
+.protected-route-vendor .portal-panel.auth-panel-live { border-radius: var(--radius-lg, 20px); box-shadow: var(--shadow-pop, var(--shadow-card)); }
+.protected-route-vendor .auth-live-card { border-radius: var(--radius-lg, 20px); box-shadow: var(--shadow-pop, var(--shadow-card)); }
 .requirements-shell { min-height: 100vh; display: grid; grid-template-columns: 270px minmax(0, 1fr); color: var(--ink); background: #f4f7f6; }
 .requirements-sidebar { min-height: 100vh; padding: 24px 18px 20px; position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; border-right: 1px solid #dce6e3; background: #fff; }
 .portal-role-card { margin: 28px 0 18px; padding: 13px; display: flex; align-items: center; gap: 10px; border: 1px solid #dbe7e3; border-radius: 14px; background: #fbfdfc; }
@@ -653,12 +670,24 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .vendor-main-header > button[aria-label="Notifications"] { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid #d7e0e6; border-radius: 10px; color: #50625d; background: #fff; cursor: pointer; }
 .vendor-main-header-avatar { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid #d7e0e6; border-radius: 999px; color: #50625d; background: #fff; cursor: pointer; }
 
-.vendor-subtabs { margin: -8px 0 20px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #dce6e3; }
-.requirements-main > .vendor-subtabs:first-child { margin-top: 0; }
-.vendor-subtabs button { padding: 9px 4px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 10px; font-weight: 750; cursor: pointer; }
-.vendor-subtabs button + button { margin-left: 14px; }
-.vendor-subtabs button:hover { color: var(--teal-dark); }
-.vendor-subtabs button.active { color: var(--teal-dark); border-bottom-color: var(--teal); }
+/* Vendor-only shell overrides (04_Complete_Reference_Boards). Applied via an extra
+   .vendor-portal-shell / .vendor-portal-header modifier class so the customer portal,
+   which also uses the base .vendor-sidebar / .vendor-main-header classes, is untouched. */
+.vendor-sidebar.vendor-portal-shell { background: linear-gradient(180deg, #0b6b4f 0%, #065f46 55%, #054a3a 100%); border-right-color: #054a3a; }
+.vendor-sidebar.vendor-portal-shell .requirements-nav { gap: 2px; }
+.vendor-sidebar.vendor-portal-shell .requirements-nav button { color: rgba(255,255,255,.72); font-size: 11px; gap: 11px; min-height: 40px; border-radius: 10px; }
+.vendor-sidebar.vendor-portal-shell .requirements-nav button:hover { color: #fff; background: rgba(255,255,255,.08); }
+.vendor-sidebar.vendor-portal-shell .requirements-nav button.active { color: #fff; background: rgba(255,255,255,.16); box-shadow: inset 3px 0 0 #fff; }
+
+.vendor-main-header.vendor-portal-header { background: var(--surface, #fff); border-bottom: 1px solid #e3ece8; gap: 18px; }
+.vendor-header-search { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 420px; padding: 9px 14px; border: 1px solid #dce6e3; border-radius: var(--radius-sm, 10px); background: var(--page-bg, #F6F9F8); color: var(--muted); }
+.vendor-header-search input { border: 0; background: none; outline: none; font-size: 12px; width: 100%; color: var(--ink); }
+.vendor-header-search svg { flex-shrink: 0; }
+@media (max-width: 760px) { .vendor-header-search { display: none; } }
+/* Hidden on desktop (the sidebar already shows the logo there); surfaced only at the
+   mobile bottom-tab-bar breakpoint where the sidebar no longer carries a visible brand. */
+.vendor-portal-header-brand { display: none; }
+.vendor-portal-header-brand .brand-logo { width: 96px; }
 
 .requirements-main { min-width: 0; padding: 30px 34px 60px; }
 .requirements-header { margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
@@ -706,6 +735,10 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .portal-field input[type="checkbox"], .portal-field input[type="radio"] { width: 15px; height: 15px; min-width: 15px; min-height: 15px; margin: 0 7px 0 0; padding: 0; border: 0; vertical-align: -2px; accent-color: var(--teal); }
 .portal-field > span:has(input[type="checkbox"]), .portal-field > span:has(input[type="radio"]) { display: flex; align-items: flex-start; gap: 0; font-size: 10px; font-weight: 600; line-height: 1.5; cursor: pointer; }
 .field-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+fieldset.portal-field { margin: 0; padding: 0; border: 0; }
+.portal-field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.portal-radio-row { display: flex; align-items: center; gap: 18px; min-height: 39px; }
+.portal-radio-row label { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; color: var(--ink); cursor: pointer; }
 .field-action button { padding: 0 12px; border: 1px solid rgba(8,127,91,.25); border-radius: 10px; color: var(--teal); background: var(--mint); font-size: 8px; font-weight: 850; cursor: pointer; }
 .file-control { min-height: 42px; padding: 9px 11px; position: relative; display: flex; align-items: center; gap: 8px; overflow: hidden; border: 1px dashed #a8c8c0; border-radius: 10px; color: var(--teal); background: #f4fbf8; font-size: 8px; font-weight: 800; }
 .file-control input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -1299,6 +1332,22 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
   .requirements-nav button { width: auto; flex: 0 0 auto; min-height: 37px; padding: 0 10px; white-space: nowrap; }
   .requirements-main { padding: 22px 14px 42px; }
   .vendor-main-header { margin: -22px -14px 18px; padding: 12px 14px; }
+
+  /* Vendor-only: fixed bottom tab bar (05_Mobile_References) replaces the generic wrapped
+     top nav above, for the vendor role only — customer/admin keep the rules set above
+     untouched. Higher-specificity .vendor-portal-shell selectors win over the generic
+     .requirements-sidebar/.requirements-nav rules regardless of source order. See
+     VENDOR-DECISIONS-AND-BLOCKERS.md B14. */
+  .vendor-portal-shell { position: fixed; inset: auto 0 0 0; width: 100%; min-height: auto; z-index: 60; display: flex; grid-template-columns: none; align-items: stretch; border-right: 0; border-top: 1px solid rgba(255,255,255,.12); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .vendor-portal-shell .sidebar-brand { display: none; }
+  .vendor-portal-shell .requirements-nav { grid-column: auto; flex: 1; flex-wrap: nowrap; gap: 0; padding-bottom: 0; }
+  .vendor-portal-shell .requirements-nav button { display: none; flex: 1 1 0; flex-direction: column; gap: 2px; min-height: 50px; padding: 4px 2px; font-size: 9px; font-weight: 650; white-space: normal; text-align: center; border-radius: 10px; }
+  .vendor-portal-shell .requirements-nav button.vendor-nav-primary,
+  .vendor-portal-shell .requirements-nav button.vendor-nav-more { display: flex; }
+  .vendor-portal-shell.vendor-portal-shell--more-open .requirements-nav { flex-wrap: wrap; position: fixed; left: 8px; right: 8px; bottom: 62px; background: #065f46; border-radius: var(--radius-lg, 16px); padding: 10px; box-shadow: 0 -10px 28px rgba(0,0,0,.28); max-height: 65vh; overflow-y: auto; }
+  .vendor-portal-shell.vendor-portal-shell--more-open .requirements-nav button { display: flex; flex: 1 1 29%; min-height: 48px; }
+  .vendor-portal-header-brand { display: inline-flex; align-items: center; }
+  .vendor-portal-main { padding-bottom: 80px; }
   .requirements-header { margin-bottom: 18px; align-items: flex-start; }
   .requirements-header h1 { font-size: 23px; }
   .requirements-header > div:last-child button:last-child { display: none; }
@@ -1505,6 +1554,9 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .po-ocr-table th, .po-ocr-table td { padding: 8px 6px; border-bottom: 1px solid #e7efec; text-align: left; }
 .po-ocr-table input, .po-ocr-table select { width: 100%; padding: 6px 8px; border: 1px solid #d0dfda; border-radius: 7px; font-size: 12px; }
 .pack-math-pill { display: inline-block; background: #e8f7f1; color: var(--teal); padding: 3px 8px; border-radius: 8px; font-weight: 700; white-space: nowrap; }
+.purchase-status-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.purchase-status-pills button { padding: 7px 14px; border: 1px solid #dce6e3; border-radius: 999px; background: #fff; color: var(--muted); font-size: 11px; font-weight: 700; cursor: pointer; }
+.purchase-status-pills button.active { border-color: var(--teal); color: #fff; background: var(--teal); }
 .ledger-filters-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
 .ledger-filters-bar .portal-field { flex: 1 1 200px; min-width: 180px; }
 .ledger-scope-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #d0e5dd; border-radius: 10px; background: #f8fcfa; font-size: 13px; font-weight: 600; cursor: pointer; }

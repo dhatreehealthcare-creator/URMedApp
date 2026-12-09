@@ -6,10 +6,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock3,
   Download,
   Eye,
-  FileCheck2,
   MapPin,
   PackageSearch,
   Phone,
@@ -240,6 +238,7 @@ export function VendorOrderQueue() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
+  const [detailTab, setDetailTab] = useState<"details" | "prescription" | "activity">("details");
 
   const loadDetail = useCallback(async (orderId: number, signal?: AbortSignal) => {
     setDetailLoading(true);
@@ -302,6 +301,7 @@ export function VendorOrderQueue() {
     setCodConfirmed(false);
     setMessage("");
     setError("");
+    setDetailTab("details");
     await loadDetail(orderId);
   };
 
@@ -415,12 +415,19 @@ export function VendorOrderQueue() {
     } finally { setBusy(false); }
   };
 
+  // Pill labels follow the mockup's "All / Prescription Review / Approved / Rejected /
+  // Packed / Out for Delivery" filter row as closely as the backend's real summary
+  // counters allow. The backend only aggregates actionRequired/prescriptionReview/
+  // inProgress/completed/cancelled (see QueueResponse["summary"]) — there is no separate
+  // Approved/Rejected/Packed/Out-for-Delivery count, so those mockup pills are not
+  // reproduced 1:1 here rather than fabricating numbers. See VENDOR-DECISIONS-AND-BLOCKERS.md B15.
   const summaryButtons: Array<[VendorOrderQueueStatus, string, number]> = [
-    ["all", "All online orders", queue.summary.total],
-    ["action_required", "Action required", queue.summary.actionRequired],
-    ["prescription_review", "Prescription review", queue.summary.prescriptionReview],
-    ["in_progress", "In progress", queue.summary.inProgress],
+    ["all", "All", queue.summary.total],
+    ["action_required", "Action Required", queue.summary.actionRequired],
+    ["prescription_review", "Prescription Review", queue.summary.prescriptionReview],
+    ["in_progress", "In Progress", queue.summary.inProgress],
     ["completed", "Completed", queue.summary.completed],
+    ["cancelled", "Cancelled", queue.summary.cancelled],
   ];
 
   return <div className={styles.stack}>
@@ -440,13 +447,13 @@ export function VendorOrderQueue() {
       {message && <div aria-live="polite" className={styles.notice}>{message}</div>}
       {error && <div aria-live="assertive" className={`${styles.notice} ${styles.error}`}>{error}</div>}
       {loading ? <div className={styles.loading}><RefreshCw size={18} /> Loading the pharmacy order queue…</div> : queue.orders.length ? <div className={styles.tableWrap}><table className={styles.table}>
-        <thead><tr><th>Order</th><th>Customer</th><th>Medicines</th><th>Payment</th><th>Fulfilment</th><th>Status</th><th /></tr></thead>
+        <thead><tr><th>Order ID</th><th>Customer</th><th>Order Date</th><th>Amount</th><th>Prescription</th><th>Status</th><th /></tr></thead>
         <tbody>{queue.orders.map((order) => <tr className={selectedId === order.id ? styles.selected : ""} key={order.id}>
-          <td><span className={styles.cell}><strong>{order.orderNumber}</strong><small>{dateTime(order.createdAt)}</small></span></td>
+          <td><span className={styles.cell}><strong>{order.orderNumber}</strong><small title={order.itemPreview}>{order.itemCount} line{order.itemCount === 1 ? "" : "s"} · {order.unitCount} units</small></span></td>
           <td><span className={styles.cell}><strong>{order.customerName}</strong><small>{order.customerPhone}</small></span></td>
-          <td><span className={styles.cell}><strong>{order.itemCount} line{order.itemCount === 1 ? "" : "s"} · {order.unitCount} units</strong><small title={order.itemPreview}>{order.itemPreview}</small></span></td>
+          <td><span className={styles.cell}><strong>{dateTime(order.createdAt)}</strong></span></td>
           <td><span className={styles.cell}><strong>{money(order.totalPaise)}</strong><small>{words(order.paymentMethod)} · {words(order.paymentStatus)}</small></span></td>
-          <td><span className={styles.cell}><strong>{deliveryLabel(order.deliveryMethod)}</strong><small>{order.inventoryStatus === "reserved" ? "Stock reserved" : words(order.inventoryStatus)}</small></span></td>
+          <td>{order.prescriptionId ? <span className={`${styles.badge} ${statusTone(order.prescriptionStatus)}`}>{statusLabel(order.prescriptionStatus)}</span> : <span>—</span>}</td>
           <td><span className={`${styles.badge} ${statusTone(order.deliveryStatus)}`}>{statusLabel(order.deliveryStatus)}</span></td>
           <td><span className={styles.rowActions}>{order.nextStatuses.includes("confirmed") && <button className={`${styles.reviewButton} ${styles.primaryAction}`} disabled={rowBusyId === order.id} onClick={() => void quickAccept(order)} type="button">{rowBusyId === order.id ? "Accepting…" : "Accept"}</button>}<button className={styles.reviewButton} onClick={() => void openOrder(order.id)} type="button">Review</button></span></td>
         </tr>)}</tbody>
@@ -457,6 +464,12 @@ export function VendorOrderQueue() {
     {selectedId && <section className={styles.panel}>
       {detailLoading || !detail ? <div className={styles.loading}><RefreshCw size={18} /> Loading complete order details…</div> : <>
         <div className={styles.detailHeading}><div><span className={styles.kicker}>ORDER DETAIL</span><h2>{detail.orderNumber}</h2><p>Placed {dateTime(detail.createdAt)} · Last updated {dateTime(detail.updatedAt)}</p></div><span className={`${styles.badge} ${statusTone(detail.deliveryStatus)}`}>{statusLabel(detail.deliveryStatus)}</span></div>
+        <div className={styles.detailTabs}>
+          <button className={detailTab === "details" ? styles.active : ""} onClick={() => setDetailTab("details")} type="button">Order Details</button>
+          <button className={detailTab === "prescription" ? styles.active : ""} onClick={() => setDetailTab("prescription")} type="button">Prescription{detail.prescription ? " (1)" : ""}</button>
+          <button className={detailTab === "activity" ? styles.active : ""} onClick={() => setDetailTab("activity")} type="button">Activity</button>
+        </div>
+        {detailTab === "details" && <>
         <div className={styles.detailGrid}>
           <article className={styles.detailCard}><span><UserRound size={14} /> Customer</span><strong>{detail.customerName}</strong><small>{detail.customerEmail}</small><small><Phone size={11} /> {detail.customerPhone}</small></article>
           <article className={styles.detailCard}><span><MapPin size={14} /> Delivery address</span><address>{detail.deliveryAddress || "Customer pickup"}</address>{detail.latitude && detail.longitude && <small>Coordinates: {detail.latitude}, {detail.longitude}</small>}</article>
@@ -465,11 +478,6 @@ export function VendorOrderQueue() {
         </div>
 
         <div className={styles.section}><h3>Medicine and tax lines</h3><div className={styles.tableWrap}><table className={styles.items}><thead><tr><th>Medicine</th><th>Batch / expiry</th><th>HSN</th><th>Qty</th><th>Unit price</th><th>GST</th><th>Line total</th></tr></thead><tbody>{detail.items.map((item) => <tr key={item.id}><td><strong>{item.productName}</strong></td><td>{item.batchNumber}<br />{item.expiryDate || "No expiry"}</td><td>{item.hsnCode || "—"}</td><td>{item.quantity}</td><td>{money(item.unitPricePaise)}</td><td>{item.gstPercent}%<br /><small>{money(item.cgstPaise + item.sgstPaise + item.igstPaise)}</small></td><td>{money(item.lineTotalPaise)}</td></tr>)}</tbody></table></div><div className={styles.totals}><span>Taxable subtotal <strong>{money(detail.subtotalPaise)}</strong></span><span>GST <strong>{money(detail.taxPaise)}</strong></span><span>Delivery fee <strong>{money(detail.deliveryFeePaise)}</strong></span><span>Total <strong>{money(detail.totalPaise)}</strong></span></div></div>
-
-        <div className={styles.split}>
-          <section className={styles.subpanel}><h3><FileCheck2 size={15} /> Prescription</h3>{detail.prescription ? <><p><strong>{detail.prescription.prescriptionNumber}</strong> · {words(detail.prescription.status)}</p><p>Patient: {detail.prescription.patientName}<br />Prescriber: {detail.prescription.prescriberName}<br />Document: {detail.prescription.documentName}</p>{detail.prescription.reviewNotes && <p>Review: {detail.prescription.reviewNotes}{detail.prescription.pharmacistName ? ` · ${detail.prescription.pharmacistName}` : ""}</p>}<div className={styles.actionButtons}><button className={styles.button} disabled={busy} onClick={() => void openPrescription()} type="button"><Eye size={14} /> Open document</button>{detail.prescription.status === "uploaded" && <><button className={`${styles.button} ${styles.primaryAction}`} disabled={busy} onClick={() => void reviewPrescription("approved")} type="button"><CheckCircle2 size={14} /> Approve</button><button className={styles.button} disabled={busy || note.trim().length < 5} onClick={() => void reviewPrescription("clarification_required")} type="button"><AlertTriangle size={14} /> Clarify</button><button className={`${styles.button} ${styles.cancelAction}`} disabled={busy || note.trim().length < 5} onClick={() => void reviewPrescription("rejected")} type="button"><XCircle size={14} /> Reject</button></>}</div></> : <p>No prescription is required for this order.</p>}</section>
-          <section className={styles.subpanel}><h3><Clock3 size={15} /> Fulfilment timeline</h3><div className={styles.timeline}>{detail.trackingEvents.length ? detail.trackingEvents.map((event) => <article key={event.id}><strong>{statusLabel(event.status)}</strong><small>{dateTime(event.createdAt)} · {event.actorName}</small>{event.note && <small>{event.note}</small>}</article>) : <p>No fulfilment events have been recorded.</p>}</div></section>
-        </div>
 
         {detail.paymentMethod === "cod" && detail.nextStatuses.includes("delivered") && (
           <div className={styles.notice}>
@@ -488,6 +496,15 @@ export function VendorOrderQueue() {
 
         <div className={styles.actions}><input aria-label="Order action note" className={styles.note} maxLength={300} onChange={(event) => setNote(event.target.value)} placeholder="Action note; a cancellation reason requires at least 5 characters" value={note} /><div className={styles.actionButtons}>{detail.nextStatuses.map((nextStatus) => <button className={`${styles.button} ${nextStatus === "cancelled" ? styles.cancelAction : styles.primaryAction}`} disabled={busy || (nextStatus === "cancelled" && note.trim().length < 5) || (nextStatus === "delivered" && detail.paymentMethod === "cod" && !codConfirmed)} key={nextStatus} onClick={() => void updateOrder(nextStatus)} type="button">{statusLabel(nextStatus)}</button>)}{!detail.nextStatuses.length && <span className={styles.badge}>No vendor action is currently available</span>}</div></div>
         {detail.invoiceId && <div className={styles.notice}>Immutable GST invoice {detail.invoiceNumber || detail.invoiceId} is ready. <button disabled={busy} onClick={() => void openInvoice("pdf")} type="button"><Download size={14} /> Download PDF</button> <button disabled={busy} onClick={() => void openInvoice("html")} type="button"><Printer size={14} /> Print</button></div>}
+        </>}
+
+        {detailTab === "prescription" && (
+          <section className={styles.section}>{detail.prescription ? <><p><strong>{detail.prescription.prescriptionNumber}</strong> · {words(detail.prescription.status)}</p><p>Patient: {detail.prescription.patientName}<br />Prescriber: {detail.prescription.prescriberName}<br />Document: {detail.prescription.documentName}</p>{detail.prescription.reviewNotes && <p>Review: {detail.prescription.reviewNotes}{detail.prescription.pharmacistName ? ` · ${detail.prescription.pharmacistName}` : ""}</p>}<div className={styles.actionButtons}><button className={styles.button} disabled={busy} onClick={() => void openPrescription()} type="button"><Eye size={14} /> Open document</button>{detail.prescription.status === "uploaded" && <><button className={`${styles.button} ${styles.primaryAction}`} disabled={busy} onClick={() => void reviewPrescription("approved")} type="button"><CheckCircle2 size={14} /> Approve Prescription</button><button className={styles.button} disabled={busy || note.trim().length < 5} onClick={() => void reviewPrescription("clarification_required")} type="button"><AlertTriangle size={14} /> Request Clear Prescription</button><button className={`${styles.button} ${styles.cancelAction}`} disabled={busy || note.trim().length < 5} onClick={() => void reviewPrescription("rejected")} type="button"><XCircle size={14} /> Reject</button></>}</div></> : <p>No prescription is required for this order.</p>}</section>
+        )}
+
+        {detailTab === "activity" && (
+          <section className={styles.section}><div className={styles.timeline}>{detail.trackingEvents.length ? detail.trackingEvents.map((event) => <article key={event.id}><strong>{statusLabel(event.status)}</strong><small>{dateTime(event.createdAt)} · {event.actorName}</small>{event.note && <small>{event.note}</small>}</article>) : <p>No fulfilment events have been recorded.</p>}</div></section>
+        )}
       </>}
     </section>}
   </div>;

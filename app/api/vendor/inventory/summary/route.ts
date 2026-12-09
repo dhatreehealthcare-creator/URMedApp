@@ -11,7 +11,10 @@ type SummaryRow = {
   totalStockItems: number;
   lowStockItems: number;
   nearExpiryItems: number;
+  zeroStockItems: number;
 };
+
+const emptySummary: SummaryRow = { totalValuationPaise: 0, totalStockItems: 0, lowStockItems: 0, nearExpiryItems: 0, zeroStockItems: 0 };
 
 export async function GET(request: Request) {
   try {
@@ -26,11 +29,12 @@ export async function GET(request: Request) {
           COUNT(*) FILTER (WHERE i.quantity > 0 AND i.quantity <= i.reorder_level) AS "lowStockItems",
           COUNT(*) FILTER (WHERE i.expiry_date IS NOT NULL
             AND i.expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-            AND i.expiry_date <= (((NOW() AT TIME ZONE 'Asia/Kolkata')::date) + INTERVAL '3 months')::date) AS "nearExpiryItems"
+            AND i.expiry_date <= (((NOW() AT TIME ZONE 'Asia/Kolkata')::date) + INTERVAL '3 months')::date) AS "nearExpiryItems",
+          COUNT(*) FILTER (WHERE GREATEST(0, i.quantity - i.reserved_quantity) = 0) AS "zeroStockItems"
         FROM pharmacy_inventory i WHERE i.vendor_id = $1 AND i.active = TRUE`,
         [vendorId],
       ));
-      return Response.json(summary ?? { totalValuationPaise: 0, totalStockItems: 0, lowStockItems: 0, nearExpiryItems: 0 }, { headers: privateResponseHeaders });
+      return Response.json(summary ?? emptySummary, { headers: privateResponseHeaders });
     }
 
     const db = getD1();
@@ -40,10 +44,11 @@ export async function GET(request: Request) {
         COALESCE(SUM(i.quantity), 0) AS totalStockItems,
         COALESCE(SUM(CASE WHEN i.quantity > 0 AND i.quantity <= i.reorder_level THEN 1 ELSE 0 END), 0) AS lowStockItems,
         COALESCE(SUM(CASE WHEN i.expiry_date IS NOT NULL
-          AND date(i.expiry_date) >= date('now') AND date(i.expiry_date) <= date('now', '+3 months') THEN 1 ELSE 0 END), 0) AS nearExpiryItems
+          AND date(i.expiry_date) >= date('now') AND date(i.expiry_date) <= date('now', '+3 months') THEN 1 ELSE 0 END), 0) AS nearExpiryItems,
+        COALESCE(SUM(CASE WHEN MAX(0, i.quantity - i.reserved_quantity) = 0 THEN 1 ELSE 0 END), 0) AS zeroStockItems
       FROM pharmacy_inventory i WHERE i.vendor_id = ? AND i.active = 1`,
     ).bind(vendorId).first<SummaryRow>();
-    return Response.json(summary ?? { totalValuationPaise: 0, totalStockItems: 0, lowStockItems: 0, nearExpiryItems: 0 }, { headers: privateResponseHeaders });
+    return Response.json(summary ?? emptySummary, { headers: privateResponseHeaders });
   } catch (error) {
     return errorResponse(error);
   }

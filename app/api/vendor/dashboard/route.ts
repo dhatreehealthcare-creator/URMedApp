@@ -12,6 +12,14 @@ type KpiRow = {
   inventoryItems: number;
   lowStockAlerts: number;
   expiredProducts: number;
+  totalOrders: number;
+  pendingReview: number;
+  approvedOrders: number;
+  outForDelivery: number;
+  totalSalesPaise: number;
+  totalProducts: number;
+  nearExpiry: number;
+  zeroStock: number;
 };
 
 type DailyTrendRow = { day: string; revenuePaise: number };
@@ -44,7 +52,16 @@ export async function GET(request: Request) {
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity > 0) AS "inventoryItems",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity > 0 AND quantity <= reorder_level) AS "lowStockAlerts",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE
-                AND expiry_date IS NOT NULL AND expiry_date < (NOW() AT TIME ZONE 'UTC')::date) AS "expiredProducts"`,
+                AND expiry_date IS NOT NULL AND expiry_date < (NOW() AT TIME ZONE 'UTC')::date) AS "expiredProducts",
+              (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online') AS "totalOrders",
+              (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online' AND prescription_status = 'pending_review') AS "pendingReview",
+              (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online' AND prescription_status = 'approved') AS "approvedOrders",
+              (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online' AND delivery_status = 'out_for_delivery') AS "outForDelivery",
+              (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = $1 AND order_status <> 'cancelled') AS "totalSalesPaise",
+              (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE) AS "totalProducts",
+              (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND expiry_date IS NOT NULL
+                AND expiry_date >= (NOW() AT TIME ZONE 'UTC')::date AND expiry_date < ((NOW() AT TIME ZONE 'UTC')::date + INTERVAL '90 days')) AS "nearExpiry",
+              (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity = 0) AS "zeroStock"`,
             [vendorId],
           ),
           pgDb.query<DailyTrendRow>(
@@ -85,8 +102,17 @@ export async function GET(request: Request) {
           (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = ? AND date(created_at) = date('now') AND order_status <> 'cancelled') AS todaysRevenuePaise,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity > 0) AS inventoryItems,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity > 0 AND quantity <= reorder_level) AS lowStockAlerts,
-          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL AND date(expiry_date) < date('now')) AS expiredProducts`,
-      ).bind(vendorId, vendorId, vendorId, vendorId, vendorId).first<KpiRow>(),
+          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL AND date(expiry_date) < date('now')) AS expiredProducts,
+          (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online') AS totalOrders,
+          (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND prescription_status = 'pending_review') AS pendingReview,
+          (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND prescription_status = 'approved') AS approvedOrders,
+          (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND delivery_status = 'out_for_delivery') AS outForDelivery,
+          (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = ? AND order_status <> 'cancelled') AS totalSalesPaise,
+          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1) AS totalProducts,
+          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL
+            AND date(expiry_date) >= date('now') AND date(expiry_date) < date('now', '+90 days')) AS nearExpiry,
+          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity = 0) AS zeroStock`,
+      ).bind(vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId).first<KpiRow>(),
       db.prepare(
         `WITH RECURSIVE days(day, n) AS (
           SELECT date('now', '-6 days'), 0

@@ -21,4 +21,6 @@
 
 .noteCard { padding: 14px 16px; border: 1px dashed #c9ddd8; border-radius: 14px; background: #fbfdfc; color: var(--muted); font-size: 9px; line-height: 1.6; }
 .errorState { padding: 12px 18px; border: 1px solid #f3c3c3; border-radius: 10px; background: #fdecec; color: #b4232a; font-size: 9px; }
+.reportCategoryHint { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 14px; border: 1px dashed #c9ddd8; border-radius: 10px; background: var(--mint, #E8F5EF); color: var(--muted); font-size: 9px; line-height: 1.5; }
+.reportCategoryHint svg { flex-shrink: 0; color: var(--brand-green, #087F5B); }
 .loadingState { padding: 24px 18px; color: var(--muted); font-size: 9px; text-align: center; }

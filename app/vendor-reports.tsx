@@ -37,7 +37,7 @@ type ReportsPayload = {
   repeatRate: RepeatRatePoint[];
 };
 
-const categoryColors = ["#11885A", "#173550", "#F59E0B", "#CC3A40", "#5B8DEF", "#8E6CC6"];
+const categoryColors = ["var(--brand-green, #087F5B)", "var(--brand-navy, #102A43)", "var(--warning-amber, #D97706)", "#CC3A40", "#5B8DEF", "#8E6CC6"];
 
 function formatRupees(paise: number): string {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
@@ -91,6 +91,8 @@ export function VendorReports() {
   return <section className={styles.wrap}>
     {error && <div className={styles.errorState}><AlertTriangle size={14} /> {error}</div>}
 
+    <p className={styles.reportCategoryHint}><Info size={12} /> Sales reporting is below. Inventory, near-expiry and zero-stock reporting already live on the Stock Entry and Alerts screens with real data — not duplicated here to avoid two sources of truth for the same numbers.</p>
+
     <div className={styles.kpiGrid}>
       <article className={styles.kpiCard}><small>Total Revenue</small><strong>{formatRupees(kpis.totalRevenuePaise)}</strong></article>
       <article className={styles.kpiCard}><small>Total Orders</small><strong>{kpis.totalOrders.toLocaleString("en-IN")}</strong></article>
@@ -108,8 +110,8 @@ export function VendorReports() {
             <XAxis dataKey="day" fontSize={9} tickLine={false} axisLine={false} />
             <YAxis fontSize={9} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${Math.round(value / 100)}`} />
             <Tooltip formatter={(value) => formatRupees(Number(value ?? 0))} />
-            <Line dataKey="currentPaise" dot={false} name="Current month" stroke="#11885A" strokeWidth={2} type="monotone" />
-            <Line dataKey="previousPaise" dot={false} name="Previous month" stroke="#173550" strokeDasharray="4 3" strokeWidth={2} type="monotone" />
+            <Line dataKey="currentPaise" dot={false} name="Current month" stroke="var(--brand-green, #087F5B)" strokeWidth={2} type="monotone" />
+            <Line dataKey="previousPaise" dot={false} name="Previous month" stroke="var(--brand-navy, #102A43)" strokeDasharray="4 3" strokeWidth={2} type="monotone" />
           </LineChart>
         </ResponsiveContainer>
       </article>
@@ -123,7 +125,7 @@ export function VendorReports() {
             <XAxis fontSize={9} tickLine={false} axisLine={false} type="number" tickFormatter={(value: number) => `${Math.round(value / 100)}`} />
             <YAxis dataKey="productName" fontSize={8} tickLine={false} axisLine={false} type="category" width={95} />
             <Tooltip formatter={(value) => formatRupees(Number(value ?? 0))} />
-            <Bar dataKey="revenuePaise" fill="#11885A" radius={[0, 4, 4, 0]} />
+            <Bar dataKey="revenuePaise" fill="var(--brand-green, #087F5B)" radius={[0, 4, 4, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </article>
@@ -154,7 +156,7 @@ export function VendorReports() {
             <YAxis dataKey="productName" fontSize={8} tickLine={false} axisLine={false} type="category" width={95} />
             <Tooltip />
             <Bar dataKey="units">
-              {[...fastMovers, ...slowMovers].map((item, index) => <Cell fill={index < fastMovers.length ? "#11885A" : "#CC3A40"} key={`${item.productName}-${index}`} />)}
+              {[...fastMovers, ...slowMovers].map((item, index) => <Cell fill={index < fastMovers.length ? "var(--brand-green, #087F5B)" : "#CC3A40"} key={`${item.productName}-${index}`} />)}
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -169,7 +171,7 @@ export function VendorReports() {
             <XAxis dataKey="hour" fontSize={8} tickFormatter={formatHour} tickLine={false} axisLine={false} />
             <YAxis fontSize={9} tickLine={false} axisLine={false} />
             <Tooltip labelFormatter={(value) => formatHour(Number(value))} />
-            <Bar dataKey="orders" fill="#173550" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="orders" fill="var(--brand-navy, #102A43)" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </article>
@@ -185,7 +187,7 @@ export function VendorReports() {
             <XAxis dataKey="week" fontSize={8} tickLine={false} axisLine={false} />
             <YAxis fontSize={9} tickLine={false} axisLine={false} tickFormatter={(value: number) => `${value}%`} />
             <Tooltip formatter={(value) => `${value}%`} />
-            <Line dataKey="repeatPercent" dot={{ r: 3 }} name="Repeat rate" stroke="#11885A" strokeWidth={2} type="monotone" />
+            <Line dataKey="repeatPercent" dot={{ r: 3 }} name="Repeat rate" stroke="var(--brand-green, #087F5B)" strokeWidth={2} type="monotone" />
           </LineChart>
         </ResponsiveContainer>
       </article>
