@@ -180,13 +180,13 @@ export function SiteHeader({
             </div>
           )}
         </div>
-        <Link className={activeNav === "medicines" ? "active" : ""} href="/#medicines">Medicines</Link>
+        <Link className={activeNav === "medicines" ? "active" : ""} href="/search">Medicines</Link>
         <button className={activeNav === "wellness" ? "active" : ""} onClick={() => onSelectCategory?.("Wellness")} type="button">Wellness</button>
         <button className={activeNav === "baby" ? "active" : ""} onClick={() => onSelectCategory?.("Baby Care")} type="button">Baby Care</button>
         <button className={activeNav === "devices" ? "active" : ""} onClick={() => onSelectCategory?.("Health Devices")} type="button">Health Devices</button>
         <button onClick={() => onSelectCategory?.("Personal Care")} type="button">Personal Care</button>
         <button onClick={() => onSelectCategory?.("Hospital Essentials")} type="button">Hospital Essentials</button>
-        <Link className="site-header-nav-offers" href="/#medicines"><Tag size={14} /> Offers</Link>
+        <Link className="site-header-nav-offers" href="/search?sort=discount_desc"><Tag size={14} /> Offers</Link>
         <Link className="site-header-nav-mobile-only" href="/"><Home size={15} /> Home</Link>
       </nav>
     </header>

@@ -93,6 +93,9 @@ export function CustomerCartClient() {
   // Revalidate stock/price against the live inventory API (same reconcile rules the checkout uses).
   const revalidate = useCallback(async (lines: CustomerCartLine[], pin: string) => {
     if (!lines.length) return;
+    const sig = `${pin}|${lines.map((l) => `${l.inventoryId}x${l.quantity}`).join(",")}`;
+    const last = Number(sessionStorage.getItem("medby_cart_validated_at") ?? 0);
+    if (sessionStorage.getItem("medby_cart_validated_sig") === sig && Date.now() - last < 30_000) return;
     const seq = ++validateSeq.current;
     setValidating(true);
     try {
@@ -107,6 +110,8 @@ export function CustomerCartClient() {
         offers.push(...payload.inventory);
       }
       if (seq !== validateSeq.current) return;
+      sessionStorage.setItem("medby_cart_validated_at", String(Date.now()));
+      sessionStorage.setItem("medby_cart_validated_sig", sig);
       const result = reconcileCustomerCartWithOffers(loadStoredCustomerCart(), offers);
       if (result.changed) commit(result.lines);
       if (result.unavailableLines.length) setNotice({ tone: "warn", text: `No longer available and removed: ${result.unavailableLines.map((l) => l.productName).join(", ")}.` });

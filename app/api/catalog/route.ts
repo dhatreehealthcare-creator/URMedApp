@@ -2,6 +2,11 @@ import { withDomainDb } from "../../../db/runtime";
 import { buildFacets, hasActiveRefinement, matchesRefinement, parseRefineOptions, sortCatalogItems } from "../../../lib/catalog-refine";
 import { normalizeCatalogQuery, normalizePincode, searchCatalogPaginated, type CatalogSearchMode } from "../../../lib/customer-catalog";
 
+// Ranked candidate sets are cached briefly per isolate so paging/filtering/sorting the same search does not re-run the
+// relevance queries (each one reads many rows, and D1 bills rows read). Price/stock can lag by at most CANDIDATE_CACHE_MS.
+const CANDIDATE_CACHE_MS = 30_000;
+const candidateCache = new Map<string, { at: number; items: Awaited<ReturnType<typeof searchCatalogPaginated>>["items"]; total: number; totalPages: number }>();
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
@@ -23,16 +28,28 @@ export async function GET(request: Request) {
     const wantFacets = url.searchParams.get("facets") === "1";
     if (wantFacets || hasActiveRefinement(refine) || refine.sort !== "relevance") {
       const REFINE_CANDIDATE_PAGES = 4;
-      const first = await withDomainDb((conn) =>
-        searchCatalogPaginated(conn, { query, pincode, searchMode, page: 1, pageSize: 50 }),
-      );
-      let candidates = first.items;
-      const lastPage = Math.min(first.totalPages, REFINE_CANDIDATE_PAGES);
-      for (let p = 2; p <= lastPage; p += 1) {
-        const next = await withDomainDb((conn) =>
-          searchCatalogPaginated(conn, { query, pincode, searchMode, page: p, pageSize: 50 }),
+      const cacheKey = `${query}|${pincode}|${searchMode}`;
+      const cached = candidateCache.get(cacheKey);
+      let first: { total: number; totalPages: number };
+      let candidates: Awaited<ReturnType<typeof searchCatalogPaginated>>["items"];
+      if (cached && Date.now() - cached.at < CANDIDATE_CACHE_MS) {
+        first = { total: cached.total, totalPages: cached.totalPages };
+        candidates = cached.items;
+      } else {
+        const firstPage = await withDomainDb((conn) =>
+          searchCatalogPaginated(conn, { query, pincode, searchMode, page: 1, pageSize: 50 }),
         );
-        candidates = candidates.concat(next.items);
+        first = { total: firstPage.total, totalPages: firstPage.totalPages };
+        candidates = firstPage.items;
+        const lastPage = Math.min(firstPage.totalPages, REFINE_CANDIDATE_PAGES);
+        for (let p = 2; p <= lastPage; p += 1) {
+          const next = await withDomainDb((conn) =>
+            searchCatalogPaginated(conn, { query, pincode, searchMode, page: p, pageSize: 50 }),
+          );
+          candidates = candidates.concat(next.items);
+        }
+        if (candidateCache.size > 100) candidateCache.clear();
+        candidateCache.set(cacheKey, { at: Date.now(), items: candidates, total: first.total, totalPages: first.totalPages });
       }
       const truncated = first.total > candidates.length;
       if (serviceableOnly && pincode) candidates = candidates.filter((item) => Boolean(item.pincodeAvailability?.serviceable));

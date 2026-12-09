@@ -115,6 +115,7 @@ type StorefrontProduct = {
   rx: boolean;
   migrated?: boolean;
   manufacturer?: string;
+  imageUrl?: string;
   inventoryId?: number;
 };
 
@@ -320,6 +321,7 @@ export default function Home() {
               rx: Boolean(product.prescriptionRequired),
               migrated: true,
               manufacturer: product.manufacturer,
+              imageUrl: product.imageUrl || undefined,
               inventoryId: product.inventoryId ?? undefined,
             };
           }),
@@ -362,6 +364,9 @@ export default function Home() {
         productId: product.productId,
         businessName: product.businessName,
         productName: product.name,
+        imageUrl: product.imageUrl,
+        manufacturer: product.manufacturer || product.marketer,
+        composition: product.composition,
         branchId: product.branchId ?? null,
         branchName: product.branchName ?? null,
         branchPincode: product.branchPincode ?? "",
@@ -671,7 +676,7 @@ export default function Home() {
           {displayedProducts.map((product) => (
             <article className="product-card" key={product.id}>
               <div className={`product-art ${product.tone}`}>
-                <Pill size={44} strokeWidth={1.5} />
+                {product.imageUrl /* eslint-disable-next-line @next/next/no-img-element */ ? <img alt="" loading="lazy" src={product.imageUrl} /> : <Pill size={44} strokeWidth={1.5} />}
                 <span>{product.discount}</span>
                 {product.rx && <b>Rx</b>}
               </div>

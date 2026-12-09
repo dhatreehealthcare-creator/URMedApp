@@ -16,6 +16,7 @@ function useCatalogSuggestions<T>(endpoint: string, query: string, minLength = 3
   useEffect(() => {
     const clean = query.trim();
     if (clean.length < minLength) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSuggestions([]);
       return;
     }
