@@ -54,3 +54,13 @@ Status values: `Not Started` / `In Progress` / `Passed` / `Failed` / `Blocked`.
 
 Components: `app/search/page.tsx` (page, filter panel, drawer, cards, pager), `lib/catalog-refine.ts` (filter/sort/facets), refine branch in `app/api/catalog/route.ts`. Homepage search, category tiles, Popular Categories and "See All Medicines" now route to `/search`.
 Not yet validated: 1280/1024/768/360px matrix; pagination UI against live data (staging has only 7 products, page size 12 -> pager hidden).
+
+## Screen 03 — Medicine Details (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Medicine details desktop (`/medicines/[id]`) | Passed (staging, 1440 + narrow-pane) | Passed | 1440 only | **Awaiting approval** | Hero, purchase card, qty, Add to Cart, Buy Now, 7 tabs, specs, alternatives section, delivery/PIN change verified live |
+| Medicine details mobile (390px) | Passed | Passed | 390 only | **Awaiting approval** | Stacked layout, scrollable tabs, bottom nav, no overflow |
+
+Components: `app/medicine-detail-client.tsx` (rewritten UI, same route/props), `getCatalogCategoryName` in `lib/customer-catalog.ts`, `categoryName` added to `/api/catalog/[id]` payload.
+Not validated: 1280/1024/768/360px; alternative cards with real data (staging has 0 exact-match alternatives); multi-image gallery (single image per product in data model).

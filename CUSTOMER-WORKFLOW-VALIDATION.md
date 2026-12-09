@@ -9,3 +9,7 @@ Verified live (scripted in the browser against the real `/api/catalog`):
 - Sort: price low-high (₹7, ₹11, ₹13.50) and high-low (Ref ₹120, ₹88, ₹60) change real order.
 - Grid/List toggle, no-results state, Add to Cart (cart count 2 -> 3, toast with View cart link), mobile Filters drawer (5 sections, "Show N results", closes), no horizontal overflow at 390px.
 Not verified live: pagination controls (needs >12 results), PIN-filtered results, error/Retry state (UI code only), 360px.
+
+## Screen 03 — Medicine Details (staging.medby.in, 2026-12-09)
+Verified live on `/medicines/4`: payload (category "Synthetic Testing", stock 420), qty +/- (1->3->2, reset 1), all 7 tabs select and show reviewed content or the not-reviewed message, Add to Cart (cart 3 -> 4, toast, label "Added to Cart"), Buy Now (adds qty, navigates to `/customer?section=orders`, cart 4 -> 5), PIN shown with Change popover, delivery line from real branch data ("Delivery available from Dhatree Staging Pharmacy · about 45 min"), unknown id -> API 404 / "Medicine not found" state, no horizontal overflow at 390px.
+Not verified live: alternative cards with data (all demo products return 0 exact matches; 6 non-equivalent shown), out-of-stock and PIN-unserviceable detail states, error/Retry UI, Rx-required product purchase flow.

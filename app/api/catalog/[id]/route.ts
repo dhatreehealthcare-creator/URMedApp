@@ -1,5 +1,5 @@
 import { withDomainDb } from "../../../../db/runtime";
-import { getProductCatalogDetail, normalizePincode } from "../../../../lib/customer-catalog";
+import { getCatalogCategoryName, getProductCatalogDetail, normalizePincode } from "../../../../lib/customer-catalog";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -8,7 +8,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return Response.json({ error: "Medicine id is invalid" }, { status: 400, headers: { "Cache-Control": "no-store" } });
     }
     const pincode = normalizePincode(new URL(request.url).searchParams.get("pincode"));
-    const detail = await withDomainDb((conn) => getProductCatalogDetail(conn, productLookupId, pincode));
+    const detail = await withDomainDb(async (conn) => {
+      const found = await getProductCatalogDetail(conn, productLookupId, pincode);
+      if (!found) return null;
+      return { ...found, categoryName: await getCatalogCategoryName(conn, found.product.categoryId) };
+    });
     if (!detail) {
       return Response.json({ error: "Medicine not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }

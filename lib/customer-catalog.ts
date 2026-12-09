@@ -947,6 +947,21 @@ function toMatchProfile(item: CatalogItemDto): MedicineMatchProfile {
   };
 }
 
+/** Read-only lookup of the (flat) product category name for display/breadcrumbs. */
+export async function getCatalogCategoryName(conn: D1Database | DbQueryable, categoryId: number | null): Promise<string> {
+  if (!categoryId) return "";
+  try {
+    if (isPgQueryable(conn)) {
+      const row = await conn.queryOne<{ name: string }>("SELECT name FROM categories WHERE id = $1 AND status = 'active' LIMIT 1", [categoryId]);
+      return String(row?.name ?? "");
+    }
+    const row = await conn.prepare("SELECT name FROM categories WHERE id = ? AND status = 'active' LIMIT 1").bind(categoryId).first<{ name: string }>();
+    return String(row?.name ?? "");
+  } catch {
+    return "";
+  }
+}
+
 export async function getProductCatalogDetail(
   conn: D1Database | DbQueryable,
   productLookupId: number,

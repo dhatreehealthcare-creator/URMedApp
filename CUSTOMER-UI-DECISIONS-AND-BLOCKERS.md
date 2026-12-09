@@ -78,3 +78,10 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S2-4 Ratings / Bestseller omitted** (no data), per brief.
 - **Blocker:** catalogue images absent in staging data; pagination can't be exercised with 7 products.
 - **Open question:** if full-catalogue (not top-200) filtering is required at scale, filters should move into the SQL in `lib/customer-catalog.ts` (needs approval; both Postgres and D1 branches).
+
+## Screen 03 decisions (2026-12-09)
+- **S3-1 No migration.** Existing `products`, `product_clinical_info`, `categories`, `pharmacy_inventory`, alternates logic suffice. Only addition: read-only category-name lookup (`categories.name`) returned as `categoryName`.
+- **S3-2 Alternatives reuse the existing governed exact-match logic** (salt, strength, form, route, release type); no new equivalence algorithm. Cards never auto-substitute; customer opens or adds explicitly. Verified and "link review pending" matches are labelled.
+- **S3-3 Buy Now = add selected qty to existing cart + open existing checkout** (`/customer?section=orders`); auth, Rx and stock rules run there.
+- **S3-4 Quantity max = available stock** shown by API; final stock/price re-validated server-side at checkout as before.
+- **Blockers / data gaps:** one image per product (no gallery), no ratings, no pack variants, no delivery-date/charge data, staging lacks alternatives and clinical content. Product requests, not UI work.

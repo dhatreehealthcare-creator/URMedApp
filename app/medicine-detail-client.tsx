@@ -1,35 +1,40 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowLeft,
-  BadgeCheck,
-  Building2,
-  CheckCircle2,
-  FileUp,
-  Info,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  ClipboardList,
+  CloudUpload,
+  Factory,
+  FlaskConical,
+  Home as HomeIcon,
   MapPin,
+  Minus,
   Package,
   Pill,
+  Plus,
+  Search,
   ShieldAlert,
+  ShieldCheck,
   ShoppingCart,
   Truck,
+  UserRound,
+  Zap,
 } from "lucide-react";
 import { SiteHeader } from "./site-header";
+import { getAuthClient } from "./marketplace-client";
 import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
 import { addCustomerCartLine, loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerCart, saveStoredCustomerPincode } from "../lib/customer-cart";
-import type {
-  CatalogAlternativeEntry,
-  CatalogClinicalInfo,
-  CatalogItemDto,
-  CatalogSimilarNonEquivalentEntry,
-} from "../lib/customer-catalog";
+import type { CatalogAlternativeEntry, CatalogClinicalInfo, CatalogItemDto, CatalogSimilarNonEquivalentEntry } from "../lib/customer-catalog";
 
 type DetailPayload = {
   product: CatalogItemDto;
+  categoryName?: string;
   clinicalInfo: CatalogClinicalInfo;
   alternatives: CatalogAlternativeEntry[];
   verifiedAlternatives?: CatalogAlternativeEntry[];
@@ -53,10 +58,19 @@ const MISMATCH_LABELS: Record<string, string> = {
   unapproved_product: "Pending approval",
 };
 
-function formatRupees(paise: number | null): string {
-  if (paise === null || !Number.isFinite(paise)) return "Price on stock check";
-  return `₹${(paise / 100).toFixed(2)}`;
-}
+const TABS = [
+  { id: "details", label: "Product Details" },
+  { id: "composition", label: "Composition" },
+  { id: "uses", label: "Uses" },
+  { id: "dosage", label: "Dosage" },
+  { id: "effects", label: "Side Effects" },
+  { id: "safety", label: "Safety Advice" },
+  { id: "manufacturer", label: "Manufacturer" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const rupees = (paise: number | null | undefined) => (paise === null || paise === undefined || !Number.isFinite(paise) ? "" : `₹${(paise / 100).toFixed(2)}`);
+const pct = (p: CatalogItemDto) => (p.mrpPaise && p.salePricePaise && p.mrpPaise > p.salePricePaise ? Math.round(((p.mrpPaise - p.salePricePaise) / p.mrpPaise) * 100) : 0);
 
 export function MedicineDetailClient({ productId, initialPincode = "" }: { productId: number; initialPincode?: string }) {
   const router = useRouter();
@@ -65,468 +79,379 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   const [data, setData] = useState<DetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notFound, setNotFound] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [cartCount, setCartCount] = useState(0);
-  const [addedInventoryId, setAddedInventoryId] = useState(0);
+  const [addedId, setAddedId] = useState(0);
+  const [toast, setToast] = useState("");
+  const [qty, setQty] = useState(1);
+  const [tab, setTab] = useState<TabId>("details");
   const [headerQuery, setHeaderQuery] = useState("");
-  const [pinPopoverOpen, setPinPopoverOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [accountLabel, setAccountLabel] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialPincode) {
-      saveStoredCustomerPincode(initialPincode);
-      return;
-    }
-    const storedPin = loadStoredCustomerPincode();
-    if (storedPin) {
+    if (initialPincode) { saveStoredCustomerPincode(initialPincode); return; }
+    const stored = loadStoredCustomerPincode();
+    if (stored) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setPincode(storedPin);
-      setPincodeInput(storedPin);
+      setPincode(stored); setPincodeInput(stored);
     }
   }, [initialPincode]);
 
-  useEffect(() => {
-    setCartCount(loadStoredCustomerCart().reduce((sum, item) => sum + item.quantity, 0));
-  }, []);
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { setCartCount(loadStoredCustomerCart().reduce((s, i) => s + i.quantity, 0)); }, []);
 
-  const addToCart = (item: CatalogItemDto) => {
-    if (!item.inventoryId || !item.vendorId || item.salePricePaise === null) {
-      router.push(storefrontAddToCartUrl(item.inventoryId ?? 0));
-      return;
-    }
-    const nextCart = addCustomerCartLine(
-      loadStoredCustomerCart(),
-      {
-        inventoryId: item.inventoryId,
-        vendorId: item.vendorId,
-        productId: item.id,
-        businessName: item.pharmacyName || "Pharmacy",
-        productName: item.name,
-        branchId: item.branchId ?? null,
-        branchName: item.branchName ?? null,
-        branchPincode: item.pincodeAvailability?.branchPincode ?? "",
-        dosageForm: item.dosageForm,
-        packLabel: item.packDescription || item.packaging,
-        unitsPerPack: item.unitsPerPack,
-        mrpPaise: item.mrpPaise,
-        unitPricePaise: item.unitPricePaise,
-        salePricePaise: item.salePricePaise,
-        gstPercent: item.gstPercent,
-        availableQuantity: item.availableQuantity ?? 0,
-        prescriptionRequired: item.prescriptionRequired,
-        homeDelivery: true,
-        publicLocation: item.publicLocation,
-      },
-      1,
-    );
-    saveStoredCustomerCart(nextCart);
-    setCartCount(nextCart.reduce((sum, line) => sum + line.quantity, 0));
-    setAddedInventoryId(item.inventoryId);
-    window.setTimeout(() => setAddedInventoryId((current) => (current === item.inventoryId ? 0 : current)), 1600);
-  };
+  useEffect(() => {
+    let active = true;
+    let unsub: (() => void) | undefined;
+    void getAuthClient().then(async (client) => {
+      if (!client || !active) return;
+      const apply = (s: { user: { email?: string | null; user_metadata?: Record<string, unknown> } } | null) => {
+        if (!active) return;
+        if (!s) { setAccountLabel(null); return; }
+        const m = s.user.user_metadata ?? {};
+        setAccountLabel((m.name as string) || (m.owner_name as string) || s.user.email?.split("@")[0] || "Account");
+      };
+      const { data: { session } } = await client.auth.getSession();
+      apply(session);
+      const { data: sub } = client.auth.onAuthStateChange((_e, s) => apply(s));
+      unsub = () => sub.subscription.unsubscribe();
+    });
+    return () => { active = false; unsub?.(); };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    const load = async () => {
-      setLoading(true);
-      setError("");
+    void (async () => {
+      /* eslint-disable-next-line react-hooks/set-state-in-effect */
+      setLoading(true); setError(""); setNotFound(false);
       try {
         const qs = /^\d{6}$/.test(pincode) ? `?pincode=${pincode}` : "";
         const response = await fetch(`/api/catalog/${productId}${qs}`, { signal: controller.signal });
         const payload = (await response.json()) as DetailPayload;
+        if (response.status === 404) { setNotFound(true); return; }
         if (!response.ok) throw new Error(payload.error || "Medicine details could not be loaded");
         setData(payload);
+        setQty(1);
       } catch (reason) {
-        if ((reason as Error).name !== "AbortError") {
-          setError(reason instanceof Error ? reason.message : "Medicine details could not be loaded");
-        }
+        if ((reason as Error).name !== "AbortError") setError(reason instanceof Error ? reason.message : "Medicine details could not be loaded");
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
-    };
-    void load();
+    })();
     return () => controller.abort();
-  }, [productId, pincode]);
+  }, [productId, pincode, retry]);
+
+  const product = data?.product ?? null;
+  const clinical = data?.clinicalInfo ?? null;
+  const verified = data?.verifiedAlternatives ?? (data?.alternatives ?? []).filter((a) => a.governanceVerified);
+  const unverified = data?.unverifiedAlternatives ?? (data?.alternatives ?? []).filter((a) => !a.governanceVerified);
+  const alternatives = [...verified, ...unverified];
+  const nonEq = data?.similarNonEquivalent ?? [];
+  const serviceable = Boolean(product?.inventoryId && (!pincode || product?.pincodeAvailability?.serviceable));
+  const maxQty = Math.max(1, Number(product?.availableQuantity ?? 1));
+
+  const addLine = useCallback((item: CatalogItemDto, quantity: number): boolean => {
+    if (!item.inventoryId || !item.vendorId || item.salePricePaise === null) {
+      router.push(storefrontAddToCartUrl(item.inventoryId ?? 0));
+      return false;
+    }
+    const next = addCustomerCartLine(loadStoredCustomerCart(), {
+      inventoryId: item.inventoryId,
+      vendorId: item.vendorId,
+      productId: item.id,
+      businessName: item.pharmacyName || "Pharmacy",
+      productName: item.name,
+      branchId: item.branchId ?? null,
+      branchName: item.branchName ?? null,
+      branchPincode: item.pincodeAvailability?.branchPincode ?? "",
+      dosageForm: item.dosageForm,
+      packLabel: item.packDescription || item.packaging,
+      unitsPerPack: item.unitsPerPack,
+      mrpPaise: item.mrpPaise,
+      unitPricePaise: item.unitPricePaise,
+      salePricePaise: item.salePricePaise,
+      gstPercent: item.gstPercent,
+      availableQuantity: item.availableQuantity ?? 0,
+      prescriptionRequired: item.prescriptionRequired,
+      homeDelivery: true,
+      publicLocation: item.publicLocation,
+    }, quantity);
+    saveStoredCustomerCart(next);
+    setCartCount(next.reduce((s, l) => s + l.quantity, 0));
+    return true;
+  }, [router]);
+
+  const addToCart = (item: CatalogItemDto, quantity = 1) => {
+    if (!addLine(item, quantity)) return;
+    setAddedId(item.inventoryId ?? 0);
+    setToast(`${item.name} added to cart`);
+    window.setTimeout(() => { setAddedId((c) => (c === item.inventoryId ? 0 : c)); setToast(""); }, 1800);
+  };
+
+  const buyNow = (item: CatalogItemDto) => {
+    // Same cart + checkout workflow: add the line, then open the existing checkout (auth / Rx rules apply there).
+    if (addLine(item, qty)) router.push("/customer?section=orders");
+  };
 
   const applyPincode = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = pincodeInput.replace(/\D/g, "").slice(0, 6);
     setPincodeInput(cleaned);
-    const nextPin = cleaned.length === 6 ? cleaned : "";
-    setPincode(nextPin);
-    saveStoredCustomerPincode(nextPin);
+    const next = cleaned.length === 6 ? cleaned : "";
+    setPincode(next); saveStoredCustomerPincode(next); setPinOpen(false);
   };
 
-  const product = data?.product ?? null;
-  const clinical = data?.clinicalInfo ?? null;
-  const alternatives = data?.alternatives ?? [];
-  const verifiedAlternatives = data?.verifiedAlternatives ?? alternatives.filter((item) => item.governanceVerified);
-  const unverifiedAlternatives = data?.unverifiedAlternatives ?? alternatives.filter((item) => !item.governanceVerified);
-  const similarNonEquivalent = data?.similarNonEquivalent ?? [];
-  const pinServiceable = Boolean(product?.inventoryId && (!pincode || product?.pincodeAvailability?.serviceable));
+  const goSearch = (q: string) => router.push(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/search");
+
+  const tabBody = (): React.ReactNode => {
+    if (!product || !clinical) return null;
+    const pending = <p className="md-pending">This section has not yet been reviewed or verified by Medby&apos;s clinical team, so no information is shown. Please follow your doctor&apos;s or pharmacist&apos;s advice.</p>;
+    switch (tab) {
+      case "details": return <p>{clinical.plainDescription || product.composition || "Product overview is pending clinical review."}{clinical.howItWorks ? <><br /><br /><b>How it works: </b>{clinical.howItWorks}</> : null}</p>;
+      case "composition":
+        return product.ingredients.length
+          ? <ul className="md-ingredients">{product.ingredients.map((ing, i) => <li key={`${ing.normalizedName}-${i}`}><span>{ing.name}</span><b>{[ing.strengthValue, ing.strengthUnit].filter(Boolean).join(" ") || "As per pack"}</b></li>)}</ul>
+          : <p>{product.composition || "Composition is under catalogue verification."}</p>;
+      case "uses": return clinical.approvedUses ? <p>{clinical.approvedUses}</p> : pending;
+      case "dosage": return clinical.directionsForUse ? <p>{clinical.directionsForUse}</p> : pending;
+      case "effects": return clinical.commonSideEffects ? <p>{clinical.commonSideEffects}</p> : pending;
+      case "safety": return clinical.importantWarnings || clinical.storageInstructions
+        ? <>{clinical.importantWarnings && <p>{clinical.importantWarnings}</p>}{clinical.storageInstructions && <p><b>Storage: </b>{clinical.storageInstructions}</p>}</>
+        : pending;
+      case "manufacturer": return <p><b>{product.manufacturer || product.marketer || "Not specified"}</b>{product.marketer && product.marketer !== product.manufacturer ? <><br />Marketed by {product.marketer}</> : null}</p>;
+    }
+  };
+
+  const deliveryLine = () => {
+    if (!product) return null;
+    if (!product.inventoryId) return "Currently out of stock in live pharmacies.";
+    if (!pincode) return "Enter your PIN code to check delivery to your area.";
+    const a = product.pincodeAvailability;
+    if (!a?.serviceable) return `Not deliverable to PIN ${pincode} from ${product.branchName || product.pharmacyName}.`;
+    return `${a.deliveryAvailable ? "Delivery available" : "Pickup only"} from ${product.pharmacyName}${product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""}${a.estimatedEtaMinutes ? ` · about ${a.estimatedEtaMinutes} min` : ""}.`;
+  };
+
+  const discount = product ? pct(product) : 0;
+  const priceText = product ? (product.inventoryId ? rupees(product.salePricePaise) : product.referenceSalePricePaise !== null ? `Ref ${rupees(product.referenceSalePricePaise)}` : "Price on stock check") : "";
+  const packText = product ? product.packaging || product.packDescription || `${product.unitsPerPack} unit(s)` : "";
+  const shortDesc = clinical?.plainDescription ?? "";
 
   return (
-    <main className="site-shell">
+    <main className="site-shell mb-home md-page">
       <SiteHeader
+        accountLabel={accountLabel}
         cartCount={cartCount}
         deliveryLabel={pincode ? `PIN ${pincode}` : undefined}
-        onDeliveryClick={() => setPinPopoverOpen((current) => !current)}
+        onDeliveryClick={() => setPinOpen((v) => !v)}
         onSearchQueryChange={setHeaderQuery}
-        onSearchSubmit={() => router.push(headerQuery.trim() ? `/?q=${encodeURIComponent(headerQuery.trim())}` : "/")}
-        onSelectCategory={(label) => router.push(`/?q=${encodeURIComponent(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}#medicines`)}
+        onSearchSubmit={() => goSearch(headerQuery)}
+        onSelectCategory={(label) => goSearch(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}
+        onSignOut={() => { void getAuthClient().then((c) => c?.auth.signOut()); }}
         searchQuery={headerQuery}
       />
-      {pinPopoverOpen && (
-        <div className="content-section pin-popover" role="region" aria-label="Check PIN code availability">
+      {pinOpen && (
+        <div className="content-section pin-popover" role="region" aria-label="Change delivery PIN code">
           <form className="pin-checker-inline" onSubmit={applyPincode}>
             <MapPin size={16} />
-            <input
-              aria-label="Check PIN code availability"
-              inputMode="numeric"
-              maxLength={6}
-              onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="PIN code (e.g. 500081)"
-              value={pincodeInput}
-            />
-            <button type="submit">Check PIN</button>
+            <input aria-label="Delivery PIN code" inputMode="numeric" maxLength={6} onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit PIN (e.g. 500081)" value={pincodeInput} />
+            <button type="submit">Apply PIN</button>
           </form>
         </div>
       )}
 
-      <div className="medicine-detail-wrap">
-        <div className="detail-breadcrumb">
-          <Link href="/"><ArrowLeft size={16} /> Back to medicine search</Link>
-          {pincode && <span className="pin-active-pill"><MapPin size={14} /> Filtering for PIN {pincode}</span>}
-        </div>
+      <div className="content-section md-wrap">
+        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
+          <Search size={18} />
+          <input aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
+          <button aria-label="Search" type="submit"><Search size={18} /></button>
+        </form>
 
-        {loading && <div className="catalogue-state"><span className="catalogue-loader" /> Loading verified medicine details and alternatives…</div>}
-        {error && <div className="catalogue-state error" role="alert">{error}</div>}
+        <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
+          <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>
+          <ChevronRight size={14} /><Link href="/search">Medicines</Link>
+          {data?.categoryName && <><ChevronRight size={14} /><span>{data.categoryName}</span></>}
+          {product && <><ChevronRight size={14} /><span aria-current="page">{product.name}</span></>}
+        </nav>
 
-        {!loading && product && clinical && (
+        {loading && !product && (
+          <div className="md-skeleton" aria-busy="true"><div className="a" /><div className="b" /><div className="c" /></div>
+        )}
+        {error && (
+          <div className="sr-state error" role="alert"><strong>We couldn’t load this medicine</strong><p>{error}</p><button onClick={() => setRetry((n) => n + 1)} type="button">Retry</button></div>
+        )}
+        {notFound && (
+          <div className="sr-state"><strong>Medicine not found</strong><p>This medicine may no longer be listed.</p><button onClick={() => router.push("/search")} type="button">Browse medicines</button></div>
+        )}
+
+        {product && clinical && !notFound && (
           <>
-            <section className="medicine-hero-card">
-              <div className="medicine-hero-media">
-                {product.imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img alt={`${product.name} pack`} src={product.imageUrl} />
-                ) : (
-                  <div className="medicine-placeholder-art">
-                    <Pill size={56} strokeWidth={1.4} />
-                    <span>{product.dosageForm || "Medicine Pack"}</span>
-                  </div>
-                )}
-                <div className="medicine-badge-row">
-                  <span className={`rx-badge ${product.prescriptionRequired ? "rx" : "otc"}`}>
-                    {product.prescriptionRequired ? "Prescription Required (Rx)" : "OTC · No Rx Required"}
-                  </span>
-                  {product.drugSchedule && product.drugSchedule !== "UNCLASSIFIED" && (
-                    <span className="schedule-pill">Schedule {product.drugSchedule}</span>
-                  )}
+            <section className="md-hero">
+              <div className="md-gallery">
+                <div className="md-main-img">
+                  {product.imageUrl
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img alt={`${product.name} pack`} src={product.imageUrl} />
+                    : <div className="md-noimg"><Pill size={64} strokeWidth={1.3} /><span>Image not available</span></div>}
                 </div>
               </div>
 
-              <div className="medicine-hero-info">
-                <span className="section-kicker">{product.marketer || product.manufacturer}</span>
-                <h1>{product.name}</h1>
-                <p className="medicine-subline">
-                  {product.dosageForm || "Standard Form"}
-                  {product.routeOfAdministration ? ` · ${product.routeOfAdministration}` : ""}
-                  {product.releaseType ? ` · ${product.releaseType.replaceAll("_", " ")}` : ""}
-                  {product.packaging ? ` · ${product.packaging}` : ""}
-                </p>
+              <div className="md-info">
+                <h1>{product.name}{packText ? ` (${packText})` : ""}</h1>
+                <p className="md-by">By <b>{product.manufacturer || product.marketer || "Manufacturer not specified"}</b></p>
+                <div className="md-tags">
+                  <span className={`md-tag ${product.prescriptionRequired ? "rx" : "otc"}`}>{product.prescriptionRequired ? "Rx" : "OTC"}</span>
+                  {data?.categoryName && <span className="md-tag cat">{data.categoryName}</span>}
+                  {product.drugSchedule && product.drugSchedule !== "UNCLASSIFIED" && <span className="md-tag sched">Schedule {product.drugSchedule}</span>}
+                </div>
+                {shortDesc && <p className="md-short">{shortDesc.length > 220 ? `${shortDesc.slice(0, 217)}…` : shortDesc}</p>}
+                <div className="md-features">
+                  <div><ShieldAlert size={26} strokeWidth={1.5} /><span>{product.prescriptionRequired ? <>Prescription<br />Required</> : <>Prescription<br />Not Required</>}</span></div>
+                  <div><ShieldCheck size={26} strokeWidth={1.5} /><span>Licensed<br />Pharmacy</span></div>
+                  <div><UserRound size={26} strokeWidth={1.5} /><span>{clinical.needsClinicalReview ? <>Clinical review<br />pending</> : <>Clinically<br />Reviewed</>}</span></div>
+                </div>
+              </div>
 
-                <div className="ingredients-box">
-                  <strong>Active ingredients & individual strengths</strong>
-                  {product.ingredients.length ? (
-                    <ul>
-                      {product.ingredients.map((ing, idx) => (
-                        <li key={`${ing.normalizedName}-${idx}`}>
-                          <span>{ing.name}</span>
-                          <b>{[ing.strengthValue, ing.strengthUnit].filter(Boolean).join(" ") || "Strength listed on pack"}</b>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p>{product.composition || "Composition under catalogue verification"}</p>
-                  )}
+              <aside className="md-buy" aria-label="Purchase">
+                <div className="md-price">
+                  <strong>{priceText}</strong>
+                  {discount > 0 && <del>{rupees(product.mrpPaise)}</del>}
+                  {discount > 0 && <span className="sr-off md-off">{discount}% OFF</span>}
+                </div>
+                <p className="md-gst">{product.gstPercent ? `GST ${product.gstPercent}% applies as per product` : "Taxes as applicable"}{product.unitPricePaise !== null && product.inventoryId ? ` · ${rupees(product.unitPricePaise)} / unit` : ""}</p>
+
+                <h2 className="md-label">Pack Size</h2>
+                <div className="md-packs">
+                  <button aria-pressed="true" className="md-pack on" type="button">
+                    <span className="tick"><Check size={12} strokeWidth={3} /></span>
+                    <b>{packText}</b>
+                    <small>{priceText}</small>
+                  </button>
                 </div>
 
-                <dl className="spec-grid">
-                  <div><dt><Building2 size={14} /> Marketer</dt><dd>{product.marketer || product.manufacturer || "Not specified"}</dd></div>
-                  <div><dt><Package size={14} /> Pack size</dt><dd>{product.packaging || `${product.unitsPerPack} unit(s)`} ({product.unitsPerPack} unit{product.unitsPerPack === 1 ? "" : "s"}/pack)</dd></div>
-                  <div><dt><Info size={14} /> Dosage & Release</dt><dd>{[product.dosageForm || "Standard", product.releaseType ? product.releaseType.replaceAll("_", " ") : "Immediate / standard"].join(" · ")}</dd></div>
-                  <div>
-                    <dt><Truck size={14} /> Availability</dt>
-                    <dd>
-                      {product.inventoryId ? (
-                        <>
-                          {product.pharmacyName}{product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""} · {product.availableQuantity} in stock
-                          {product.pincodeAvailability && (
-                            <span className={`pin-status-inline ${product.pincodeAvailability.serviceable ? "ok" : "miss"}`}>
-                              {product.pincodeAvailability.serviceable
-                                ? ` · Serves ${pincode}${product.pincodeAvailability.estimatedEtaMinutes ? ` (~${product.pincodeAvailability.estimatedEtaMinutes} min)` : ""}`
-                                : ` · PIN ${pincode} not mapped`}
-                            </span>
-                          )}
-                        </>
-                      ) : "Currently out of stock in live pharmacies"}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="medicine-price-cta">
-                  <div className="price-stack">
-                    {product.inventoryId ? (
-                      <>
-                        <strong>{formatRupees(product.salePricePaise)}</strong>
-                        {product.mrpPaise && product.salePricePaise && product.mrpPaise > product.salePricePaise && (
-                          <del>MRP {formatRupees(product.mrpPaise)}</del>
-                        )}
-                        <span className="unit-price-chip">
-                          {product.unitPricePaise !== null ? `${formatRupees(product.unitPricePaise)} / unit` : "Unit price shown with live stock"}
-                        </span>
-                      </>
-                    ) : product.referenceSalePricePaise !== null ? (
-                      <>
-                        <strong>Catalogue ref: {formatRupees(product.referenceSalePricePaise)}</strong>
-                        {product.referenceMrpPaise && product.referenceMrpPaise > product.referenceSalePricePaise && (
-                          <del>Ref MRP {formatRupees(product.referenceMrpPaise)}</del>
-                        )}
-                        <span className="unit-price-chip">
-                          {product.referenceUnitPricePaise !== null
-                            ? `${formatRupees(product.referenceUnitPricePaise)} / unit (ref)`
-                            : "Out of stock — reference pricing"}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <strong>Price on stock check</strong>
-                        <span className="unit-price-chip">Currently out of stock in live pharmacies</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="cta-buttons">
-                    {product.inventoryId ? (
-                      <button
-                        className="portal-primary"
-                        disabled={!pinServiceable}
-                        onClick={() => addToCart(product)}
-                        type="button"
-                      >
-                        <ShoppingCart size={16} /> {pinServiceable ? (addedInventoryId === product.inventoryId ? "Added to cart" : "Add to cart") : `Unavailable for PIN ${pincode}`}
-                      </button>
-                    ) : (
-                      <Link className="portal-outline" href="/customer?section=prescriptions">
-                        <FileUp size={16} /> Upload Rx for assistance
-                      </Link>
-                    )}
-                  </div>
+                <h2 className="md-label">Quantity</h2>
+                <div className="md-qty" role="group" aria-label="Quantity">
+                  <button aria-label="Decrease quantity" disabled={qty <= 1 || !product.inventoryId} onClick={() => setQty((q) => Math.max(1, q - 1))} type="button"><Minus size={16} /></button>
+                  <output aria-live="polite">{qty}</output>
+                  <button aria-label="Increase quantity" disabled={!product.inventoryId || qty >= maxQty} onClick={() => setQty((q) => Math.min(maxQty, q + 1))} type="button"><Plus size={16} /></button>
                 </div>
-                {pincode && (
-                  <div className={`detail-pin-banner ${pinServiceable ? "ok" : "unavailable"}`}>
-                    <MapPin size={15} />
-                    <span>
-                      {!product.inventoryId
-                        ? `Out of stock for PIN ${pincode}. Delivery cannot be confirmed until a partner pharmacy stocks this medicine.`
-                        : product.pincodeAvailability?.serviceable
-                          ? `Available for PIN ${pincode} at ${product.pharmacyName}${product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""}${product.pincodeAvailability.deliveryAvailable ? " · Delivery enabled" : " · Pickup only"}${product.pincodeAvailability.estimatedEtaMinutes ? ` (~${product.pincodeAvailability.estimatedEtaMinutes} min)` : ""}.`
-                          : `Delivery unavailable for PIN ${pincode} (${product.branchName || product.pharmacyName} does not map this PIN). Check another PIN code or compare equivalent alternatives below.`}
-                    </span>
-                  </div>
+                {product.inventoryId && qty >= maxQty && <p className="md-stock">Maximum available quantity ({maxQty})</p>}
+
+                {product.inventoryId ? (
+                  <>
+                    <button className="md-cta primary" disabled={!serviceable} onClick={() => addToCart(product, qty)} type="button">
+                      <ShoppingCart size={18} /> {!serviceable ? `Unavailable for PIN ${pincode}` : addedId === product.inventoryId ? "Added to Cart" : "Add to Cart"}
+                    </button>
+                    <button className="md-cta outline" disabled={!serviceable} onClick={() => buyNow(product)} type="button"><Zap size={18} /> Buy Now</button>
+                  </>
+                ) : (
+                  <Link className="md-cta outline" href="/customer?section=prescriptions"><CloudUpload size={18} /> Upload Rx for assistance</Link>
                 )}
+
+                <div className="md-deliver">
+                  <div className="row"><MapPin size={18} /><span>Deliver to <b>{pincode ? `PIN ${pincode}` : "your location"}</b></span><button className="chg" onClick={() => setPinOpen(true)} type="button">Change</button></div>
+                  <div className="row"><Truck size={18} /><span>{deliveryLine()}</span></div>
+                </div>
+              </aside>
+            </section>
+
+            <section className="md-tabs-card">
+              <div className="md-tabs" role="tablist" aria-label="Product information">
+                {TABS.map((t) => (
+                  <button aria-controls={`md-panel-${t.id}`} aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} id={`md-tab-${t.id}`} key={t.id} onClick={() => setTab(t.id)} role="tab" type="button">{t.label}</button>
+                ))}
               </div>
             </section>
 
-            {/* Exact-Match Verified Alternative Brands Comparison */}
-            <section className="detail-panel" aria-labelledby="alternatives-heading">
-              <div className="detail-panel-head">
-                <div>
-                  <span className="section-kicker">EXACT-MATCH ALTERNATIVES COMPARISON</span>
-                  <h2 id="alternatives-heading">Compare verified equivalent brands by unit price</h2>
-                  <p>{data?.policy.clinicalNotice}</p>
-                </div>
-                <span className="safety-policy-pill"><ShieldAlert size={15} /> No automatic substitution</span>
+            <section className="md-about">
+              <div className="md-about-text" role="tabpanel" id={`md-panel-${tab}`} aria-labelledby={`md-tab-${tab}`}>
+                <h2>{tab === "details" ? "About this Medicine" : TABS.find((t) => t.id === tab)?.label}</h2>
+                {tabBody()}
+                {clinical.needsClinicalReview && (
+                  <p className="md-review-note"><AlertTriangle size={14} /> Clinical overview not yet reviewed; only verified pack and regulatory fields are shown as facts.</p>
+                )}
               </div>
+              <dl className="md-specs">
+                <div><FlaskConical size={22} strokeWidth={1.5} /><span><dt>Composition</dt><dd>{product.composition || product.genericName || "Under verification"}</dd></span></div>
+                <div><Package size={22} strokeWidth={1.5} /><span><dt>Pack Size</dt><dd>{packText}</dd></span></div>
+                <div><Pill size={22} strokeWidth={1.5} /><span><dt>Dosage Form</dt><dd>{product.dosageForm || "Not specified"}</dd></span></div>
+                <div><Factory size={22} strokeWidth={1.5} /><span><dt>Manufacturer</dt><dd>{product.manufacturer || product.marketer || "Not specified"}</dd></span></div>
+              </dl>
+            </section>
 
-              <div className="baseline-pinned-card">
-                <div>
-                  <span className="baseline-tag">Selected Brand (Baseline)</span>
-                  <h3>{product.name}</h3>
-                  <small>{product.marketer || product.manufacturer} · {product.packaging || `${product.unitsPerPack} unit(s)`}</small>
-                </div>
-                <div className="baseline-metrics">
-                  <span><small>Pack price</small><strong>{formatRupees(product.salePricePaise)}</strong></span>
-                  <span><small>Unit price</small><strong>{product.unitPricePaise !== null ? `${formatRupees(product.unitPricePaise)} / unit` : "—"}</strong></span>
-                </div>
+            <section className="md-alts" aria-labelledby="alt-h">
+              <div className="md-alts-head">
+                <h2 id="alt-h">Alternative Medicines <small>(Same Composition)</small></h2>
+                <span className="safety-policy-pill"><ShieldAlert size={14} /> No automatic substitution</span>
               </div>
-
-              {verifiedAlternatives.length === 0 && (
-                <div className="catalogue-state" data-testid="no-verified-alternatives">
-                  {data?.verifiedEmptyMessage || data?.emptyMessage || "No pharmacist or clinically verified alternative brands exist yet for this exact salt, strength, form, and release profile."}
+              {alternatives.length === 0 ? (
+                <div className="sr-state" data-testid="no-verified-alternatives">
+                  <p>{data?.verifiedEmptyMessage || data?.emptyMessage || "No exact-match alternative brands are listed yet for this salt, strength, form and release profile."}</p>
+                </div>
+              ) : (
+                <div className="md-alt-row">
+                  {alternatives.map((alt) => {
+                    const ap = pct(alt);
+                    const blocked = !alt.inventoryId || Boolean(pincode && !alt.pincodeAvailability?.serviceable);
+                    return (
+                      <article className="md-alt" key={alt.id}>
+                        <Link className="md-alt-img" href={medicineDetailUrl(alt.id, pincode)} aria-label={alt.name}>
+                          {alt.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" loading="lazy" src={alt.imageUrl} /> : <Pill size={36} strokeWidth={1.4} />}
+                        </Link>
+                        <h3><Link href={medicineDetailUrl(alt.id, pincode)}>{alt.name}</Link></h3>
+                        <p className="sr-pack">({alt.packaging || `${alt.unitsPerPack} unit(s)`})</p>
+                        <p className="sr-brand">{alt.manufacturer || alt.marketer}</p>
+                        <div className="sr-price-row">
+                          <strong>{alt.salePricePaise !== null ? rupees(alt.salePricePaise) : "Price on stock check"}</strong>
+                          {ap > 0 && <del>{rupees(alt.mrpPaise)}</del>}
+                          {ap > 0 && <span className="sr-off">{ap}% OFF</span>}
+                        </div>
+                        {alt.savingsBadge && <small className="md-save">{alt.savingsBadge} vs this brand</small>}
+                        {!alt.governanceVerified && <small className="md-unverified">Exact match · link review pending</small>}
+                        <button className="sr-add" disabled={blocked} onClick={() => addToCart(alt)} type="button">
+                          <ShoppingCart size={16} /> {!alt.inventoryId ? "Out of stock" : blocked ? "Unavailable" : addedId === alt.inventoryId ? "Added" : "Add to Cart"}
+                        </button>
+                      </article>
+                    );
+                  })}
                 </div>
               )}
+              {data?.policy.clinicalNotice && <p className="sr-note">{data.policy.clinicalNotice}</p>}
 
-              {alternatives.length > 0 && (
-                <div className="alternatives-table-wrap">
-                  <table className="alternatives-table">
-                    <thead>
-                      <tr>
-                        <th>Alternative Brand</th>
-                        <th>Composition</th>
-                        <th>Marketer & Pack</th>
-                        <th>MRP & Price</th>
-                        <th>Unit Price (Sorted)</th>
-                        <th>Difference</th>
-                        <th>Availability</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...verifiedAlternatives, ...unverifiedAlternatives].map((alt) => (
-                        <tr key={alt.id}>
-                          <td>
-                            <strong><Link href={medicineDetailUrl(alt.id, pincode)}>{alt.name}</Link></strong>
-                            <small>{alt.dosageForm}{alt.releaseType ? ` · ${alt.releaseType.replaceAll("_", " ")}` : ""}</small>
-                            {alt.governanceVerified ? (
-                              <span className="verified-alt-tag"><BadgeCheck size={13} /> Clinically / Admin verified</span>
-                            ) : (
-                              <span className="unverified-alt-tag">Exact match · Pending clinical link review</span>
-                            )}
-                          </td>
-                          <td>
-                            <small>{alt.composition || product.composition}</small>
-                          </td>
-                          <td>
-                            <span>{alt.marketer || alt.manufacturer}</span>
-                            <small>{alt.packaging || `${alt.unitsPerPack} unit(s)`}</small>
-                          </td>
-                          <td>
-                            <strong>{formatRupees(alt.salePricePaise)}</strong>
-                            {alt.mrpPaise && alt.salePricePaise && alt.mrpPaise > alt.salePricePaise && <small><del>MRP {formatRupees(alt.mrpPaise)}</del></small>}
-                          </td>
-                          <td>
-                            <strong className="unit-price-highlight">
-                              {alt.unitPricePaise !== null ? `${formatRupees(alt.unitPricePaise)} / unit` : "Unavailable"}
-                            </strong>
-                          </td>
-                          <td>
-                            {alt.savingsBadge ? (
-                              <span className={`diff-badge ${alt.percentVsBaseline !== null && alt.percentVsBaseline < 0 ? "cheaper" : alt.percentVsBaseline && alt.percentVsBaseline > 0 ? "costlier" : "same"}`}>
-                                {alt.savingsBadge}
-                              </span>
-                            ) : "—"}
-                          </td>
-                          <td>
-                            {alt.inventoryId ? (
-                              <small>
-                                {alt.pharmacyName}{alt.branchName && alt.branchName !== alt.pharmacyName ? ` (${alt.branchName})` : ""} ({alt.availableQuantity} qty)
-                                {pincode && alt.pincodeAvailability && (
-                                  <span className={`pin-status-inline ${alt.pincodeAvailability.serviceable ? "ok" : "miss"}`}>
-                                    {alt.pincodeAvailability.serviceable ? ` · PIN ${pincode} OK` : ` · Not in PIN ${pincode}`}
-                                  </span>
-                                )}
-                              </small>
-                            ) : <small>Out of stock</small>}
-                          </td>
-                          <td>
-                            <div className="alt-actions">
-                              <Link className="portal-outline" href={medicineDetailUrl(alt.id, pincode)}>Compare</Link>
-                              {alt.inventoryId && (
-                                <button
-                                  className="portal-secondary"
-                                  disabled={Boolean(pincode && !alt.pincodeAvailability?.serviceable)}
-                                  onClick={() => addToCart(alt)}
-                                  type="button"
-                                >
-                                  {addedInventoryId === alt.inventoryId ? "Added" : "Add"}
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {similarNonEquivalent.length > 0 && (
+              {nonEq.length > 0 && (
                 <div className="non-eq-panel" aria-label="Similar but non-equivalent medicines">
                   <div className="non-eq-head">
                     <h3>Similar names or ingredients — not equivalent</h3>
                     <small>Excluded automatically due to ingredient, strength, dosage form, route, or release-type differences.</small>
                   </div>
                   <div className="non-eq-list">
-                    {similarNonEquivalent.map((item) => (
+                    {nonEq.map((item) => (
                       <div className="non-eq-item" key={item.id}>
                         <div>
                           <strong><Link href={medicineDetailUrl(item.id, pincode)}>{item.name}</Link></strong>
                           <small>{item.composition} · {[item.dosageForm, item.releaseType?.replaceAll("_", " ")].filter(Boolean).join(" · ")}</small>
                         </div>
-                        <div className="non-eq-reasons">
-                          {item.mismatchReasons.map((reason) => (
-                            <span className="mismatch-chip" key={reason}>{MISMATCH_LABELS[reason] ?? reason}</span>
-                          ))}
-                        </div>
+                        <div className="non-eq-reasons">{item.mismatchReasons.map((r) => <span className="mismatch-chip" key={r}>{MISMATCH_LABELS[r] ?? r}</span>)}</div>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
             </section>
-
-            {/* Structured Clinical Information */}
-            <section className="detail-panel" aria-labelledby="clinical-heading">
-              <div className="detail-panel-head">
-                <div>
-                  <span className="section-kicker">CLINICAL INFORMATION</span>
-                  <h2 id="clinical-heading">Medicine usage, safety & clinical review</h2>
-                </div>
-                {clinical.needsClinicalReview ? (
-                  <span className="clinical-review-badge needs-review">
-                    <AlertTriangle size={15} /> Needs clinical review
-                  </span>
-                ) : (
-                  <span className="clinical-review-badge reviewed">
-                    <CheckCircle2 size={15} /> Clinically Reviewed
-                    {clinical.clinicalReviewer ? ` by ${clinical.clinicalReviewer}` : ""}
-                    {clinical.lastReviewedAt ? ` · ${new Date(clinical.lastReviewedAt).toLocaleDateString("en-IN")}` : ""}
-                  </span>
-                )}
-              </div>
-
-              {clinical.needsClinicalReview && (
-                <div className="clinical-unverified-notice" role="status">
-                  <AlertTriangle size={16} />
-                  <span>
-                    This medicine&apos;s clinical overview has not yet been reviewed or verified. Only verified pack composition and regulatory fields are displayed below.
-                  </span>
-                </div>
-              )}
-
-              <div className="clinical-grid">
-                <article><h3>Plain-language overview</h3><p>{clinical.plainDescription || "Structured overview is pending clinical review for this product."}</p></article>
-                {clinical.approvedUses && <article><h3>Approved uses</h3><p>{clinical.approvedUses}</p></article>}
-                {clinical.howItWorks && <article><h3>How it works</h3><p>{clinical.howItWorks}</p></article>}
-                {clinical.directionsForUse && <article><h3>Directions for use</h3><p>{clinical.directionsForUse}</p></article>}
-                {clinical.commonSideEffects && <article><h3>Common side effects</h3><p>{clinical.commonSideEffects}</p></article>}
-                {clinical.importantWarnings && <article className="warning-card"><h3>Important warnings</h3><p>{clinical.importantWarnings}</p></article>}
-                {clinical.storageInstructions && <article><h3>Storage instructions</h3><p>{clinical.storageInstructions}</p></article>}
-              </div>
-
-              {clinical.faqs.length > 0 && (
-                <div className="clinical-faqs">
-                  <h3>Frequently asked questions</h3>
-                  {clinical.faqs.map((faq, idx) => (
-                    <details key={idx}>
-                      <summary>{faq.question}</summary>
-                      <p>{faq.answer}</p>
-                    </details>
-                  ))}
-                </div>
-              )}
-            </section>
           </>
         )}
       </div>
+
+      {toast && <div className="sr-toast" role="status">{toast} <Link href="/customer?section=orders">View cart <ArrowRight size={13} /></Link></div>}
+      <nav className="mb-bottom-nav" aria-label="Primary">
+        <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
+        <Link className="on" href="/search"><Search size={22} /><span>Search</span></Link>
+        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
+        <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
+      </nav>
     </main>
   );
 }
+

@@ -6,3 +6,8 @@
 - `tsc --noEmit` clean; eslint clean on new files (one `<img>` warning, intentional).
 - `npm run build` + artifact validation pass.
 - Local PostgreSQL is not reachable in this environment, so live behaviour was verified on staging (D1 path).
+
+## Screen 03 (2026-12-09)
+- `tsc --noEmit` clean; eslint clean on changed files (img warnings only). `npm run build` + artifact validation pass.
+- Existing unit suite unchanged from Screen 02 (417/429; same 11 pre-existing failures).
+- Live checks listed in CUSTOMER-WORKFLOW-VALIDATION.md.

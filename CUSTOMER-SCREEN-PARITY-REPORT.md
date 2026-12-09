@@ -40,3 +40,15 @@ Remaining differences:
 - "Category" facet = dosage form (Tablet/Syrup...), "Brand" facet = manufacturer; real fields, mockup shows brand names such as Crocin.
 - Header search button is still the text "Search" button shared with Screen 01 (mockup shows icon only).
 - Product info line shows pack only; strength is part of product name in current data.
+
+## Screen 03 — Medicine Details parity (2026-12-09)
+Matches: breadcrumb (Home > Medicines > Category > Product), 3-column hero (image / info / purchase card), tags, feature tiles, purchase card (price, MRP, discount, pack tile, qty stepper, Add to Cart, Buy Now, deliver-to + Change), 7-tab bar with accessible tablist, "About this Medicine" + mint spec panel, Alternative Medicines (Same Composition) card row, mobile stacked layout.
+Intentional differences (no backing data / rules):
+- No thumbnails/gallery dots, wishlist heart: one image URL per product.
+- No star rating, review count or "100K+ bought": no data.
+- No second pack-size tile: no pack-variant relationship exists; only the real current pack is shown.
+- No "Get it by Tomorrow" date, no "Free delivery above ₹499": no ETA-date or threshold in backend; real ETA minutes shown when mapped.
+- Tax line reads "GST x% applies as per product" instead of "Inclusive of all taxes" (inclusivity not stated by the backend).
+- Feature tiles: Prescription status (real), Licensed Pharmacy, Clinical review status (real) replace "Genuine / Pharmacist Reviewed".
+- "View All Alternatives" omitted: Screen 04 route not built.
+- Tab content uses only reviewed clinical fields; unreviewed sections show an explicit "not yet reviewed" message (no generated medical text).
