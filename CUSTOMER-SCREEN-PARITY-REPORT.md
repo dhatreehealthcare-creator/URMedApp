@@ -110,3 +110,12 @@ Differences (driven by real capability):
 - **Trust row rewritten to supported statements** (server-verified payments, card details only on Razorpay's page, repeat clicks reuse the same order). No PCI-DSS or "instant confirmation" claim.
 - **Order is created when the customer pays/places** (existing architecture reserves stock first); "Review & Place Order" (step 3) is not a separate screen yet: the button label is "Pay ₹X & Continue" (online) or "Place Order · ₹X" (COD). Screen 10 not built.
 - A "GST state code" field remains (existing order API requires place of supply).
+
+## Screen 10 — Review & Place Order parity (2026-12-10)
+Matches: breadcrumb (Home > Cart > Checkout > Review & Place Order), heading + subtitle, 3-step progress (two done, Review active), Delivery Address card with Edit, Payment Method card with Edit, Prescription card with status and View (only for prescription carts), Order Items (image slot, name, Rx tag, manufacturer/pack, qty, line price), Order Summary with mint total row, prescription-order notice, consent checkbox (unchecked), trust row, Back to Payment, Place Order, mobile accordions + sticky Place Order bar.
+Differences:
+- **No Applied Offer card**: no coupon system. **Payment card shows only Online Payment or COD** (no UPI/Google Pay line: Razorpay's page decides the instrument).
+- **Policy links are plain text**: the app has no Terms, Privacy or Refund policy pages; none were invented. A visible note says so.
+- Item rows show the manufacturer when the cart line has it (lines added before the cart redesign have none).
+- Summary shows "GST (estimated)" and "Estimated Amount"; the order API's totals are authoritative.
+- Trust row uses supported statements (no 24x7-support claim: no support channel exists).

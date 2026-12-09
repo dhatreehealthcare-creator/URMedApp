@@ -134,3 +134,10 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S9-4 Duplicate protection:** UI disables the button while busy and reuses an idempotency key kept in `sessionStorage` per cart/address/method/prescription signature; the API returns the existing order if the key repeats. COD accounting, custody and remittance code untouched; `gl_enabled` untouched.
 - **S9-5 Trust copy limited to what the code shows** (server verification, Razorpay-hosted card entry, idempotency). No PCI/encryption claims.
 - **Blockers:** staging pharmacy lacks a GSTIN (orders refused); Razorpay test keys/webhook secret absent on staging (`payments:false`). Both required to verify success/failure/cancel/expiry/webhook/reconciliation end to end. Wallet, coupons, QR/UPI-ID are product decisions.
+
+## Screen 10 decisions (2026-12-10)
+- **S10-1 Flow restructure:** Payment = choose method; Review = place order (matches the approved step names). The existing order service, idempotency and Razorpay opening are reused unchanged, just invoked from `/review`. Prepaid orders still need the order to exist first (stock reservation), so Razorpay opens after the server confirms the order.
+- **S10-2 Consent:** required in the UI and recorded server-side only as `consent` inside the existing `order.placed` audit event (accepted flag, statement id `checkout-consent-v1`, server timestamp). If the field is sent it must be an explicit acceptance (400 otherwise). No schema change. Not enforced for the legacy order form because it does not send consent. A proper consent table with policy document versions needs your approval once policies exist.
+- **S10-3 Policies:** Terms & Conditions, Privacy Policy and Refund & Return Policy do not exist in the app, so the checkbox text is plain and flagged. **Please supply the policy documents/URLs.**
+- **S10-4 No new accounting/COD changes;** `gl_enabled` untouched.
+- **Blockers:** GSTIN on the staging pharmacy; Razorpay test keys; policy documents; coupons, slots, support channel are still product decisions.

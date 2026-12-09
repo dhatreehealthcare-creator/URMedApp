@@ -126,3 +126,14 @@ Not validated: 1280/1024/768/360px, pharmacy delivery/pickup selectable states (
 
 Components: `app/payment-client.tsx`, `app/payment/page.tsx`; `ProgressSteps` reused (Delivery done, Payment active). Checkout "Continue to Payment" now opens `/payment`. No payment gateway code changed; existing `/api/orders`, `/api/payments/razorpay/{order,verify}` and the Razorpay webhook are reused unchanged.
 Supported methods (real): Online Payment via Razorpay hosted checkout (UPI/cards/net banking/wallets are chosen inside Razorpay), and Cash on Delivery. NOT supported and therefore not shown: separate UPI QR / UPI-ID panels, Medby Wallet, coupons/applied offers, PCI-DSS/"instant confirmation" claims.
+
+## Screen 10 — Order Review & Place Order (2026-12-10)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Review desktop (`/review`) | Partial: staging screenshots in a narrow pane (wide 3-column layout not captured) | Partial: review data, consent gate, server refusal, edit links verified; a successful placement could not be run | 1440 only | **Awaiting approval** | Staging blockers: pharmacy has no GSTIN, no policy documents, Razorpay keys off |
+| Review mobile (390px) | Passed | Partial (same) | 390 only | **Awaiting approval** | Collapsible Order Items / Summary, sticky Place Order bar |
+
+Flow restructured: **Payment** (`/payment`) now only records the chosen method (+ prescription, GST state code) and goes to **Review** (`/review`), which places the order. Order placement + Razorpay opening moved from `/payment` to `/review`; the same checks, idempotency key and server APIs are used. Reusable `ProgressSteps` shows Delivery/Payment done, Review active.
+Files: `app/review-client.tsx`, `app/review/page.tsx`, `app/payment-client.tsx` (simplified), `lib/checkout-prefs.ts` (payment fields), `app/api/orders/route.ts` (optional `consent` recorded in the `order.placed` audit event), `tests/order-review-screen.test.mjs`.
+Bug found and fixed during testing: a lost backslash made the GST-state-code pattern reject every value (regression test added).

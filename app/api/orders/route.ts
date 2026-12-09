@@ -270,6 +270,13 @@ export async function POST(request: Request) {
     }
     const customerAddressId = Number(body.customerAddressId);
     if (!Number.isInteger(customerAddressId) || customerAddressId < 1) return Response.json({ error: "Select a saved delivery address" }, { status: 400 });
+    // Optional checkout consent (new review step). When supplied it must be an explicit acceptance; it is recorded in the order.placed audit event.
+    let consentRecord: { accepted: true; statement: string; recordedAt: string } | null = null;
+    if (body.consent !== undefined && body.consent !== null) {
+      const consent = body.consent as { accepted?: unknown; statement?: unknown };
+      if (consent.accepted !== true) return Response.json({ error: "Accept the terms to place the order" }, { status: 400 });
+      consentRecord = { accepted: true, statement: String(consent.statement ?? "checkout-consent").slice(0, 80), recordedAt: new Date().toISOString() };
+    }
 
     const requestedByInventory = new Map<number, number>();
     try {
@@ -899,6 +906,7 @@ export async function POST(request: Request) {
               entityId: savedOrder.id,
               after: {
                 number,
+                consent: consentRecord,
                 customerAddressId,
                 prescriptionId,
                 prescriptionStatus,
@@ -1353,7 +1361,7 @@ export async function POST(request: Request) {
       const savedOrder = await db.prepare("SELECT id FROM orders WHERE order_number = ? LIMIT 1").bind(number).first<{ id: number }>();
       if (!savedOrder) return Response.json({ error: "This prescription was already used by another order. Refresh and select another prescription." }, { status: 409 });
 
-      await appendAuditEvent({ vendorId, actorProfileId: profile.id, action: "order.placed", entityType: "order", entityId: savedOrder.id, after: { number, customerAddressId, prescriptionId, prescriptionStatus, refillReminderId, subtotalPaise, taxPaise, totalPaise, placeOfSupplyStateCode, paymentMethod, deliveryMethod, deliveryDistanceKm: Number(deliveryDistanceKm.toFixed(3)), latitude, longitude, reservationExpiresAt: reservationExpiry, allocations: allocatedLines.map(({ inventoryId, batchNumber, allocatedQuantity }) => ({ inventoryId, batchNumber, allocatedQuantity })) }, requestId: request.headers.get("cf-ray") ?? "" });
+      await appendAuditEvent({ vendorId, actorProfileId: profile.id, action: "order.placed", entityType: "order", entityId: savedOrder.id, after: { number, consent: consentRecord, customerAddressId, prescriptionId, prescriptionStatus, refillReminderId, subtotalPaise, taxPaise, totalPaise, placeOfSupplyStateCode, paymentMethod, deliveryMethod, deliveryDistanceKm: Number(deliveryDistanceKm.toFixed(3)), latitude, longitude, reservationExpiresAt: reservationExpiry, allocations: allocatedLines.map(({ inventoryId, batchNumber, allocatedQuantity }) => ({ inventoryId, batchNumber, allocatedQuantity })) }, requestId: request.headers.get("cf-ray") ?? "" });
       return { order: { id: savedOrder.id, orderNumber: number, subtotalPaise, taxPaise, deliveryFeePaise, totalPaise, paymentMethod, prescriptionStatus, reservationExpiresAt: reservationExpiry, requiresPrescriptionReview: prescriptionStatus === "pending_review" } };
     });
 

@@ -29,3 +29,6 @@ tsc clean; eslint 0 errors; build + artifact validation pass; unit suite 420/432
 
 ## Screen 09 (2026-12-09)
 tsc clean; eslint 0 errors; build + artifact validation pass; unit suite unchanged (same 11 pre-existing failures). No payment/accounting code or tests were modified. Live checks in CUSTOMER-WORKFLOW-VALIDATION.md.
+
+## Screen 10 (2026-12-10)
+tsc clean; eslint 0 errors; build + artifact validation pass; new `tests/order-review-screen.test.mjs` 4/4; full unit suite 424/436 (same 11 pre-existing failures). Order, payment, accounting and COD code paths unchanged except the optional consent field in the audit payload. Live checks in CUSTOMER-WORKFLOW-VALIDATION.md.
