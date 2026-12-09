@@ -384,6 +384,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
               <div className="md-alts-head">
                 <h2 id="alt-h">Alternative Medicines <small>(Same Composition)</small></h2>
                 <span className="safety-policy-pill"><ShieldAlert size={14} /> No automatic substitution</span>
+                {alternatives.length > 0 && <Link className="md-viewall" href={`/medicines/${product.id}/alternatives${pincode ? `?pincode=${pincode}` : ""}`}>View All Alternatives <ArrowRight size={14} /></Link>}
               </div>
               {alternatives.length === 0 ? (
                 <div className="sr-state" data-testid="no-verified-alternatives">

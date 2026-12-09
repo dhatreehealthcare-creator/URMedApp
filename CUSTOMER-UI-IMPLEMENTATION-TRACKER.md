@@ -64,3 +64,14 @@ Not yet validated: 1280/1024/768/360px matrix; pagination UI against live data (
 
 Components: `app/medicine-detail-client.tsx` (rewritten UI, same route/props), `getCatalogCategoryName` in `lib/customer-catalog.ts`, `categoryName` added to `/api/catalog/[id]` payload.
 Not validated: 1280/1024/768/360px; alternative cards with real data (staging has 0 exact-match alternatives); multi-image gallery (single image per product in data model).
+
+## Screen 04 — Medicine Alternatives (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Alternatives desktop (`/medicines/[id]/alternatives`) | Passed (1440; live empty state + mock-fed layout) | Passed | 1440 only | **Awaiting approval** | Summary card, filters (All / Lower Price), sort, cards, Quick Comparison, How Alternatives Work |
+| Alternatives mobile (390px) | Passed | Passed | 390 only | **Awaiting approval** | Row cards with "Add", scrollable comparison, bottom nav, no overflow |
+
+Components: `app/medicine-alternatives-client.tsx`, `app/medicines/[id]/alternatives/page.tsx`, `lib/storefront-cart-actions.ts`; detail page now links "View All Alternatives".
+Note: the registration/verification mockups attached to the Screen 04 message were NOT implemented (assignment text is Alternatives only); they need their own approved assignment.
+Not validated: 1280/1024/768/360px; alternative cards with real DB data (staging has none; layout verified by feeding mock data in the browser only).

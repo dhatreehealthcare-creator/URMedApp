@@ -11,3 +11,6 @@
 - `tsc --noEmit` clean; eslint clean on changed files (img warnings only). `npm run build` + artifact validation pass.
 - Existing unit suite unchanged from Screen 02 (417/429; same 11 pre-existing failures).
 - Live checks listed in CUSTOMER-WORKFLOW-VALIDATION.md.
+
+## Screen 04 (2026-12-09)
+tsc clean; eslint clean on changed files; build + artifact validation pass; unit suite unchanged (417/429, same 11 pre-existing failures). Live and mock-fed checks in CUSTOMER-WORKFLOW-VALIDATION.md.

@@ -85,3 +85,12 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S3-3 Buy Now = add selected qty to existing cart + open existing checkout** (`/customer?section=orders`); auth, Rx and stock rules run there.
 - **S3-4 Quantity max = available stock** shown by API; final stock/price re-validated server-side at checkout as before.
 - **Blockers / data gaps:** one image per product (no gallery), no ratings, no pack variants, no delivery-date/charge data, staging lacks alternatives and clinical content. Product requests, not UI work.
+
+## Screen 04 decisions (2026-12-09)
+- **S4-1 No migration, no new API.** Reuses `/api/catalog/[id]` (existing governed resolver: ingredient signature, strength, dosage form, route, release type, active/approved, link governance). The page does no matching of its own.
+- **S4-2 Filters limited to what data supports:** All Alternatives; Lower Price = backend `percentVsBaseline < 0` (unit price vs the selected medicine). Popular Brands not built (no popularity source) — needs a product decision on what "popular" means.
+- **S4-3 Sorting on actual sale (else reference) price, or brand name.**
+- **S4-4 Cart:** alternative added as its own line; original product never replaced.
+- **S4-5 "How Alternatives Work" lists only rules the backend enforces** (see `MISMATCH_LABELS`).
+- **Blocker:** staging DB has no governed alternative pairs, so real-card rendering needs seed data (e.g. a Crocin/Calpol-style pair) — approval needed before touching shared staging data.
+- **Open:** registration/verification mockups arrived with this message; awaiting instruction on which approved screen number they map to.

@@ -52,3 +52,13 @@ Intentional differences (no backing data / rules):
 - Feature tiles: Prescription status (real), Licensed Pharmacy, Clinical review status (real) replace "Genuine / Pharmacist Reviewed".
 - "View All Alternatives" omitted: Screen 04 route not built.
 - Tab content uses only reviewed clinical fields; unreviewed sections show an explicit "not yet reviewed" message (no generated medical text).
+
+## Screen 04 — Alternatives parity (2026-12-09)
+Matches: breadcrumb to "Alternatives", selected-medicine card with composition/dosage tiles, "Alternative Medicines (Same Composition)" heading + description, filter chips with counts, sort select, 4-column card grid (rows on mobile), Quick Comparison table (selected column highlighted) and mint "How Alternatives Work?" panel.
+Intentional differences:
+- **Popular Brands filter and Popularity sort omitted**: no popularity/ranking data exists.
+- No star ratings, review counts or image gallery (no data).
+- Carousel arrows/dots omitted; cards wrap in a grid instead (no truncation of valid alternatives).
+- Info icon next to heading omitted; explanation is in the description and the panel.
+- "Learn more about generic & branded medicines" link omitted (no content page).
+- Table row "Price per Tablet" is labelled "Price per Unit" (units can be tablets, ml, etc.).
