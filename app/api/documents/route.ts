@@ -61,6 +61,9 @@ export async function POST(request: Request) {
     if ((purpose === "delivery_proof" || purpose === "cod_deposit_proof" || purpose === "refund_payout_proof" || purpose === "opening_balance_schedule") && !proofExtensions.has(extension)) {
       return Response.json({ error: "Proof documents must be a JPG, JPEG, PNG or PDF file" }, { status: 400 });
     }
+    if ((purpose === "prescription" || purpose === "offline_prescription") && !proofExtensions.has(extension)) {
+      return Response.json({ error: "Prescriptions must be a JPG, JPEG, PNG or PDF file" }, { status: 400 });
+    }
     const declaredMime = file.type || "application/octet-stream";
     if (!mimeByExtension[extension].includes(declaredMime)) return Response.json({ error: "The filename and document type do not match" }, { status: 400 });
 

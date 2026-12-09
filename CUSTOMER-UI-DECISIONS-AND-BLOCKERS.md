@@ -102,3 +102,12 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S5-4 Coupons: not supported anywhere in code/DB** -> panel omitted. **Recommendations: not supported** -> section omitted.
 - **Product decisions needed:** (a) build a coupon system? (b) expose a delivery-fee/ETA quote endpoint so the cart can show real delivery charges? (c) server-side cart (sync across devices) is out of scope unless approved.
 - **Input incomplete:** the Screen 05 brief ended mid-sentence in the mobile section (after "If the desktop layout uses a side-by-side cart and"). Remaining sections (e.g. testing, docs, stop rule) were assumed to match earlier screens.
+
+## Screen 06 decisions (2026-12-09)
+- **S6-1 No migration, no new API.** Reuses `/api/documents` and `/api/prescriptions` (+ existing replace/withdraw). `stored_documents` and `prescriptions` already hold ownership, status, pharmacy, history and audit.
+- **S6-2 One document per prescription (backend model).** Multi-page prescriptions must be one PDF. A true multi-attachment model would need a schema change (e.g. a prescription-attachments table) and pharmacist-review changes; not done without approval.
+- **S6-3 Server hardening:** `/api/documents` now refuses DOC/DOCX when purpose is `prescription`/`offline_prescription` (it previously accepted them for any purpose; the UI never offered them). Other purposes unchanged.
+- **S6-4 Upload happens on "Review Prescription & Continue", not on file selection**, so abandoned selections never create stored documents (profile quota 100 docs, and there is no delete-document API). The row shows Pending > Uploading > Uploaded honestly.
+- **S6-5 Association:** prescription is bound to the chosen pharmacy (defaults from the cart's Rx lines). Checkout still requires the customer to pick an unused prescription for that pharmacy order; one prescription is never assumed to cover other pharmacies.
+- **S6-6 Privacy copy limited to enforced controls** (owner/pharmacist access, logged access). Malware scanning is not performed (only type/signature validation, status `content_validated`); encryption at rest is not demonstrable from the code, so neither is claimed.
+- **Gaps for decision:** no antivirus scan; no document-delete endpoint; no stored file size on prescriptions; real signed-in end-to-end test pending.

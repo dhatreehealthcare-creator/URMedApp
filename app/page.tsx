@@ -577,7 +577,7 @@ export default function Home() {
 
             <div className="mb-or">or</div>
 
-            <Link className="mb-upload-rx" href="/customer?section=prescriptions">
+            <Link className="mb-upload-rx" href="/prescription-upload">
               <CloudUpload size={34} strokeWidth={1.5} />
               <span><strong>Upload Prescription</strong><small>Upload a photo or PDF of your prescription</small></span>
               <b aria-hidden="true"><ArrowRight size={18} /></b>
@@ -648,7 +648,7 @@ export default function Home() {
             {searchingRecoveredCatalogue && catalogTotal > 0 ? <small className="results-count-pill">{catalogTotal.toLocaleString("en-IN")} matches</small> : null}
           </h2>
           {searchingRecoveredCatalogue
-            ? <Link href="/customer?section=prescriptions"><CloudUpload size={16} /> Upload a prescription instead</Link>
+            ? <Link href="/prescription-upload"><CloudUpload size={16} /> Upload a prescription instead</Link>
             : <Link href="/search">See All Medicines <ArrowRight size={14} /></Link>}
         </div>
         {catalogLoading && <div className="catalogue-state" role="status"><span className="catalogue-loader" /> Searching the live medicine catalogue…</div>}
@@ -769,7 +769,7 @@ export default function Home() {
       <nav className="mb-bottom-nav" aria-label="Primary">
         <a className="on" href="#top"><HomeIcon size={22} /><span>Home</span></a>
         <Link href="/search"><Search size={22} /><span>Search</span></Link>
-        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/prescription-upload"><CloudUpload size={22} /><span>Upload Rx</span></Link>
         <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
         <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
       </nav>

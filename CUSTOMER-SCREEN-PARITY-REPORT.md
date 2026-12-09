@@ -72,3 +72,12 @@ Intentional differences:
 - Mobile quantity/remove controls sit on a row under the price (the mockup's side placement left the name column ~130px wide).
 - Product images appear only for lines added after this release (older stored lines show a pill icon).
 - "Secure Payments / Reliable Delivery / Genuine Medicines" copy rewritten to statements the app can back up.
+
+## Screen 06 — Prescription Upload parity (2026-12-09)
+Matches: breadcrumb (Home > Cart > Prescription Upload), Rx mark + heading + subtitle, 3-step progress (Upload active; Review becomes active after submit), dashed drag-and-drop area with Browse Files and supported-format line, "Uploaded Files (N)" cards with file-type icon, name, status badge, preview eye and delete, Guidelines / Important / Your Data is Safe panels, Back to Cart and "Review Prescription & Continue", mobile "Tap to upload", collapsible guidelines and stacked CTA with Cart tab nav.
+Differences (all driven by real rules):
+- **Limits shown are the real ones: 8 MB per file, JPG/PNG/PDF, one document per prescription** (mockup showed 10 MB and 5 files). The backend stores one document per prescription record; there is no multi-file attachment model.
+- **A "Prescription details" card and a pharmacy selector were added** under the file list: the backend requires pharmacy, patient name/address, doctor name and prescription date to create a prescription. They appear only after a file is added.
+- File size is not stored per prescription, so submitted prescriptions show number, pharmacy and date instead of size/"Uploaded just now".
+- "Your Data is Safe" text states only what is enforced: owner/pharmacist-only access and logged access. No encryption claim is made.
+- Status shown is the real backend status (Pending review / Under review / Clearer copy required / Approved / Rejected); "Uploaded" badge appears only after storage confirms.

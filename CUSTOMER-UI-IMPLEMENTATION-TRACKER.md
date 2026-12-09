@@ -85,3 +85,13 @@ Not validated: 1280/1024/768/360px; alternative cards with real DB data (staging
 
 Components: `app/customer-cart-client.tsx`, `app/cart/page.tsx`; optional display fields `imageUrl/manufacturer/composition` on `CustomerCartLine` (backward compatible), populated by `lib/storefront-cart-actions.ts`; header Cart link and "View cart" toasts now point to `/cart`. Search and detail pages now share the same add-to-cart helper.
 The brief was cut off mid-sentence at the end of the mobile section; everything before it was implemented. Not validated: 1280/1024/768/360px, a cart spanning several pharmacies (staging has one), real images in lines (older stored lines have none).
+
+## Screen 06 — Prescription Upload (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Prescription upload desktop (`/prescription-upload`) | Passed (staging, fake-session render) | Partial: client-side flows verified with mocked network; real upload not yet run | 1440 only | **Awaiting approval** | Real signed-in upload/submit needs a signed-in customer in the pane |
+| Prescription upload mobile (390px) | Passed | Partial (same) | 390 only | **Awaiting approval** | Tap-to-upload, camera button, collapsible guidelines, stacked CTA |
+
+Components: `app/prescription-upload-client.tsx`, `app/prescription-upload/page.tsx`, reusable `app/progress-steps.tsx` (3-step indicator); server hardening in `app/api/documents/route.ts`; all "Upload prescription" entry points (home, search, detail, alternatives, cart) now go to `/prescription-upload`.
+New test: `tests/prescription-upload-screen.test.mjs`. Not validated live: real file upload to storage, real PDF/image preview from storage, replace, withdraw, ownership/unauthorized access, 1280/1024/768/360px.

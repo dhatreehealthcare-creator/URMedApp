@@ -448,7 +448,7 @@ export default function SearchResultsPage() {
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
         <a className="on" href="#top"><Search size={22} /><span>Search</span></a>
-        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/prescription-upload"><CloudUpload size={22} /><span>Upload Rx</span></Link>
         <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
         <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
       </nav>

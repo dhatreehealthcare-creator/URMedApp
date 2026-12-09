@@ -326,7 +326,7 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
         <Link className="on" href="/search"><Search size={22} /><span>Search</span></Link>
-        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/prescription-upload"><CloudUpload size={22} /><span>Upload Rx</span></Link>
         <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
         <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
       </nav>

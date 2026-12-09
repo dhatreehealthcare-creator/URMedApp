@@ -231,7 +231,7 @@ export function CustomerCartClient() {
             <p>Search for a medicine or upload a prescription to get started.</p>
             <div className="ct-empty-actions">
               <Link className="ct-btn primary" href="/search">Browse medicines</Link>
-              <Link className="ct-btn" href="/customer?section=prescriptions">Upload prescription</Link>
+              <Link className="ct-btn" href="/prescription-upload">Upload prescription</Link>
             </div>
           </div>
         )}
@@ -286,7 +286,7 @@ export function CustomerCartClient() {
                     <strong>Prescription Required</strong>
                     <p>{rxLines.length} item{rxLines.length === 1 ? "" : "s"} in your cart require{rxLines.length === 1 ? "s" : ""} a valid prescription ({rxLines.map((l) => l.productName).join(", ")}). Select an uploaded prescription at checkout, or upload one now. A pharmacist reviews it before your order is processed.</p>
                   </div>
-                  <Link className="ct-btn" href="/customer?section=prescriptions"><CloudUpload size={16} /> Upload prescription</Link>
+                  <Link className="ct-btn" href="/prescription-upload"><CloudUpload size={16} /> Upload prescription</Link>
                 </div>
               )}
             </div>

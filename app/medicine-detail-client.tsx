@@ -323,7 +323,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                     <button className="md-cta outline" disabled={!serviceable} onClick={() => buyNow(product)} type="button"><Zap size={18} /> Buy Now</button>
                   </>
                 ) : (
-                  <Link className="md-cta outline" href="/customer?section=prescriptions"><CloudUpload size={18} /> Upload Rx for assistance</Link>
+                  <Link className="md-cta outline" href="/prescription-upload"><CloudUpload size={18} /> Upload Rx for assistance</Link>
                 )}
 
                 <div className="md-deliver">
@@ -425,7 +425,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
       <nav className="mb-bottom-nav" aria-label="Primary">
         <Link href="/"><HomeIcon size={22} /><span>Home</span></Link>
         <Link className="on" href="/search"><Search size={22} /><span>Search</span></Link>
-        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/prescription-upload"><CloudUpload size={22} /><span>Upload Rx</span></Link>
         <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
         <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
       </nav>
