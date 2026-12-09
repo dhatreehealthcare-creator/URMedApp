@@ -42,6 +42,8 @@ export function SiteHeader({
   cartCount = 0,
   onSelectCategory,
   activeNav,
+  accountLabel,
+  onSignOut,
 }: {
   deliveryLabel?: string;
   onDeliveryClick?: () => void;
@@ -52,6 +54,8 @@ export function SiteHeader({
   cartCount?: number;
   onSelectCategory?: (label: string) => void;
   activeNav?: string;
+  accountLabel?: string | null;
+  onSignOut?: () => void;
 }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -106,16 +110,24 @@ export function SiteHeader({
               type="button"
             >
               <UserRound size={19} />
-              <span>Sign In</span>
+              <span>{accountLabel || "Sign In"}</span>
               <ChevronDown className="site-header-account-chevron" size={14} />
             </button>
             {accountMenuOpen && (
               <div className="site-header-account-menu" role="menu">
-                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Sign In</Link>
-                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Register</Link>
-                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Account</Link>
-                <Link href="/customer?section=history" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Orders</Link>
-                <Link href="/customer?section=reminders" onClick={() => setAccountMenuOpen(false)} role="menuitem">Pill Reminders</Link>
+                {accountLabel ? (
+                  <>
+                    <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Account</Link>
+                    <Link href="/customer?section=history" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Orders</Link>
+                    <Link href="/customer?section=reminders" onClick={() => setAccountMenuOpen(false)} role="menuitem">Pill Reminders</Link>
+                    <button onClick={() => { setAccountMenuOpen(false); onSignOut?.(); }} role="menuitem" type="button">Sign Out</button>
+                  </>
+                ) : (
+                  <>
+                    <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Sign In</Link>
+                    <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Register</Link>
+                  </>
+                )}
               </div>
             )}
           </div>

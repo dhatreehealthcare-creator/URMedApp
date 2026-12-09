@@ -144,8 +144,8 @@ a { color: inherit; text-decoration: none; }
 .site-header-categories-menu button:hover { background: var(--mint); color: var(--teal) !important; }
 .site-header-account { position: relative; }
 .site-header-account-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; min-width: 170px; padding: 8px; border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-pop); display: grid; gap: 2px; }
-.site-header-account-menu a { display: flex; align-items: center; padding: 9px 10px; border-radius: 9px; color: var(--brand-navy) !important; font-size: 12px; font-weight: 700; text-align: left; }
-.site-header-account-menu a:hover { background: var(--mint); color: var(--teal) !important; }
+.site-header-account-menu a, .site-header-account-menu button { display: flex; align-items: center; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--brand-navy) !important; font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.site-header-account-menu a:hover, .site-header-account-menu button:hover { background: var(--mint); color: var(--teal) !important; }
 
 .hero-or-divider { display: flex; align-items: center; gap: 12px; max-width: 650px; margin: 14px 0; color: var(--muted); font-size: 12px; }
 .hero-or-divider span { flex: 1; height: 1px; background: var(--line); }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "./brand-logo";
 import { SiteHeader } from "./site-header";
+import { getAuthClient } from "./marketplace-client";
 import {
   STOREFRONT_CATEGORY_QUERIES,
   STOREFRONT_POPULAR_SEARCHES,
@@ -128,6 +129,27 @@ export default function Home() {
   const [catalogError, setCatalogError] = useState("");
   const [cartCount, setCartCount] = useState(0);
   const [addedToCartId, setAddedToCartId] = useState(0);
+  const [accountLabel, setAccountLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void getAuthClient().then(async (client) => {
+      if (!client || !active) return;
+      const applySession = (session: { user: { email?: string | null; user_metadata?: Record<string, unknown> } } | null) => {
+        if (!active) return;
+        if (!session) { setAccountLabel(null); return; }
+        const meta = session.user.user_metadata ?? {};
+        const name = (meta.name as string) || (meta.owner_name as string) || session.user.email?.split("@")[0] || "Account";
+        setAccountLabel(name);
+      };
+      const { data: { session } } = await client.auth.getSession();
+      applySession(session);
+      const { data } = client.auth.onAuthStateChange((_event, sessionValue) => applySession(sessionValue));
+      unsubscribe = () => data.subscription.unsubscribe();
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, []);
 
   useEffect(() => {
     const savedPin = loadStoredCustomerPincode();
@@ -341,12 +363,14 @@ export default function Home() {
   return (
     <main className="site-shell">
       <SiteHeader
+        accountLabel={accountLabel}
         cartCount={cartCount}
         deliveryLabel={activePincode ? `PIN ${activePincode}` : undefined}
         onDeliveryClick={() => setLocationOpen((current) => !current)}
         onSearchQueryChange={(value) => { setQuery(value); setCatalogPage(1); }}
         onSearchSubmit={() => document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" })}
         onSelectCategory={(label) => selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}
+        onSignOut={() => { void getAuthClient().then((client) => client?.auth.signOut()); }}
         searchQuery={query}
       />
       {locationOpen && (
