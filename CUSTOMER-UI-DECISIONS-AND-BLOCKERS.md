@@ -111,3 +111,11 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S6-5 Association:** prescription is bound to the chosen pharmacy (defaults from the cart's Rx lines). Checkout still requires the customer to pick an unused prescription for that pharmacy order; one prescription is never assumed to cover other pharmacies.
 - **S6-6 Privacy copy limited to enforced controls** (owner/pharmacist access, logged access). Malware scanning is not performed (only type/signature validation, status `content_validated`); encryption at rest is not demonstrable from the code, so neither is claimed.
 - **Gaps for decision:** no antivirus scan; no document-delete endpoint; no stored file size on prescriptions; real signed-in end-to-end test pending.
+
+## Screen 07 decisions (2026-12-09)
+- **S7-1 No migration, no new API.** The customer list endpoint already returns status, timestamps, review note/rejection reason, replacement history, pharmacy, confirmed items; `/api/orders` links orders to prescriptions with authoritative totals.
+- **S7-2 No invented transitions or dates.** Status comes only from the backend; the screen has no action that changes status. Timeline shows only existing timestamps.
+- **S7-3 Review-time estimate omitted** (no SLA/config). **Contact Support omitted** (no support integration). Both need product decisions: a support channel (phone/email/chat/ticket) and, if wanted, a configurable review SLA.
+- **S7-4 Single-file model** (see Screen 06 S6-2). **No per-event history for customers**: `audit_events` exist but are not exposed to customers; a customer-safe review-history endpoint would be needed for a richer timeline.
+- **S7-5 Refresh:** manual button plus 60 s polling only while status is pending and the tab is visible; no websockets.
+- **Open:** real approved/rejected/clarification paths need a pharmacist test account to verify end to end.

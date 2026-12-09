@@ -81,3 +81,13 @@ Differences (all driven by real rules):
 - File size is not stored per prescription, so submitted prescriptions show number, pharmacy and date instead of size/"Uploaded just now".
 - "Your Data is Safe" text states only what is enforced: owner/pharmacist-only access and logged access. No encryption claim is made.
 - Status shown is the real backend status (Pending review / Under review / Clearer copy required / Approved / Rejected); "Uploaded" badge appears only after storage confirms.
+
+## Screen 07 — Prescription Review Status parity (2026-12-09)
+Matches: breadcrumb (Home > Orders > Prescription Review), Rx heading and subtitle, status card with hourglass/check/cross/help icon and tone, 3-step timeline, Prescription Details card (thumbnail, ID, uploaded on, files, View Files, Download), What Happens Next, review-time panel, Related Order, Need Help, Back to Cart and Continue Shopping/Continue to Checkout, mobile accordions and Cart-tab bottom nav.
+Differences (driven by real data/rules):
+- **No "Estimated Review Time: 30 minutes – 4 hours"**: no review SLA exists in the backend. The panel (shown only while a decision is pending) says it is awaiting pharmacist review and that Medby does not promise a time.
+- **No "Contact Support" button**: the app has no support channel or contact configuration; the Need Help panel shows pharmacy context and the prescription number to quote. Needs a product decision (support phone/email/chat).
+- **Files = 1 file**: backend model is one document per prescription; "View Files" navigation between attachments is therefore a single file. Earlier replaced copies are not retrievable.
+- **Timeline uses only real timestamps**: uploaded (`createdAt`), review start (`reviewStartedAt` when present), decision (`reviewedAt`). The backend labels both `uploaded` and `under_review` as "Under Review"; the step subtitle distinguishes "Waiting for pharmacist" from "In progress".
+- Clarification and rejected show the real pharmacist message/reason; clarification offers the existing replace flow, rejected offers a new upload (the existing workflow has no re-open of a rejected record).
+- Related Order shows order number, status, items and payable amount from `/api/orders`, or a clear "no order linked yet" state.

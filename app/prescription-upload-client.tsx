@@ -107,7 +107,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [submitted, setSubmitted] = useState<{ number: string; vendor: string } | null>(null);
+  const [submitted, setSubmitted] = useState<{ id: number; number: string; vendor: string } | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string; pdf: boolean } | null>(null);
   const [confirm, setConfirm] = useState<Rx | "pending" | null>(null);
   const [guidesOpen, setGuidesOpen] = useState(false);
@@ -269,10 +269,10 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
         method: "POST",
         body: JSON.stringify({ ...details, vendorId, documentId, replacePrescriptionId: replacement?.id || undefined }),
       });
-      const body = (await res.json()) as { prescription?: { prescriptionNumber: string }; prescriptions?: Rx[]; error?: string };
+      const body = (await res.json()) as { prescription?: { id: number; prescriptionNumber: string }; prescriptions?: Rx[]; error?: string };
       if (!res.ok || !body.prescription) throw new Error(body.error || "The prescription could not be submitted.");
       setRecords(body.prescriptions ?? []);
-      setSubmitted({ number: body.prescription.prescriptionNumber, vendor: vendors.find((v) => v.vendorId === vendorId)?.businessName ?? "your pharmacy" });
+      setSubmitted({ id: body.prescription.id, number: body.prescription.prescriptionNumber, vendor: vendors.find((v) => v.vendorId === vendorId)?.businessName ?? "your pharmacy" });
       setPending(null); setReplacement(null); setDetails(EMPTY);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The prescription could not be submitted.");
@@ -333,7 +333,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
               <p>{submitted.vendor} will verify it. It is <b>not approved yet</b>; a pharmacist reviews every prescription and may contact you if something needs clarification.</p>
             </div>
             <div className="pu-success-actions">
-              <Link className="ct-btn primary" href="/customer?section=prescriptions">View prescription status</Link>
+              <Link className="ct-btn primary" href={`/prescription-status/${submitted.id}`}>View prescription status</Link>
               <Link className="ct-btn" href="/cart">Back to Cart</Link>
             </div>
           </div>

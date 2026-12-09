@@ -95,3 +95,13 @@ The brief was cut off mid-sentence at the end of the mobile section; everything 
 
 Components: `app/prescription-upload-client.tsx`, `app/prescription-upload/page.tsx`, reusable `app/progress-steps.tsx` (3-step indicator); server hardening in `app/api/documents/route.ts`; all "Upload prescription" entry points (home, search, detail, alternatives, cart) now go to `/prescription-upload`.
 New test: `tests/prescription-upload-screen.test.mjs`. Not validated live: real file upload to storage, real PDF/image preview from storage, replace, withdraw, ownership/unauthorized access, 1280/1024/768/360px.
+
+## Screen 07 — Prescription Review Status (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Review status desktop (`/prescription-status/[id]`, list at `/prescription-status`) | Passed (real session on staging) | Passed (real "Under Review"; other statuses via browser-only mock) | 1440 only | **Awaiting approval** | Status card, 3-step timeline from real timestamps, details, view/download, What Happens Next, review-time note, related order, need help, navigation |
+| Review status mobile (390px) | Passed after thumbnail fix | Passed | 390 only | **Awaiting approval** | Accordions for What Happens Next / Review Time, stacked cards, no overflow |
+
+Components: `app/prescription-status-client.tsx`, `app/prescription-status/page.tsx`, `app/prescription-status/[id]/page.tsx`. The Screen 06 success screen now links to the matching status page. No new API or migration (uses `GET /api/prescriptions`, `GET /api/orders`, `GET /api/documents/[id]`).
+Not validated: real approved / rejected / clarification records (needs a pharmacist session; rendered with a browser-only mock), multi-page PDF viewer, 1280/1024/768/360px.

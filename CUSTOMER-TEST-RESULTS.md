@@ -20,3 +20,6 @@ tsc clean; eslint clean (0 errors) on changed files; build + artifact validation
 
 ## Screen 06 (2026-12-09)
 tsc clean; eslint 0 errors on changed files; build + artifact validation pass. New `tests/prescription-upload-screen.test.mjs` 3/3 pass; existing prescription/document/cart suites unchanged (the 1 failing "production customer marketplace…" test is one of the 11 pre-existing failures). Browser checks in CUSTOMER-WORKFLOW-VALIDATION.md.
+
+## Screen 07 (2026-12-09)
+tsc clean; eslint 0 errors on changed files; build + artifact validation pass; unit suite unchanged (same 11 pre-existing failures); `tests/prescription-upload-screen.test.mjs` 3/3. Live checks in CUSTOMER-WORKFLOW-VALIDATION.md.
