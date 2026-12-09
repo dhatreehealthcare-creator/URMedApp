@@ -141,3 +141,11 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S10-3 Policies:** Terms & Conditions, Privacy Policy and Refund & Return Policy do not exist in the app, so the checkbox text is plain and flagged. **Please supply the policy documents/URLs.**
 - **S10-4 No new accounting/COD changes;** `gl_enabled` untouched.
 - **Blockers:** GSTIN on the staging pharmacy; Razorpay test keys; policy documents; coupons, slots, support channel are still product decisions.
+
+## Screen 11 decisions (2026-12-10)
+- **S11-1 No migration, no new API.** Everything reads the existing customer order, invoice, prescription and document endpoints; status is never written from the frontend.
+- **S11-2 Statuses stay separate** (order, delivery, payment, prescription). The timeline is derived from `delivery_status` and `delivery_events`; payment and prescription are shown in their own cards.
+- **S11-3 Success message only after server confirmation:** the review step redirects only after `POST /api/orders` returns the order.
+- **S11-4 Omitted because unsupported:** Edit address after placement (no capability or rules), Contact Support button (no channel), courier tracking (no provider), order item images (not stored on snapshots).
+- **Product decisions needed:** support channel; whether customers may edit the address before the pharmacy confirms; adding product image/composition to order item snapshots; courier integration.
+- **Blockers for full verification:** staging pharmacy GSTIN, Razorpay test keys, and a pharmacist/vendor and rider test login to drive real status changes.

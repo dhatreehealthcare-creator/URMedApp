@@ -119,3 +119,15 @@ Differences:
 - Item rows show the manufacturer when the cart line has it (lines added before the cart redesign have none).
 - Summary shows "GST (estimated)" and "Estimated Amount"; the order API's totals are authoritative.
 - Trust row uses supported statements (no 24x7-support claim: no support channel exists).
+
+## Screen 11 — Order Confirmation & Tracking parity (2026-12-10)
+Matches: breadcrumb (Home > Orders > Order Confirmation), check icon + "Order Placed Successfully!" + message, Order ID card with Copy and placed date/time, Order Status & Tracking 5-step timeline with Prescription Verification panel and View Prescription, Order Items, Delivery Details, Payment Details with status badge, Order Summary with mint total row, Continue Shopping / Download Invoice / Track Order, mobile vertical timeline and Orders-tab nav.
+Differences (driven by real capability):
+- **"Order Placed Successfully!" appears only right after placement** (`?placed=1`, after the server confirmed). Opening an older order shows "Order Details"; a cancelled order shows "Order Cancelled" with an exception panel instead of the normal timeline.
+- **Timeline uses the real status model:** Processing carries "(Pharmacist review)" only while the prescription review is pending; timestamps appear only where `delivery_events` has them (otherwise "Completed"). Pickup orders say Ready for Pickup / Collected.
+- **Edit on Delivery Details omitted:** there is no order-address-edit capability, so the address is read-only.
+- **"Need Help?" shows guidance without a button:** no support channel exists (no phone/email/chat/ticket integration), so no non-functional button.
+- **Track Order opens the recorded status updates**; no courier/live tracking integration exists.
+- **Download Invoice** uses the existing GST invoice download; disabled with "Invoice not ready" until the pharmacy issues it.
+- **Total label:** "Total Paid" only when verified paid; COD shows "Amount Payable".
+- Items show name, batch, unit price, GST and line total from the stored snapshot; product images are not stored on order items, so an icon is shown.

@@ -137,3 +137,13 @@ Supported methods (real): Online Payment via Razorpay hosted checkout (UPI/cards
 Flow restructured: **Payment** (`/payment`) now only records the chosen method (+ prescription, GST state code) and goes to **Review** (`/review`), which places the order. Order placement + Razorpay opening moved from `/payment` to `/review`; the same checks, idempotency key and server APIs are used. Reusable `ProgressSteps` shows Delivery/Payment done, Review active.
 Files: `app/review-client.tsx`, `app/review/page.tsx`, `app/payment-client.tsx` (simplified), `lib/checkout-prefs.ts` (payment fields), `app/api/orders/route.ts` (optional `consent` recorded in the `order.placed` audit event), `tests/order-review-screen.test.mjs`.
 Bug found and fixed during testing: a lost backslash made the GST-state-code pattern reject every value (regression test added).
+
+## Screen 11 — Order Confirmation & Tracking (2026-12-10)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Confirmation desktop (`/order-confirmation/[id]`) | Partial: layout verified with browser-only mock data (no real orders can be created on staging) | Partial: real not-found/ownership path verified live; all statuses via mock | 1440 only | **Awaiting approval** | Real order placement blocked by staging data (pharmacy GSTIN) |
+| Confirmation mobile (390px) | Passed (mock data) | Passed (copy, track, accordion) | 390 only | **Awaiting approval** | Vertical timeline, collapsible tracking card |
+
+Components: `app/order-confirmation-client.tsx`, `app/order-confirmation/[id]/page.tsx`; review step now redirects to `/order-confirmation/{id}?placed=1` only after the server returns the order. Reuses `GET /api/customer/orders/[id]` (stored item snapshots, totals, delivery events, invoice reference, refunds), `GET /api/customer/invoices/[id]` (existing PDF download), `GET /api/prescriptions`, `GET /api/documents/[id]`. No new API, no migration.
+Test: `tests/order-confirmation-screen.test.mjs`. Not validated: real order end to end, real invoice PDF, 1280/1024/768/360px.

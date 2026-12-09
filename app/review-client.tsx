@@ -243,6 +243,8 @@ export function ReviewClient() {
       if (method === "cod") setOutcome({ order, method, duplicate: Boolean(body.duplicate), paid: order.requiresPrescriptionReview ? "awaiting_review" : "cod", detail: order.requiresPrescriptionReview ? "Your order is awaiting pharmacist prescription review." : "Pay in cash at delivery or pickup. The order is not marked paid until the money is collected." });
       else if (order.requiresPrescriptionReview) setOutcome({ order, method, duplicate: Boolean(body.duplicate), paid: "awaiting_review", detail: "Payment opens only after the pharmacist approves your prescription. Use Pay now on your order once it is approved." });
       else setOutcome(await openRazorpay(order));
+      // The server confirmed the order; show its real confirmation + tracking page.
+      router.replace(`/order-confirmation/${order.id}?placed=1`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong. Nothing was charged.");
     } finally { setBusy(false); }
