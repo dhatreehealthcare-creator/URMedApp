@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "./brand-logo";
@@ -8,7 +8,6 @@ import { SiteHeader } from "./site-header";
 import { getAuthClient } from "./marketplace-client";
 import {
   STOREFRONT_CATEGORY_QUERIES,
-  STOREFRONT_POPULAR_SEARCHES,
   medicineDetailUrl,
   storefrontAddToCartUrl,
 } from "../lib/storefront-navigation";
@@ -23,34 +22,60 @@ import type { CatalogItemDto, CatalogSearchMode, CatalogSuggestion } from "../li
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 import {
   ArrowRight,
-  Baby,
   BadgeIndianRupee,
-  FileUp,
+  Bone,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  CloudUpload,
+  Droplet,
+  Flower2,
+  Headset,
+  Heart,
   HeartPulse,
+  Home as HomeIcon,
+  LayoutGrid,
   MapPin,
-  Navigation,
+  Package,
   Pill,
   Search,
   ShieldCheck,
+  Smile,
   Sparkles,
   Stethoscope,
+  Thermometer,
   Truck,
   UserRound,
-  Zap,
+  Wind,
+  Boxes,
 } from "lucide-react";
 
-const categories = [
-  { name: "Medicines", note: "Prescription & OTC medicines", icon: Pill, tone: "mint" },
-  { name: "Wellness", note: "Vitamins, immunity & daily health", icon: HeartPulse, tone: "green" },
-  { name: "Baby Care", note: "Nutrition, diapers & baby essentials", icon: Baby, tone: "amber" },
-  { name: "Health Devices", note: "Thermometers, BP monitors, oximeters & more", icon: Stethoscope, tone: "violet" },
+const HOME_TILES = [
+  { name: "Medicines", icon: Pill, tone: "t-pink" },
+  { name: "Wellness", icon: HeartPulse, tone: "t-green" },
+  { name: "Baby Care", icon: Package, tone: "t-blue" },
+  { name: "Health Devices", icon: Stethoscope, tone: "t-navy" },
+  { name: "Personal Care", icon: Sparkles, tone: "t-sky" },
+  { name: "Hospital Essentials", icon: Boxes, tone: "t-red" },
 ];
 
-const trustIndicators = [
-  { icon: ShieldCheck, label: "Licensed Pharmacies", note: "Only verified, local pharmacies" },
-  { icon: UserRound, label: "Pharmacist-Reviewed", note: "Prescriptions checked by pharmacists" },
-  { icon: BadgeIndianRupee, label: "Transparent Unit Pricing", note: "Compare exact alternatives & prices" },
-  { icon: Truck, label: "PIN-Checked Delivery", note: "Serviceable in your location" },
+const POPULAR_CATEGORIES = [
+  { name: "Pain Relief", query: "pain", icon: Bone, tone: "p-red" },
+  { name: "Fever & Cold", query: "fever", icon: Thermometer, tone: "p-rose" },
+  { name: "Diabetes Care", query: "diabetes", icon: Droplet, tone: "p-blue" },
+  { name: "Heart Care", query: "heart", icon: Heart, tone: "p-red" },
+  { name: "Respiratory Care", query: "respiratory", icon: Wind, tone: "p-pink" },
+  { name: "Digestive Care", query: "digestive", icon: Sparkles, tone: "p-orange" },
+  { name: "Vitamins & Supplements", query: "vitamin", icon: Pill, tone: "p-yellow" },
+  { name: "Women's Health", query: "women", icon: Flower2, tone: "p-purple" },
+  { name: "Skin Care", query: "skin", icon: Smile, tone: "p-peach" },
+];
+
+const BENEFITS = [
+  { icon: Truck, title: "PIN-Checked Delivery", note: "serviceable in your location" },
+  { icon: BadgeIndianRupee, title: "Transparent Pricing", note: "exact unit price on every medicine" },
+  { icon: ShieldCheck, title: "100% Genuine", note: "from licensed pharmacies" },
+  { icon: Headset, title: "Need Help?", note: "Chat with our support" },
 ];
 
 type StorefrontProduct = {
@@ -67,6 +92,7 @@ type StorefrontProduct = {
   mrp: string;
   unitPriceLabel: string;
   discount: string;
+  discountPercent: number;
   pharmacy: string;
   branchId?: number | null;
   branchName?: string | null;
@@ -130,6 +156,8 @@ export default function Home() {
   const [cartCount, setCartCount] = useState(0);
   const [addedToCartId, setAddedToCartId] = useState(0);
   const [accountLabel, setAccountLabel] = useState<string | null>(null);
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const scrollCarousel = (dir: 1 | -1) => carouselRef.current?.scrollBy({ left: dir * 260, behavior: "smooth" });
 
   useEffect(() => {
     let active = true;
@@ -267,6 +295,9 @@ export default function Home() {
                     ? `Ref ${formatRupees(product.referenceUnitPricePaise)} / unit`
                     : "",
               discount: product.inventoryId ? "Live stock" : "Catalogue",
+              discountPercent: product.mrpPaise && product.salePricePaise && product.mrpPaise > product.salePricePaise
+                ? Math.round(((product.mrpPaise - product.salePricePaise) / product.mrpPaise) * 100)
+                : 0,
               pharmacy: product.pharmacyName
                 ? `${product.pharmacyName}${product.branchName && product.branchName !== product.pharmacyName ? ` (${product.branchName})` : ""} · ${product.availableQuantity} available`
                 : `Shared catalogue · Product #${product.legacyId}`,
@@ -361,7 +392,7 @@ export default function Home() {
   const displayedProducts = catalogResults;
 
   return (
-    <main className="site-shell">
+    <main className="site-shell mb-home">
       <SiteHeader
         accountLabel={accountLabel}
         cartCount={cartCount}
@@ -422,37 +453,21 @@ export default function Home() {
         </div>
       )}
 
-      <section className="hero" id="top">
-        <div className="hero-content">
-          <div className="hero-copy">
-            <div className="eyebrow"><Sparkles size={15} /> Your neighbourhood pharmacy</div>
-            <h1>Order Medicines Online<br /><span>from Trusted Local Pharmacies</span></h1>
-            <p>Genuine medicines · Pharmacist-reviewed prescriptions · Fast delivery</p>
+      <section className="mb-hero" id="top">
+        <div className="mb-hero-inner">
+          <div className="mb-hero-copy">
+            <h1>Your Neighbourhood<br />Pharmacy</h1>
+            <p>Order Medicines Online from<br />Trusted Local Pharmacies</p>
+            <ul className="mb-hero-trust" aria-label="Why choose Medby">
+              <li><ShieldCheck size={26} strokeWidth={1.6} /><span>Genuine<br />Medicines</span></li>
+              <li><UserRound size={26} strokeWidth={1.6} /><span>Pharmacist-<br />Reviewed</span></li>
+              <li><Truck size={26} strokeWidth={1.6} /><span>Fast<br />Delivery</span></li>
+            </ul>
+          </div>
 
-            <div className="search-mode-tabs" role="group" aria-label="Search type">
-              {([
-                ["all", "All matches"],
-                ["brand", "Brand name"],
-                ["generic", "Generic"],
-                ["composition", "Composition / salt"],
-              ] as const).map(([modeValue, label]) => (
-                <button
-                  className={searchMode === modeValue ? "active" : ""}
-                  key={modeValue}
-                  onClick={() => {
-                    setSearchMode(modeValue);
-                    setCatalogPage(1);
-                  }}
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
+          <div className="mb-hero-actions">
             <div className="search-shell">
-              <div className="search-panel" role="search">
-                <Search size={22} />
+              <div className="mb-hero-search" role="search">
                 <input
                   aria-autocomplete="list"
                   aria-controls="catalog-suggestions-listbox"
@@ -467,19 +482,37 @@ export default function Home() {
                     setShowSuggestions(true);
                   }}
                   onFocus={() => setShowSuggestions(true)}
-                  placeholder={searchMode === "composition" ? "Search active ingredient e.g. Paracetamol 650mg" : "Search brand name or salt composition"}
+                  placeholder="Search for medicines, brands, or health products..."
                   role="combobox"
                   value={query}
                 />
                 <button
+                  aria-label="Search"
                   onClick={() => {
                     setShowSuggestions(false);
                     document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
                   }}
                   type="button"
                 >
-                  Search
+                  <Search size={20} />
                 </button>
+              </div>
+              <div className="mb-search-modes" role="group" aria-label="Search type">
+                {([
+                  ["all", "All"],
+                  ["brand", "Brand"],
+                  ["generic", "Generic"],
+                  ["composition", "Salt"],
+                ] as const).map(([modeValue, label]) => (
+                  <button
+                    className={searchMode === modeValue ? "active" : ""}
+                    key={modeValue}
+                    onClick={() => { setSearchMode(modeValue); setCatalogPage(1); }}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
               {showSuggestions && query.trim().length >= 2 && (
                 <div className="search-suggestions" id="catalog-suggestions-listbox" role="listbox" aria-label="Medicine suggestions">
@@ -546,96 +579,81 @@ export default function Home() {
               )}
             </div>
 
-            <div className="hero-or-divider"><span /><em>or</em><span /></div>
+            <div className="mb-or">or</div>
 
-            <div className="hero-cta-row">
-              <Link className="upload-rx-hero-cta" href="/customer?section=prescriptions">
-                <FileUp size={18} />
-                <span><strong>Upload Prescription</strong><small>Get your prescription reviewed by a pharmacist</small></span>
-                <ArrowRight size={17} />
-              </Link>
-            </div>
-
-            <div className="quick-links">
-              <span>Popular:</span>
-              {STOREFRONT_POPULAR_SEARCHES.map((term) => (
-                <a
-                  href="#medicines"
-                  key={term}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    selectMedicineSearch(term);
-                  }}
-                >
-                  {term}
-                </a>
-              ))}
-            </div>
+            <Link className="mb-upload-rx" href="/customer?section=prescriptions">
+              <CloudUpload size={34} strokeWidth={1.5} />
+              <span><strong>Upload Prescription</strong><small>Upload a photo or PDF of your prescription</small></span>
+              <b aria-hidden="true"><ArrowRight size={18} /></b>
+            </Link>
           </div>
 
-          <div className="hero-visual" aria-label="Medby medicine delivery service">
-            <div className="orb orb-one" />
-            <div className="orb orb-two" />
-            <div className="delivery-card">
-              <div className="delivery-head">
-                <span className="delivery-icon"><Truck size={25} /></span>
-                <div><small>Secure marketplace</small><strong>Live pharmacy inventory</strong></div>
-                <span className="live-dot">Verified</span>
-              </div>
-              <div className="route-map">
-                <div className="route-line" />
-                <span className="route-start"><Pill size={17} /></span>
-                <span className="route-rider"><Navigation size={18} /></span>
-                <span className="route-end"><MapPin size={17} /></span>
-              </div>
-            </div>
-
-            <div className="hero-indicator-chip chip-one"><Zap size={18} /><span><strong>Fast Delivery</strong><small>in Your Area</small></span></div>
-            <div className="hero-indicator-chip chip-two"><ShieldCheck size={18} /><span><strong>Genuine</strong><small>Medicines</small></span></div>
-            <div className="hero-indicator-chip chip-three"><UserRound size={18} /><span><strong>Pharmacist</strong><small>Reviewed</small></span></div>
+          <div className="mb-hero-visual" aria-hidden="true">
+            <svg viewBox="0 0 320 380" role="img">
+              <defs>
+                <linearGradient id="mbHeroBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#d3efe3" /><stop offset="1" stopColor="#eef9f4" /></linearGradient>
+              </defs>
+              <circle cx="190" cy="190" r="170" fill="url(#mbHeroBg)" />
+              <path d="M60 380c0-70 50-110 100-110s100 40 100 110z" fill="#fff" stroke="#cfe3dc" />
+              <path d="M130 270l30 60 30-60" fill="#e8f5ef" />
+              <circle cx="160" cy="190" r="52" fill="#f1c9a5" />
+              <path d="M104 190c0-50 24-76 58-76s60 28 56 80c-14-30-34-42-60-40-26 2-42 14-54 36z" fill="#2b2f3a" />
+              <rect x="196" y="318" width="38" height="26" rx="6" fill="#087f5b" />
+              <path d="M215 324v14M208 331h14" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+            </svg>
           </div>
         </div>
       </section>
 
-      <section className="content-section trust-strip" aria-label="Why choose Medby">
-        {trustIndicators.map(({ icon: Icon, label, note }) => (
-          <div className="trust-strip-item" key={label}>
-            <Icon size={20} />
-            <span><strong>{label}</strong><small>{note}</small></span>
-          </div>
+      <div className="mb-dots" aria-hidden="true"><span className="on" /><span /><span /></div>
+
+      <section className="content-section mb-category-tiles" aria-label="Shop by category">
+        {HOME_TILES.map(({ name, icon: Icon, tone }) => (
+          <a
+            className={`mb-tile ${tone}`}
+            href="#medicines"
+            key={name}
+            onClick={(event) => { event.preventDefault(); selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[name] ?? name); }}
+          >
+            <span className="mb-tile-icon"><Icon size={34} strokeWidth={1.5} /></span>
+            <strong>{name}</strong>
+          </a>
         ))}
       </section>
 
-      <section className="content-section categories-section" aria-labelledby="category-title">
-        <div className="category-grid">
-          {categories.map(({ name, note, icon: Icon, tone }) => (
+      <section className="content-section mb-popular" aria-labelledby="popular-title">
+        <div className="mb-sec-head">
+          <h2 id="popular-title">Popular Categories</h2>
+          <a href="#medicines" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>View All <ArrowRight size={14} /></a>
+        </div>
+        <div className="mb-popular-row">
+          {POPULAR_CATEGORIES.map(({ name, query: q, icon: Icon, tone }) => (
             <a
-              className={`category-card category-${tone}`}
+              className="mb-pop"
               href="#medicines"
               key={name}
-              onClick={(event) => {
-                event.preventDefault();
-                selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[name] ?? name);
-              }}
+              onClick={(event) => { event.preventDefault(); selectMedicineSearch(q); }}
             >
-              <span className={`category-icon ${tone}`}><Icon size={24} /></span>
-              <strong>{name}</strong>
-              <small>{note}</small>
+              <span className={`mb-pop-icon ${tone}`}><Icon size={30} strokeWidth={1.5} /></span>
+              <small>{name}</small>
             </a>
           ))}
+          <a className="mb-pop" href="#medicines" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>
+            <span className="mb-pop-icon more"><LayoutGrid size={28} strokeWidth={1.5} /></span>
+            <small>More</small>
+          </a>
         </div>
       </section>
 
-      <section className="content-section product-section" id="medicines" aria-labelledby="product-title">
-        <div className="section-heading">
-          <div>
-            <span className="section-kicker">{searchingRecoveredCatalogue ? "LIVE MEDICINE SEARCH" : "POPULAR NEAR YOU"}</span>
-            <h2 id="product-title">
-              {searchingRecoveredCatalogue ? `Catalogue results for “${query.trim()}”` : "Everyday health essentials"}
-              {catalogTotal > 0 ? <small className="results-count-pill">{catalogTotal.toLocaleString("en-IN")} matches</small> : null}
-            </h2>
-          </div>
-          <Link href="/customer?section=prescriptions"><FileUp size={16} /> Upload a prescription instead</Link>
+      <section className={`content-section product-section ${searchingRecoveredCatalogue ? "" : "mb-featured"}`} id="medicines" aria-labelledby="product-title">
+        <div className="section-heading mb-sec-head">
+          <h2 id="product-title">
+            {searchingRecoveredCatalogue ? `Catalogue results for “${query.trim()}”` : "Featured Medicines"}
+            {searchingRecoveredCatalogue && catalogTotal > 0 ? <small className="results-count-pill">{catalogTotal.toLocaleString("en-IN")} matches</small> : null}
+          </h2>
+          {searchingRecoveredCatalogue
+            ? <Link href="/customer?section=prescriptions"><CloudUpload size={16} /> Upload a prescription instead</Link>
+            : <a href="#medicines" onClick={(event) => { event.preventDefault(); setCatalogPage(1); document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" }); }}>See All Medicines <ArrowRight size={14} /></a>}
         </div>
         {catalogLoading && <div className="catalogue-state" role="status"><span className="catalogue-loader" /> Searching the live medicine catalogue…</div>}
         {catalogError && <div className="catalogue-state error" role="alert">{catalogError}</div>}
@@ -649,7 +667,11 @@ export default function Home() {
             No stocked medicine delivers to PIN {activePincode} yet. Clear the deliverable filter or try a nearby PIN code.
           </div>
         )}
-        <div className="product-grid">
+        <div className={searchingRecoveredCatalogue ? "" : "mb-carousel-wrap"}>
+        {!searchingRecoveredCatalogue && displayedProducts.length > 0 && (
+          <button aria-label="Previous medicines" className="mb-arrow left" onClick={() => scrollCarousel(-1)} type="button"><ChevronLeft size={20} /></button>
+        )}
+        <div className="product-grid" ref={carouselRef}>
           {displayedProducts.map((product) => (
             <article className="product-card" key={product.id}>
               <div className={`product-art ${product.tone}`}>
@@ -683,6 +705,7 @@ export default function Home() {
                   <div>
                     <strong className={product.migrated ? "catalogue-price" : ""}>{product.price}</strong>
                     {product.mrp && <del>{product.mrp}</del>}
+                    {product.discountPercent > 0 && <span className="product-discount-badge">{product.discountPercent}% OFF</span>}
                     {product.unitPriceLabel && <small className="unit-price-mini">{product.unitPriceLabel}</small>}
                   </div>
                   <div className="card-cta-pair">
@@ -707,6 +730,10 @@ export default function Home() {
               </div>
             </article>
           ))}
+        </div>
+        {!searchingRecoveredCatalogue && displayedProducts.length > 0 && (
+          <button aria-label="Next medicines" className="mb-arrow right" onClick={() => scrollCarousel(1)} type="button"><ChevronRight size={20} /></button>
+        )}
         </div>
         {catalogTotalPages > 1 && (
           <div className="catalog-pagination-bar">
@@ -737,52 +764,25 @@ export default function Home() {
         )}
       </section>
 
-      <section className="content-section pharmacy-section" id="pharmacies" aria-labelledby="pharmacy-title">
-        <div className="pharmacy-copy">
-          <span className="section-kicker">LOCAL &amp; RELIABLE</span>
-          <h2 id="pharmacy-title">Your neighbourhood pharmacy, now online.</h2>
-          <p>Medby connects customers with licensed local pharmacies while giving every partner the tools to manage stock, orders, payments and delivery.</p>
-          <Link className="primary-link" href="/customer?section=prescriptions">Upload prescription for review <ArrowRight size={18} /></Link>
-        </div>
-        <div className="pharmacy-list">
-          <article className="pharmacy-row">
-            <span className="pharmacy-avatar"><ShieldCheck size={20} /></span>
-            <div>
-              <strong>Only approved live pharmacies are shown</strong>
-              <small><MapPin size={14} /> Search live stock to see the serving pharmacy and PIN-code availability.</small>
-            </div>
-            <Link className="primary-link" href="/customer">Open live marketplace</Link>
-          </article>
-        </div>
+      <section className="content-section mb-benefits" aria-label="Medby promises">
+        {BENEFITS.map(({ icon: Icon, title, note }) => (
+          <div className="mb-benefit" key={title}><Icon size={30} strokeWidth={1.5} /><span><strong>{title}</strong><small>{note}</small></span></div>
+        ))}
       </section>
 
-      <section className="how-section" id="how-it-works">
-        <div className="content-section">
-          <h2>How Medby Works</h2>
-          <div className="steps-grid">
-            <div className="step-item">
-              <span className="step-icon"><Search size={22} /></span>
-              <div><strong>1. Search &amp; Choose</strong><p>Find medicines by brand, name or salt composition.</p></div>
-            </div>
-            <ArrowRight className="step-arrow" size={20} />
-            <div className="step-item">
-              <span className="step-icon"><FileUp size={22} /></span>
-              <div><strong>2. Upload Prescription (if required)</strong><p>Get it reviewed by a pharmacist.</p></div>
-            </div>
-            <ArrowRight className="step-arrow" size={20} />
-            <div className="step-item">
-              <span className="step-icon"><Truck size={22} /></span>
-              <div><strong>3. Get it Delivered</strong><p>Receive genuine medicines from a trusted local pharmacy.</p></div>
-            </div>
-          </div>
-        </div>
-      </section>
+      <nav className="mb-bottom-nav" aria-label="Primary">
+        <a className="on" href="#top"><HomeIcon size={22} /><span>Home</span></a>
+        <a href="#medicines" onClick={(event) => { event.preventDefault(); document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" }); }}><Search size={22} /><span>Search</span></a>
+        <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
+        <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
+        <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>
+      </nav>
 
       <footer>
         <div className="footer-inner">
           <a className="brand footer-brand" href="#top" aria-label="Medby home"><BrandLogo reversed /></a>
           <p>One trusted marketplace for pharmacies, medicines and local delivery.</p>
-          <div><a href="#medicines">Medicines</a><a href="#pharmacies">Partner pharmacies</a><a href="#how-it-works">Support</a><a href="/vendor">Pharmacy Partner Login</a><a href="/admin">Admin Login</a></div>
+          <div><a href="#medicines">Medicines</a><Link href="/customer">Customer portal</Link><a href="/vendor">Pharmacy Partner Login</a><a href="/admin">Admin Login</a></div>
         </div>
       </footer>
     </main>
