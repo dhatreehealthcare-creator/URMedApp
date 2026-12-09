@@ -16,7 +16,9 @@ import {
   LayoutDashboard,
   Boxes,
   LockKeyhole,
+  LogOut,
   MailCheck,
+  MapPin,
   MoreHorizontal,
   PackagePlus,
   Pill,
@@ -30,6 +32,7 @@ import {
 } from "lucide-react";
 import { LiveMarketplace } from "./live-marketplace";
 import { AuthPanel } from "./auth-panel";
+import { CustomerAddressBook } from "./customer-address-book";
 import type { WorkspaceProfile } from "../lib/role-access";
 import { BrandLogo } from "./brand-logo";
 import { VendorSetup } from "./vendor-setup";
@@ -61,7 +64,7 @@ import { parseCustomerPortalIntent, parseCustomerPrescriptionIntent } from "../l
 
 type PortalRole = "vendor" | "customer" | "admin";
 type VendorSection = "overview" | "registration" | "profile" | "branches" | "prescriptions" | "orders" | "inventory" | "sales" | "purchase" | "products" | "masters" | "manufacturers" | "reports" | "bankDetails" | "changePassword" | "alerts";
-type CustomerSection = "account" | "orders" | "prescriptions" | "history" | "reminders";
+type CustomerSection = "account" | "orders" | "prescriptions" | "history" | "reminders" | "addresses" | "changePassword";
 type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "cod_custody" | "razorpay_settlements" | "reports";
 
 const portalNavigation = {
@@ -110,6 +113,20 @@ const vendorFlatNav: { section: VendorSection; label: string; icon: typeof Layou
 // narrow widths only — desktop keeps the full flat list. See VENDOR-DECISIONS-AND-BLOCKERS.md B14.
 const vendorMobilePrimarySections: VendorSection[] = ["overview", "orders", "prescriptions", "inventory"];
 
+// Flat customer account-sidebar nav — matches the account-sidebar layout shown in the new
+// customer mockups (My Account / My Purchases / My Addresses / Pill Reminders / Change
+// Password / Logout), added additively alongside the existing account/orders/prescriptions/
+// history/reminders sections. See CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md B4.
+const customerFlatNav: { section: CustomerSection; label: string; icon: typeof LayoutDashboard }[] = [
+  { section: "account", label: "My Account", icon: UserRound },
+  { section: "orders", label: "Shop Medicines", icon: ShoppingBag },
+  { section: "prescriptions", label: "Prescriptions & Upload", icon: FileText },
+  { section: "history", label: "My Purchases", icon: History },
+  { section: "addresses", label: "My Addresses", icon: MapPin },
+  { section: "reminders", label: "Pill Reminders", icon: BellRing },
+  { section: "changePassword", label: "Change Password", icon: LockKeyhole },
+];
+
 function ReportsView() {
   return <VendorReports />;
 }
@@ -120,6 +137,12 @@ function CustomerPortal({ section, guestMode = false, onProfileChange }: { secti
       return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Login or create an account</h2><p>Sign in to save addresses, track orders, and get refill reminders. Your cart stays exactly as it is.</p></div><ShieldCheck size={22} /></div><AuthPanel onProfileChange={onProfileChange} role="customer" /></section></div>;
     }
     return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You're signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
+  }
+  if (section === "addresses") {
+    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">MY ADDRESSES</span><h2>Saved delivery addresses</h2><p>Manage the addresses used for home delivery. Your default address is pre-selected at checkout.</p></div><MapPin size={22} /></div><CustomerAddressBook onIdentity={() => {}} onSelect={() => {}} /></section></div>;
+  }
+  if (section === "changePassword") {
+    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">ACCOUNT SECURITY</span><h2>Change password</h2><p>Medby changes your password through a secure email link, the same one used for "Forgot password" at login.</p></div><LockKeyhole size={21} /></div><a className="portal-primary wide" href="/customer/forgot-password">Send password reset link</a></section></div>;
   }
   return <div className="portal-stack"><RefillCenter /><CustomerSafetyCenter /></div>;
 }
@@ -262,7 +285,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
     if (guestMode && customerSection !== "account" && customerSection !== "orders") {
       content = <CustomerSignInRequired onSignIn={() => setCustomerSection("account")} />;
     } else if (customerSection === "orders") {
-      content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} onRequireLogin={guestMode ? () => setCustomerSection("account") : undefined} reorderRequest={customerReorder} role="customer" />;
+      content = <LiveMarketplace initialAddInventoryId={initialAddInventoryId} onInitialAddConsumed={() => setInitialAddInventoryId(0)} onReorderPrepared={() => setCustomerReorder(null)} onRequireLogin={guestMode ? () => setCustomerSection("account") : undefined} onViewOrder={() => setCustomerSection("history")} reorderRequest={customerReorder} role="customer" />;
     } else if (customerSection === "prescriptions") content = <PrescriptionCenter role="customer" />;
     else if (customerSection === "history") content = <CustomerOrderHistory onReorder={(request) => { setCustomerReorder(request); setCustomerSection("orders"); }} />;
     else content = <CustomerPortal guestMode={guestMode} onProfileChange={onProfileChange} section={customerSection} />;
@@ -272,20 +295,24 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   const darkSidebar = role === "vendor" || role === "customer";
   const cleanHeader = role === "vendor" || role === "customer";
   const isVendor = role === "vendor";
+  const isCustomer = role === "customer";
 
   return <main className="requirements-shell">
-    <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
+    <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : isCustomer ? "requirements-sidebar vendor-sidebar customer-portal-shell" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
       <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={darkSidebar} /></button>
       {role === "admin" && <div className="portal-role-card"><span><ShieldCheck size={18} /></span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
       <nav className="requirements-nav">{isVendor ? <>
         {vendorFlatNav.map((item) => { const active = vendorSection === item.section; const Icon = item.icon; const primary = vendorMobilePrimarySections.includes(item.section); return <button className={`${active ? "active" : ""}${primary ? " vendor-nav-primary" : ""}`} key={item.section} onClick={() => { setVendorSection(item.section); setVendorMoreOpen(false); }} type="button"><Icon size={17} /><span>{item.label}</span></button>; })}
         <button aria-expanded={vendorMoreOpen} className={`vendor-nav-more${vendorMoreOpen ? " active" : ""}`} onClick={() => setVendorMoreOpen((open) => !open)} type="button"><MoreHorizontal size={17} /><span>More</span></button>
+      </> : isCustomer ? <>
+        {customerFlatNav.map((item) => { const active = customerSection === item.section; const Icon = item.icon; return <button className={active ? "active" : ""} key={item.section} onClick={() => setCustomerSection(item.section)} type="button"><Icon size={17} /><span>{item.label}</span></button>; })}
+        {!guestMode && onSignOut && <button onClick={onSignOut} type="button"><LogOut size={17} /><span>Logout</span></button>}
       </> : portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>
       {role === "admin" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}
     </aside>
     <section className={isVendor ? "requirements-main vendor-portal-main" : "requirements-main"}>
       {cleanHeader ? (
-        <header className={isVendor ? "vendor-main-header vendor-portal-header" : "vendor-main-header"}>
+        <header className={isVendor ? "vendor-main-header vendor-portal-header" : isCustomer ? "vendor-main-header customer-portal-header" : "vendor-main-header"}>
           {isVendor && <span className="vendor-portal-header-brand"><BrandLogo onDark={false} /></span>}
           {isVendor && <label className="vendor-header-search"><Search size={15} /><input aria-label="Search orders, products, customers" placeholder="Search orders, products, customers…" type="search" /></label>}
           <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>

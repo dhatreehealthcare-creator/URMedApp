@@ -16,6 +16,49 @@ const roleLabels: Record<WorkspaceRole, string> = {
   delivery: "Delivery agent",
 };
 
+function OtpBoxInput({ value, onChange, length = 6, disabled }: { value: string; onChange: (next: string) => void; length?: number; disabled?: boolean }) {
+  const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const digits = Array.from({ length }, (_, index) => value[index] || "");
+  return (
+    <div className="otp-box-row" role="group" aria-label="6-digit verification code">
+      {digits.map((digit, index) => (
+        <input
+          aria-label={`Digit ${index + 1}`}
+          className="otp-box"
+          disabled={disabled}
+          inputMode="numeric"
+          key={index}
+          maxLength={1}
+          onChange={(event) => {
+            const raw = event.target.value.replace(/\D/g, "");
+            if (!raw) { const next = digits.slice(); next[index] = ""; onChange(next.join("")); return; }
+            if (raw.length > 1) {
+              const next = value.split("");
+              for (let i = 0; i < raw.length && index + i < length; i += 1) next[index + i] = raw[i];
+              onChange(next.join("").slice(0, length));
+              refs.current[Math.min(index + raw.length, length - 1)]?.focus();
+              return;
+            }
+            const next = digits.slice(); next[index] = raw; onChange(next.join(""));
+            if (index + 1 < length) refs.current[index + 1]?.focus();
+          }}
+          onKeyDown={(event) => { if (event.key === "Backspace" && !digits[index] && index > 0) refs.current[index - 1]?.focus(); }}
+          onPaste={(event) => {
+            const text = event.clipboardData.getData("text").replace(/\D/g, "");
+            if (!text) return;
+            event.preventDefault();
+            const next = text.slice(0, length).split("");
+            onChange(next.join("").slice(0, length));
+            refs.current[Math.max(Math.min(next.length, length) - 1, 0)]?.focus();
+          }}
+          ref={(element) => { refs.current[index] = element; }}
+          value={digit}
+        />
+      ))}
+    </div>
+  );
+}
+
 export async function signOutCurrentSession(): Promise<void> {
   const testToken = getTestAccessToken();
   if (testToken) {
@@ -48,6 +91,8 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [registrationSubmitted, setRegistrationSubmitted] = useState(false);
+  const [emailVerificationPending, setEmailVerificationPending] = useState(false);
 
   const syncProfile = useCallback(async (accessToken: string, fallback?: Record<string, unknown>) => {
     let response = await fetch("/api/auth/profile", { headers: { Authorization: `Bearer ${accessToken}` }, cache: "no-store" });
@@ -179,7 +224,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
         }
         if (authError) throw authError;
         if (data.session) await finishSignIn(data.session.access_token, true);
-        else setMessage(SAFE_EMAIL_REGISTRATION_NOTICE);
+        else { setMessage(SAFE_EMAIL_REGISTRATION_NOTICE); setRegistrationSubmitted(true); }
       } else {
         const { data, error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
         if (authError && /email not confirmed/i.test(authError.message)) {
@@ -189,6 +234,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
           const { error: resendError } = await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo } });
           if (resendError) throw resendError;
           setMessage("Email is not verified. A new secure verification link has been sent.");
+          setEmailVerificationPending(true);
           return;
         }
         if (authError) throw authError;
@@ -197,6 +243,21 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Authentication failed");
     } finally { setBusy(false); }
+  };
+
+  const resendVerificationEmail = async () => {
+    setBusy(true); setError("");
+    try {
+      const client = await getAuthClient();
+      if (!client) throw new Error("Authentication keys are not connected yet");
+      const emailRedirectTo = role === "vendor"
+        ? vendorVerificationReturnUrl(window.location.origin)
+        : role === "customer" ? customerVerificationReturnUrl(window.location.origin) : window.location.origin;
+      const { error: resendError } = await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo } });
+      if (resendError) throw resendError;
+      setMessage("Email is not verified. A new secure verification link has been sent.");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The verification email could not be resent"); }
+    finally { setBusy(false); }
   };
 
   const sendOtp = async () => {
@@ -273,24 +334,45 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
   if (profile) {
     const vendorState = profile.role === "vendor" ? profile.vendorAccessStatus : null;
     const customerState = profile.role === "customer" ? getCustomerOnboardingStatus(profile) : null;
-    return <section className={`auth-live-card ${customerState && customerState !== "operational" ? "customer-onboarding-card" : ""}`}><span><CheckCircle2 size={28} /></span><div><small>AUTHENTICATED {profile.role.toUpperCase()}</small><h3>{profile.name}</h3><p>{profile.email || profile.phone} · Account {profile.status}</p>{(profile.role === "vendor" || profile.role === "customer") && <div className="identity-state-list"><span className={profile.emailVerified ? "complete" : "pending"}>{profile.emailVerified ? "Email verified" : "Email verification pending"}</span><span className={profile.phoneVerified ? "complete" : "pending"}>{profile.phoneVerified ? "Phone verified" : "Phone verification pending"}</span>{profile.role === "vendor" ? <span className={vendorState === "operational" ? "complete" : "pending"}>{vendorState === "registration_draft" ? "Registration draft" : vendorState === "review_pending" ? "Registration submitted · administrator review pending" : vendorState === "operational" ? "Operational access approved" : "Identity verification incomplete"}</span> : <span className={customerState === "operational" ? "complete" : "pending"}>{customerState === "operational" ? "Customer access active" : "Customer access restricted"}</span>}</div>}{profile.role === "vendor" && <a className="auth-status-link" href="/vendor/registration/status">View detailed registration status</a>}{customerState && customerState !== "operational" && <div className="customer-verification-step"><strong>{customerState === "email_pending" ? "Verify the account email first" : "Verify your mobile number"}</strong><p>{customerState === "email_pending" ? "Open the secure verification email, then return and sign in. Mobile OTP verification becomes available only after the provider confirms the email." : "Customer ordering and account operations stay locked until the required mobile OTP is confirmed on this same email/password account."}</p>{message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}{customerState === "phone_pending" && <div className="customer-phone-verification"><label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>{!otpSent ? <button className="portal-primary" disabled={busy} onClick={() => void sendCustomerPhoneVerification()} type="button">{busy ? "Sending…" : "Send mobile OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><input inputMode="numeric" maxLength={6} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{6}" required value={otp} /></label><button className="portal-primary" disabled={busy || otp.length !== 6} onClick={() => void confirmCustomerPhoneVerification()} type="button">{busy ? "Verifying…" : "Verify mobile and activate"}</button></>}</div>}</div>}</div><button onClick={() => void signOut()} type="button"><LogOut size={16} /> Sign out</button></section>;
+    return <section className={`auth-live-card ${customerState && customerState !== "operational" ? "customer-onboarding-card" : ""}`}><span><CheckCircle2 size={28} /></span><div><small>AUTHENTICATED {profile.role.toUpperCase()}</small><h3>{profile.name}</h3><p>{profile.email || profile.phone} · Account {profile.status}</p>{(profile.role === "vendor" || profile.role === "customer") && <div className="identity-state-list"><span className={profile.emailVerified ? "complete" : "pending"}>{profile.emailVerified ? "Email verified" : "Email verification pending"}</span><span className={profile.phoneVerified ? "complete" : "pending"}>{profile.phoneVerified ? "Phone verified" : "Phone verification pending"}</span>{profile.role === "vendor" ? <span className={vendorState === "operational" ? "complete" : "pending"}>{vendorState === "registration_draft" ? "Registration draft" : vendorState === "review_pending" ? "Registration submitted · administrator review pending" : vendorState === "operational" ? "Operational access approved" : "Identity verification incomplete"}</span> : <span className={customerState === "operational" ? "complete" : "pending"}>{customerState === "operational" ? "Customer access active" : "Customer access restricted"}</span>}</div>}{profile.role === "vendor" && <a className="auth-status-link" href="/vendor/registration/status">View detailed registration status</a>}{customerState && customerState !== "operational" && <div className="customer-verification-step"><strong>{customerState === "email_pending" ? "Verify the account email first" : "Verify your mobile number"}</strong><p>{customerState === "email_pending" ? "Open the secure verification email, then return and sign in. Mobile OTP verification becomes available only after the provider confirms the email." : "Customer ordering and account operations stay locked until the required mobile OTP is confirmed on this same email/password account."}</p>{message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}{customerState === "phone_pending" && <div className="customer-phone-verification"><label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>{!otpSent ? <button className="portal-primary" disabled={busy} onClick={() => void sendCustomerPhoneVerification()} type="button">{busy ? "Sending…" : "Send mobile OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><OtpBoxInput disabled={busy} onChange={setOtp} value={otp} /></label><button className="portal-primary" disabled={busy || otp.length !== 6} onClick={() => void confirmCustomerPhoneVerification()} type="button">{busy ? "Verifying…" : "Verify mobile and activate"}</button><button className="portal-link-button" disabled={busy} onClick={() => void sendCustomerPhoneVerification()} type="button">Resend OTP</button></>}</div>}</div>}</div><button onClick={() => void signOut()} type="button"><LogOut size={16} /> Sign out</button></section>;
   }
 
-  return <section className="portal-panel auth-panel-live">
-    <div className="portal-panel-heading"><div><span className="portal-kicker">LIVE {role.toUpperCase()} ACCESS</span><h2>{mode === "register" ? `Create ${role} account` : `${roleLabels[role]} login`}</h2><p>{config?.localTestAuth ? "Sign in with a provisioned local test account." : provisionedRole ? `${roleLabels[role]} access requires a pre-provisioned active profile. Public registration cannot create this role.` : "Supabase secures the account, Twilio sends phone OTPs, and verified email links return the user to Medby."}</p></div><ShieldCheck size={23} /></div>
-    {!config?.supabase.ready && <div className="integration-warning"><KeyRound size={18} /><span><strong>{config?.localTestAuth ? "Local test account access" : "Private integration setup"}</strong><small>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "The screens are ready. Connect the test keys to send real OTPs and verification emails."}</small></span></div>}
-    {!provisionedRole && !config?.localTestAuth && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")} type="button">Login</button></div>}
-    {!provisionedRole && !config?.localTestAuth && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
-    {message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}
-    {provisionedRole || method === "email" ? <form className="portal-form-grid one" onSubmit={submitEmail}>
-      {mode === "register" && <><label className="portal-field"><span>{role === "vendor" ? "Owner name" : "Name"} *</span><input autoComplete="name" onChange={(event) => setName(event.target.value)} required value={name} /></label>{role === "vendor" && <label className="portal-field"><span>Shop / business name *</span><input onChange={(event) => setBusinessName(event.target.value)} required value={businessName} /></label>}{(role === "vendor" || role === "customer") && <label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input autoComplete="tel" inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>}</>}
-      <label className="portal-field"><span>Email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-      <label className="portal-field"><span>Password *</span><input autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
-      {mode === "register" && role === "customer" && <label className="portal-field"><span>Confirm password *</span><input autoComplete="new-password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>}
-      <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "register" ? "Register and verify email" : "Sign in securely"}</button>
-    </form> : <div className="portal-form-grid one">
-      <label className="portal-field"><span>Indian mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} value={phone} /></div></label>
-      {!otpSent ? <button className="portal-primary wide" disabled={busy} onClick={() => void sendOtp()} type="button">{busy ? "Sending…" : "Send OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><input inputMode="numeric" maxLength={6} onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))} value={otp} /></label><button className="portal-primary wide" disabled={busy || otp.length !== 6} onClick={() => void verifyOtp()} type="button">{busy ? "Verifying…" : "Verify and continue"}</button></>}
+  if (registrationSubmitted) {
+    return <section className="portal-panel auth-panel-live auth-success-panel">
+      <div className="auth-success-icon"><CheckCircle2 size={48} /></div>
+      <h2>Registration submitted</h2>
+      <p>{message || SAFE_EMAIL_REGISTRATION_NOTICE}</p>
+      <button className="portal-primary wide" onClick={() => { setRegistrationSubmitted(false); setMode("login"); setMessage(""); setError(""); }} type="button">Go to Login</button>
+    </section>;
+  }
+
+  const resetAuthView = () => { setRegistrationSubmitted(false); setEmailVerificationPending(false); setMessage(""); setError(""); };
+  const showVerifyPanel = emailVerificationPending && mode === "login";
+
+  return <section className={`portal-panel auth-panel-live${showVerifyPanel ? " auth-panel-split" : ""}`}>
+    <div className="auth-panel-primary">
+      <div className="portal-panel-heading"><div><span className="portal-kicker">LIVE {role.toUpperCase()} ACCESS</span><h2>{mode === "register" ? `Create ${role} account` : `${roleLabels[role]} login`}</h2><p>{config?.localTestAuth ? "Sign in with a provisioned local test account." : provisionedRole ? `${roleLabels[role]} access requires a pre-provisioned active profile. Public registration cannot create this role.` : "Supabase secures the account, Twilio sends phone OTPs, and verified email links return the user to Medby."}</p></div><ShieldCheck size={23} /></div>
+      {!config?.supabase.ready && <div className="integration-warning"><KeyRound size={18} /><span><strong>{config?.localTestAuth ? "Local test account access" : "Private integration setup"}</strong><small>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "The screens are ready. Connect the test keys to send real OTPs and verification emails."}</small></span></div>}
+      {!provisionedRole && !config?.localTestAuth && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); resetAuthView(); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); resetAuthView(); }} type="button">Login</button></div>}
+      {!provisionedRole && !config?.localTestAuth && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
+      {message && !showVerifyPanel && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}
+      {provisionedRole || method === "email" ? <form className="portal-form-grid one" onSubmit={submitEmail}>
+        {mode === "register" && <><label className="portal-field"><span>{role === "vendor" ? "Owner name" : "Name"} *</span><input autoComplete="name" onChange={(event) => setName(event.target.value)} required value={name} /></label>{role === "vendor" && <label className="portal-field"><span>Shop / business name *</span><input onChange={(event) => setBusinessName(event.target.value)} required value={businessName} /></label>}{(role === "vendor" || role === "customer") && <label className="portal-field"><span>10-digit mobile number *</span><div className="phone-entry"><b>+91</b><input autoComplete="tel" inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" required value={phone} /></div></label>}</>}
+        <label className="portal-field"><span>Email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
+        <label className="portal-field"><span>Password *</span><input autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
+        {mode === "register" && role === "customer" && <label className="portal-field"><span>Confirm password *</span><input autoComplete="new-password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>}
+        <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "register" ? "Register and verify email" : "Sign in securely"}</button>
+      </form> : <div className="portal-form-grid one">
+        <label className="portal-field"><span>Indian mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} value={phone} /></div></label>
+        {!otpSent ? <button className="portal-primary wide" disabled={busy} onClick={() => void sendOtp()} type="button">{busy ? "Sending…" : "Send OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><OtpBoxInput disabled={busy} onChange={setOtp} value={otp} /></label><button className="portal-primary wide" disabled={busy || otp.length !== 6} onClick={() => void verifyOtp()} type="button">{busy ? "Verifying…" : "Verify and continue"}</button><button className="portal-link-button" disabled={busy} onClick={() => void sendOtp()} type="button">Resend OTP</button></>}
+      </div>}
+    </div>
+    {showVerifyPanel && <div className="auth-verify-panel">
+      <MailCheck size={32} />
+      <h3>Email Verification Required</h3>
+      <p>{message}</p>
+      <button className="portal-primary wide" disabled={busy} onClick={() => void resendVerificationEmail()} type="button">{busy ? "Sending…" : "Resend Verification Link"}</button>
+      <button className="portal-link-button" onClick={() => setEmailVerificationPending(false)} type="button">Back to Login</button>
     </div>}
   </section>;
 }

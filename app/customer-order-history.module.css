@@ -7,6 +7,9 @@
 .metrics small, .metrics strong { display: block; }
 .metrics small { color: var(--muted); }
 .metrics strong { margin-top: 5px; font-size: 1.35rem; }
+.quickTabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 20px 0; }
+.quickTabs button { border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); padding: 8px 14px; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.quickTabActive { border-color: var(--brand-green) !important; background: var(--mint) !important; color: var(--brand-green) !important; }
 .filters { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(4, minmax(115px, .7fr)) auto; gap: 9px; padding: 18px 20px; border-bottom: 1px solid var(--line); align-items: end; }
 .filters label > span { display: block; margin-bottom: 5px; color: var(--muted); font-size: .76rem; }
 .filters input, .filters select { width: 100%; min-height: 39px; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 8px 9px; font: inherit; }

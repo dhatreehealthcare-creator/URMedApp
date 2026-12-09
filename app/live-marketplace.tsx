@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Boxes, CheckCircle2, CreditCard, MapPin, Minus, PackageCheck, Plus, RefreshCw, RotateCcw, Search, ShoppingCart, Trash2, Truck } from "lucide-react";
+import { Banknote, Boxes, CheckCircle2, CreditCard, MapPin, Minus, PackageCheck, Plus, RefreshCw, RotateCcw, Search, ShoppingBag, ShoppingCart, Store, Trash2, Truck } from "lucide-react";
 import { accessToken, authenticatedFetch, getRuntimeConfig, type RuntimeConfig } from "./marketplace-client";
 import { PrescriptionCenter } from "./prescription-center";
 import { RefillCenter, type RefillReminder } from "./refill-center";
@@ -90,13 +90,14 @@ function IntegrationReadiness({ config }: { config: RuntimeConfig | null }) {
   return <div className="integration-readiness"><div><span className="portal-kicker">PRIVATE TEST MODE</span><h3>Service readiness</h3></div>{entries.map(([label, ready]) => <span className={ready ? "ready" : "pending"} key={label}>{ready ? <CheckCircle2 size={14} /> : <span className="status-dot" />}{label}<b>{ready ? "Connected" : "Key needed"}</b></span>)}</div>;
 }
 
-export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared, initialAddInventoryId = 0, onInitialAddConsumed, onRequireLogin }: {
+export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared, initialAddInventoryId = 0, onInitialAddConsumed, onRequireLogin, onViewOrder }: {
   role: Role;
   reorderRequest?: CustomerReorderRequest | null;
   onReorderPrepared?: () => void;
   initialAddInventoryId?: number;
   onInitialAddConsumed?: () => void;
   onRequireLogin?: () => void;
+  onViewOrder?: () => void;
 }) {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [signedIn, setSignedIn] = useState(false);
@@ -123,6 +124,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   const [serviceableOnly, setServiceableOnly] = useState(false);
   const [checkoutNonce, setCheckoutNonce] = useState(() => crypto.randomUUID().slice(0, 12));
   const [checkoutVendorId, setCheckoutVendorId] = useState(0);
+  const [placedOrder, setPlacedOrder] = useState<{ orderNumber: string; requiresPrescriptionReview: boolean } | null>(null);
   const [message, setMessage] = useState(reorderRequest
     ? `${reorderRequest.productName} was prepared from order history. Review current price, stock, delivery, address${reorderRequest.prescriptionRequired ? ", and choose a fresh eligible prescription" : ""} before submitting.`
     : "");
@@ -357,6 +359,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       setCheckoutNonce(crypto.randomUUID().slice(0, 12));
       setPrescriptionByVendor((current) => { const next = { ...current }; delete next[checkoutGroup.vendorId]; return next; });
       setCheckoutVendorId(groupCustomerCart(remaining)[0]?.vendorId ?? 0);
+      if (!payload.duplicate) setPlacedOrder({ orderNumber: payload.order.orderNumber, requiresPrescriptionReview: payload.order.requiresPrescriptionReview });
       if (paymentMethod === "online" && !payload.order.requiresPrescriptionReview && config?.integrations.payments) await openPayment(payload.order.id);
       else await refresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Order could not be placed"); }
@@ -520,25 +523,50 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
             </span>
             <button className="portal-primary" disabled={!checkoutGroup} onClick={() => onRequireLogin?.()} type="button">Login to place order</button>
           </div>
+        ) : placedOrder ? (
+          <div className="order-success">
+            <span><CheckCircle2 size={40} /></span>
+            <h2>Order Placed Successfully!</h2>
+            <p>Order ID: <strong>{placedOrder.orderNumber}</strong></p>
+            <p>{placedOrder.requiresPrescriptionReview
+              ? "Your order is awaiting pharmacist prescription review. We'll keep you updated on its status."
+              : "We've received your order and will keep you updated on its status."}</p>
+            <div className="order-success-actions">
+              <button className="portal-primary" onClick={() => { setPlacedOrder(null); onViewOrder?.(); }} type="button">View Order</button>
+              <button className="portal-outline" onClick={() => setPlacedOrder(null)} type="button">Continue Shopping</button>
+            </div>
+          </div>
         ) : <div className="checkout-steps">
+        <div className="checkout-progress"><span className="checkout-progress-step done"><CheckCircle2 size={14} /> Cart</span><span className="checkout-progress-step active">Address</span><span className="checkout-progress-step">Delivery</span><span className="checkout-progress-step">Payment</span></div>
         {checkoutGroup?.requiresPrescription && <PrescriptionCenter onSelect={(id) => setPrescriptionByVendor((current) => ({ ...current, [checkoutGroup.vendorId]: id }))} role="customer" selectedId={prescriptionByVendor[checkoutGroup.vendorId] ?? 0} vendorId={checkoutGroup.vendorId} />}
         <div className="checkout-step">
           <div className="checkout-step-head"><span className="checkout-step-num">1</span><h3>Address</h3></div>
           <CustomerAddressBook onIdentity={applyCheckoutIdentity} onSelect={selectCheckoutAddress} />
         </div>
         <form className="checkout-step" onSubmit={placeOrder}>
-          <div className="checkout-step-head"><span className="checkout-step-num">2</span><h3>Delivery &amp; Payment</h3></div>
+          <div className="checkout-step-head"><span className="checkout-step-num">2</span><h3>Delivery</h3></div>
           <div className="portal-form-grid one">
           <div className={cartStyles.checkoutNotice}><PackageCheck size={16} /><span><strong>{checkoutGroup ? `Checkout: ${checkoutGroup.businessName}` : "Add a medicine to begin checkout"}</strong><small>Each pharmacy you order from is billed separately. Price and stock are confirmed when you place the order.</small></span></div>
+          <div className="option-grid">
+            <button className={deliveryMethod === "urmed" ? "selected" : ""} onClick={() => setDeliveryMethod("urmed")} type="button"><Truck size={18} /><span><strong>Medby Delivery</strong><small>Delivered by Medby's own logistics team.</small></span>{deliveryMethod === "urmed" && <CheckCircle2 size={16} />}</button>
+            <button className={deliveryMethod === "pharmacy" ? "selected" : ""} onClick={() => setDeliveryMethod("pharmacy")} type="button"><ShoppingBag size={18} /><span><strong>Pharmacy Delivery</strong><small>Delivered directly by the pharmacy.</small></span>{deliveryMethod === "pharmacy" && <CheckCircle2 size={16} />}</button>
+            <button className={deliveryMethod === "pickup" ? "selected" : ""} onClick={() => setDeliveryMethod("pickup")} type="button"><Store size={18} /><span><strong>Pharmacy Pickup</strong><small>Collect from the pharmacy yourself.</small></span>{deliveryMethod === "pickup" && <CheckCircle2 size={16} />}</button>
+          </div>
+          {deliveryMethod === "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.label : "Public pickup point unavailable"}</strong><small>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.address : "Choose delivery. The pharmacy's private registered location is not shown."}</small></span></div>}
+          {deliveryMethod !== "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{checkoutDistanceKm !== undefined ? formatDistance(checkoutDistanceKm) : selectedDeliveryOptionAvailable ? "Serviceability checked securely" : "Delivery option unavailable"}</strong><small>{checkoutDistanceKm !== undefined ? withinPublishedServiceRadius ? `Inside the published ${checkoutOffer?.publicLocation?.serviceRadiusKm} km service area` : "Outside the published service area — choose pickup or another pharmacy" : selectedDeliveryOptionAvailable ? "No public service pin is shared; final range is checked securely when the order is submitted." : "Choose another delivery option for this pharmacy."}</small></span></div>}
+          </div>
+          <div className="checkout-step-head"><span className="checkout-step-num">3</span><h3>Payment</h3></div>
+          <div className="portal-form-grid one">
           <label className="portal-field"><span>Verified customer name</span><input readOnly value={customerName} /><small>Loaded from your live customer profile.</small></label>
           <label className="portal-field"><span>Verified mobile number</span><input readOnly value={customerPhone} /><small>Change and re-verify this number in account settings, not during checkout.</small></label>
           <label className="portal-field wide"><span>Selected delivery address</span><textarea readOnly rows={2} value={address} /></label>
           <label className="portal-field"><span>Place of supply · 2-digit GST state code *</span><input inputMode="numeric" maxLength={2} minLength={2} onChange={(event) => setPlaceOfSupplyStateCode(event.target.value.replace(/\D/g, "").slice(0, 2))} pattern="[0-9]{2}" required value={placeOfSupplyStateCode} /></label>
-          {deliveryMethod === "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.label : "Public pickup point unavailable"}</strong><small>{selectedDeliveryOptionAvailable ? checkoutOffer?.publicLocation?.address : "Choose delivery. The pharmacy's private registered location is not shown."}</small></span></div>}
-          {deliveryMethod !== "pickup" && <div className={`delivery-zone ${selectedDeliveryOptionAvailable ? "inside" : "outside"}`}><MapPin size={16} /><span><strong>{checkoutDistanceKm !== undefined ? formatDistance(checkoutDistanceKm) : selectedDeliveryOptionAvailable ? "Serviceability checked securely" : "Delivery option unavailable"}</strong><small>{checkoutDistanceKm !== undefined ? withinPublishedServiceRadius ? `Inside the published ${checkoutOffer?.publicLocation?.serviceRadiusKm} km service area` : "Outside the published service area — choose pickup or another pharmacy" : selectedDeliveryOptionAvailable ? "No public service pin is shared; final range is checked securely when the order is submitted." : "Choose another delivery option for this pharmacy."}</small></span></div>}
-          <div className="portal-split compact-fields"><label className="portal-field"><span>Payment</span><select onChange={(event) => setPaymentMethod(event.target.value as "online" | "cod")} value={paymentMethod}><option value="online">Online — Razorpay</option><option value="cod">Cash on delivery</option></select></label><label className="portal-field"><span>Delivery</span><select onChange={(event) => setDeliveryMethod(event.target.value as "pickup" | "pharmacy" | "urmed")} value={deliveryMethod}><option value="urmed">Medby delivery team</option><option value="pharmacy">Pharmacy self-delivery</option><option value="pickup">Customer pickup</option></select></label></div>
+          <div className="option-grid">
+            <button className={paymentMethod === "online" ? "selected" : ""} onClick={() => setPaymentMethod("online")} type="button"><CreditCard size={18} /><span><strong>Online Payment</strong><small>UPI, cards, net banking via Razorpay.</small></span>{paymentMethod === "online" && <CheckCircle2 size={16} />}</button>
+            <button className={paymentMethod === "cod" ? "selected" : ""} onClick={() => setPaymentMethod("cod")} type="button"><Banknote size={18} /><span><strong>Cash on Delivery</strong><small>Pay at the time of delivery or pickup.</small></span>{paymentMethod === "cod" && <CheckCircle2 size={16} />}</button>
           </div>
-          <div className="checkout-step-head review"><span className="checkout-step-num">3</span><h3>Review &amp; Place Order</h3></div>
+          </div>
+          <div className="checkout-step-head review"><span className="checkout-step-num">4</span><h3>Review &amp; Place Order</h3></div>
           <div className="bill-summary"><span>Taxable medicine value <strong>₹{(previewSubtotalPaise / 100).toFixed(2)}</strong></span><span>Estimated GST <strong>₹{(previewTaxPaise / 100).toFixed(2)}</strong></span><span>Delivery <strong>₹{(previewDeliveryPaise / 100).toFixed(2)}</strong></span><span className="bill-total">Estimated payable <strong>₹{((previewSubtotalPaise + previewTaxPaise + previewDeliveryPaise) / 100).toFixed(2)}</strong></span></div>
           <button className="portal-primary wide" disabled={busy || !checkoutGroup || !customerAddressId || !selectedDeliveryOptionAvailable || Boolean(checkoutGroup.requiresPrescription && !prescriptionByVendor[checkoutGroup.vendorId])} type="submit">{!checkoutGroup ? "Add live medicines to the cart" : !customerAddressId ? "Select a saved delivery address" : !selectedDeliveryOptionAvailable ? "Choose another delivery option" : checkoutGroup.requiresPrescription ? "Place pharmacy order for Rx review" : paymentMethod === "online" ? <><CreditCard size={16} /> Create pharmacy order and pay</> : "Place pharmacy cash-on-delivery order"}</button>
         </form>

@@ -11,9 +11,11 @@ import {
   FileCheck2,
   History,
   RefreshCw,
+  ShieldCheck,
   ShoppingCart,
   Trash2,
   Upload,
+  UploadCloud,
 } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { storefrontAddToCartUrl } from "../lib/storefront-navigation";
@@ -127,6 +129,7 @@ export function PrescriptionCenter({
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraNotice, setCameraNotice] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fallbackCaptureRef = useRef<HTMLInputElement | null>(null);
@@ -430,19 +433,32 @@ export function PrescriptionCenter({
 
             <div className="portal-field wide rx-capture-box">
               <span>Prescription image or PDF *</span>
-              <div className="rx-capture-actions">
-                <button className="portal-outline" onClick={() => void startCamera()} type="button">
-                  <Camera size={16} /> Take photo (camera)
-                </button>
-                <label className="file-control rx-upload-btn">
-                  <Upload size={17} />
-                  <span>{file?.name || "Upload JPG, PNG or PDF (max 8 MB)"}</span>
+              {!file && (
+                <label
+                  className={`rx-dropzone${dragActive ? " rx-dropzone-active" : ""}`}
+                  onDragLeave={(event) => { event.preventDefault(); setDragActive(false); }}
+                  onDragOver={(event) => { event.preventDefault(); setDragActive(true); }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDragActive(false);
+                    selectFile(event.dataTransfer.files?.[0] || null);
+                  }}
+                >
+                  <UploadCloud size={30} />
+                  <strong>Drag &amp; drop your prescription here or click to browse</strong>
+                  <small>Supports JPG, PNG, PDF · Max 8 MB</small>
                   <input
                     accept=".jpg,.jpeg,.png,.pdf"
                     onChange={(event) => selectFile(event.target.files?.[0] || null)}
                     type="file"
                   />
                 </label>
+              )}
+
+              <div className="rx-capture-actions">
+                <button className="portal-outline" onClick={() => void startCamera()} type="button">
+                  <Camera size={16} /> Take photo (camera)
+                </button>
                 <input
                   accept="image/jpeg,image/png"
                   capture="environment"
@@ -494,6 +510,13 @@ export function PrescriptionCenter({
                 </div>
               )}
             </div>
+
+            {file && (
+              <div className="rx-review-notice wide">
+                <ShieldCheck size={18} />
+                <span>Your prescription will be reviewed by a pharmacist and we will process your order accordingly.</span>
+              </div>
+            )}
 
             <button
               className="portal-primary wide"

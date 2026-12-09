@@ -55,6 +55,7 @@ export function SiteHeader({
 }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   return (
     <header className="site-header">
@@ -97,10 +98,27 @@ export function SiteHeader({
             <ClipboardList size={19} />
             <span>Orders</span>
           </Link>
-          <Link className="site-header-action" href="/customer">
-            <UserRound size={19} />
-            <span>Sign In</span>
-          </Link>
+          <div className="site-header-account">
+            <button
+              aria-expanded={accountMenuOpen}
+              className="site-header-action"
+              onClick={() => setAccountMenuOpen((current) => !current)}
+              type="button"
+            >
+              <UserRound size={19} />
+              <span>Sign In</span>
+              <ChevronDown size={14} />
+            </button>
+            {accountMenuOpen && (
+              <div className="site-header-account-menu" role="menu">
+                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Sign In</Link>
+                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">Register</Link>
+                <Link href="/customer" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Account</Link>
+                <Link href="/customer?section=history" onClick={() => setAccountMenuOpen(false)} role="menuitem">My Orders</Link>
+                <Link href="/customer?section=reminders" onClick={() => setAccountMenuOpen(false)} role="menuitem">Pill Reminders</Link>
+              </div>
+            )}
+          </div>
           <Link className="site-header-action site-header-cart" href="/customer?section=orders">
             <span className="site-header-cart-icon">
               <ShoppingCart size={19} />

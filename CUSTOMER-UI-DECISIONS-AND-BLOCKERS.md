@@ -1,0 +1,68 @@
+# CUSTOMER-UI-DECISIONS-AND-BLOCKERS.md
+
+Decisions and open blockers for the new customer UI/UX pass (mockup boards: shopping/registration board, 17-panel journey board, detail-screens board), found by reading the actual code — not guessed. Each item states what the code does today and the safest interpretation per the brief's explicit restriction: never invent recurrence, notification schedules, verification rules, fees or medicine data; never fabricate missing backend capability.
+
+## B1 — Registration step order: phone-OTP-first (mockup) vs email-first (real app)
+
+**Found in code** (`app/auth-panel.tsx`): registration is one combined form (Name, 10-digit Phone, Email, Password, Confirm Password) submitted together via Supabase `signUp`. Phone OTP verification (`sendCustomerPhoneVerification` / `confirmCustomerPhoneVerification`) is a SEPARATE step that only becomes available AFTER email verification completes (`if (profile?.role !== "customer" || !profile.emailVerified) throw new Error(...)`). This is an enforced server-side/provider-side order, not a UI choice.
+
+The mockups show the opposite order: Step 1 collects phone and sends/verifies an OTP, Step 2 (afterward) collects email/password.
+
+**Decision needed**: Re-ordering the visible steps to match the mockup would require moving phone verification before email verification, which contradicts the enforced rule above and would need either a backend change (out of scope for a UI assignment and explicitly restricted — "do not add or change... business logic merely to achieve a visual match") or silently hiding/disabling the real verified-email gate.
+
+**User decision (2026-12-09): "Flag for backend change."** Do not build a step-indicator UI that implies the mockup's phone-first order — that would misrepresent the real sequence. This pass applies cosmetic/visual-token restyling only to the existing combined registration form (Name, Phone, Email, Password, Confirm) and the existing separate email-verification and phone-OTP steps, in their real order. Reordering registration to phone-OTP-first is OUT OF SCOPE for this UI task and is logged here as a follow-up backend/product request, not implemented.
+
+## B2 — Delivery method: 2 options (mockup) vs 3 options (real app)
+
+**Found in code** (`app/live-marketplace.tsx`): `deliveryMethod` state is typed `"pickup" | "pharmacy" | "urmed"` — three real fulfilment modes (customer pickup at the registered pharmacy, "pharmacy"-arranged delivery, and Medby's own logistics/"urmed" delivery), each with different fee/serviceability logic (`previewDeliveryPaise` differs per mode; `selectedDeliveryOptionAvailable` has distinct pickup vs delivery branches).
+
+The mockups show a simple binary choice: "Home Delivery" vs "Pharmacy Pickup".
+
+**Decision needed**: Collapsing to 2 visible options would hide a real, working fulfilment mode and could confuse customers who are actually being served by Medby's own delivery versus the pharmacy's own delivery.
+
+**User decision (2026-12-09): "Show all 3 as separate cards."** Keep all three real fulfilment modes visible as selectable cards/rows with their real labels — no hiding or merging.
+
+## B3 — Pill reminders: manual CRUD (mockup) vs auto-generated refill tracking (real app)
+
+**Found in code** (`app/refill-center.tsx`, `app/api/refills`): reminders are NOT freeform user-created rows. Each reminder is derived from a real past order (`medicineName`, `originalQuantity`, `daysSupply`, `dueDate`, `sourceOrderNumber`, `businessName` all come from the order/refill-schedule system). The only user actions are `confirm` (accept the computed due date), `snooze` (push 7 days), and `cancel`. There is no "create a reminder for any drug name on any date" capability, and no edit/pencil action — only confirm/snooze/cancel exist.
+
+The mockups show manual CRUD: a "+ Add Reminder" button that creates an arbitrary Drug Name + Reminder Date row, plus a pencil (edit) and trash (delete) action per row.
+
+**Decision needed**: Building a manual "+Add Reminder" form with freeform drug name entry would fabricate a feature the backend does not support (no API accepts an arbitrary drug name / date pair unconnected to an order), and would risk creating reminders disconnected from real prescriptions — exactly what the brief prohibits ("do not invent... notification schedules").
+
+**User decision (2026-12-09): "Restyle real confirm/snooze/cancel list."** Match the mockup's visual table/list layout (Drug Name | Due Date | Action columns) but keep the real action set (confirm/snooze/cancel). No "+ Add Reminder" button, no fabricated manual CRUD.
+
+## B4 — Account shell: dedicated left sidebar (mockup) vs flat nav shared with vendor (real app)
+
+**Found in code** (`app/requirements-portal.tsx`): the customer portal nav is a flat 5-item array (`account`, `orders`, `prescriptions`, `history`, `reminders`) rendered through the SAME `.requirements-sidebar` / `.vendor-main-header` shell components used by the vendor portal (`darkSidebar`/`cleanHeader` both `true` for both roles — confirmed in the prior session's `MEDBY-UI-DECISIONS-AND-BLOCKERS.md` #3 from the earlier retokening pass, and reconfirmed by re-reading the component now).
+
+The mockups show a customer-specific left sidebar: avatar/name header, then "My Account / My Purchases / My Addresses / Pill Reminders / Change Password / Logout" — a different information architecture (adds a dedicated "My Addresses" entry and a dedicated "Change Password" entry, neither of which exist as separate customer sections today; "Change Password" currently only exists as a `VendorSection`).
+
+**Decision needed**: The user's explicit, repeated instruction (both in this new brief and the just-completed vendor task) is **not to touch the vendor portal**. Since the sidebar shell is shared code, restructuring it for the customer mockup risks regressing the vendor portal that was just finished and verified live.
+
+**User decision (2026-12-09): "Yes, add additively like vendor."** Add `.customer-portal-shell` / `.customer-portal-header` scoped CSS modifier classes (additive only, applied only when `role === "customer"`), and add two new `CustomerSection` values (`"addresses"` exposing the existing `customer-address-book.tsx` component, and `"changePassword"` exposing the existing change-password flow) to the flat nav array — without touching the shared base `.requirements-sidebar`/`.vendor-main-header` classes, exactly as was done for the vendor redesign.
+
+## B5 — Search filters sidebar (category/brand checkboxes) — needs code verification, not yet confirmed missing
+
+**Found so far**: no dedicated filter-sidebar component was located in the files reviewed during this audit pass (homepage, medicine-detail). This audit did not do an exhaustive grep of all search-related components.
+
+**Action**: before claiming this is missing, the implementation-phase agent must grep for existing filter/facet logic (category, brand, price-range filters) in the search results rendering path before building anything new. Do not duplicate filtering logic that already exists; do not fabricate category/brand counts not backed by real catalog aggregation.
+
+## B6 — "Use Current Location" button and map preview on the address/checkout step
+
+**Found so far**: not yet confirmed whether `customer-address-book.tsx` already calls the browser Geolocation API (`navigator.geolocation.getCurrentPosition`) to populate latitude/longitude, or whether lat/long are purely manual text entry today.
+
+**Action**: implementation-phase must read `customer-address-book.tsx` in full before deciding whether "Use Current Location" is a new capability (needs product sign-off per the brief's "do not add... business logic... without approval") or purely a UI affordance for an existing capability (safe to add).
+
+## B7 — Order confirmation screen — needs code verification
+
+**Found so far**: a `placeOrder` handler exists and produces an order, but no dedicated "Order Placed Successfully!" screen/route was confirmed in this audit pass — the current UX may render a success message inline rather than a full dedicated confirmation screen.
+
+**Action**: implementation-phase must read the post-`placeOrder` render path in `live-marketplace.tsx` before building a new confirmation screen from scratch (which could duplicate existing logic) versus restyling what's already there.
+
+## Already resolved / no decision needed
+
+- **Logo**: `public/medby-primary.svg` already matches the live `staging.medby.in/medby-primary.svg` asset exactly (verified byte-identical during the vendor portal redesign session). No re-verification needed — reuse that asset as-is.
+- **Forgot/reset password**: fully real, working, dedicated routes already exist (`app/customer/forgot-password`, `app/customer/reset-password`). Pure visual-parity work, no business-logic question.
+- **Design tokens**: `#087F5B` / `#102A43` / `#E8F5EF` / `#F6F9F8` / `#FFFFFF` / `#D97706` are already the live `:root` tokens in `app/globals.css` (applied in the prior customer retokening session) — reuse, do not reintroduce.
+- **Vendor/Admin portals**: out of scope; confirmed untouched by this audit (no files under vendor/admin-specific paths were modified — this pass is read-only).
