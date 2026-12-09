@@ -835,6 +835,9 @@ fieldset.portal-field { margin: 0; padding: 0; border: 0; }
 .priority-list em, .history-cards em, .master-list em { margin-top: 3px; color: #7d8b87; font-size: 7px; font-style: normal; }
 .priority-list button, .history-cards button, .master-list button { padding: 7px 9px; border: 1px solid #b7d7cf; border-radius: 8px; color: var(--teal); background: #fff; font-size: 7px; font-weight: 850; cursor: pointer; }
 .reminder-list i, .registration-mini em { padding: 5px 7px; border-radius: 99px; color: #2c7b67; background: #e8f6f1; font-size: 7px; font-style: normal; font-weight: 850; }
+/* Pill-reminder icon-only action buttons (mockup parity: pencil edit / trash delete). Additive, scoped to .reminder-actions only. */
+.reminder-actions button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.reminder-add-btn { margin-top: 4px; }
 .registration-mini em:not(.verified) { color: #a66b29; background: #fff1dd; }
 .sales-donut { padding: 8px 20px 20px; display: flex; align-items: center; gap: 24px; }
 .sales-donut > div:first-child { width: 132px; height: 132px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(var(--teal) 0 61%, #ed8a63 61% 84%, #d9e8e3 84%); }

@@ -30,7 +30,11 @@ The mockups show manual CRUD: a "+ Add Reminder" button that creates an arbitrar
 
 **Decision needed**: Building a manual "+Add Reminder" form with freeform drug name entry would fabricate a feature the backend does not support (no API accepts an arbitrary drug name / date pair unconnected to an order), and would risk creating reminders disconnected from real prescriptions — exactly what the brief prohibits ("do not invent... notification schedules").
 
-**User decision (2026-12-09): "Restyle real confirm/snooze/cancel list."** Match the mockup's visual table/list layout (Drug Name | Due Date | Action columns) but keep the real action set (confirm/snooze/cancel). No "+ Add Reminder" button, no fabricated manual CRUD.
+**User decision (2026-12-09, original): "Restyle real confirm/snooze/cancel list."** Match the mockup's visual table/list layout (Drug Name | Due Date | Action columns) but keep the real action set (confirm/snooze/cancel). No "+ Add Reminder" button, no fabricated manual CRUD.
+
+**CORRECTED (2026-12-09, live verification):** The Phase 4 implementation's audit was incomplete. Live staging verification found a SECOND, separate, fully-real reminder system — a "Medicine schedule" panel (component serving the `/customer?section=reminders` route alongside `RefillCenter`) with a working form: Medicine\*, Dosage instructions, Reminder time\*, Start date\*, End date, Repeat (Daily/Weekdays/Weekly), a real "Add reminder" submit button, and purpose-specific consent toggles (Order fulfilment / Prescription processing / Health reminders / Marketing messages, policy `URMED-DPDP-2026.1`). This means manual reminder creation is NOT fabricated — it's a real, already-shipped capability the original audit simply didn't find.
+
+**Revised user decision: "Yes, surface the real Add Reminder feature."** Restyle this real "Medicine schedule" panel into the mockup's simpler Drug Name + Date visual (map "Medicine" → Drug Name, "Reminder time" → the mockup's "Reminder Date" slot), keep Repeat/consent as secondary/expandable detail (do not remove real fields, only de-emphasize them visually), and present the existing "Add reminder" button as the mockup's "+ Add Reminder" affordance. Wire it to the exact same existing submit handler — no new backend capability needed, this is a pure visual pass over a real feature.
 
 ## B4 — Account shell: dedicated left sidebar (mockup) vs flat nav shared with vendor (real app)
 
