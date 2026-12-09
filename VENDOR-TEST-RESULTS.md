@@ -24,20 +24,31 @@ For each checkpoint in the brief's Implementation Sequence (shared theme/nav/ico
 3. A short visual-diff note against the authoritative mockup rendition (board/section + rough coordinates), not a claim of pixel-perfect match unless a real overlay/diff was produced.
 4. Any test that was skipped, weakened, or marked expected-to-fail, with the reason — per the brief's "do not weaken tests to get a passing result" restriction.
 
-## Phase 1-9 status (implementation complete, pre-deploy)
+## Phase 1-9 status (implementation complete) + deploy verification
 
 | Activity | Status | Evidence |
 |---|---|---|
-| Type check (`npx tsc --noEmit`) | **Passed** | Run clean after every phase (1 through 9), including after the Phase 9 mobile-nav/regression pass. |
+| Type check (`npx tsc --noEmit`) | **Passed** | Run clean after every phase (1 through 9), and again after staging the final commit. |
 | Lint | Not Started | Not run this pass. |
-| Build (`npm run build`) | Not Started | Pending — planned as part of the deploy step, not yet run. |
+| Build (`npm run build`) | **Passed** | Production Vinext build completed cleanly; artifact validated ("Worker handlers, D1 migrations, R2, client assets, scheduled jobs, and hosting bindings are aligned"). |
 | Unit / integration tests | Not Started | Pre-existing suite not run; no pre-change baseline was captured (see note below, still applies). |
 | End-to-end workflow tests | Not Started | — |
-| Desktop screenshots (1440/1280/1024) | **Not Started** | No local Postgres/dev server and no staging vendor credentials were available in this environment — see [[VENDOR-RESPONSIVE-VALIDATION]] §5. |
-| Mobile/tablet screenshots (768/390/360) | **Not Started** | Same blocker as above. |
-| Visual comparison against `04_Complete_Reference_Boards` / `05_Mobile_References` | **In Progress (code-level only)** | Every phase's agent read the board images directly and matched field names/labels/columns from them; this is a reviewed-against-the-image comparison, not a rendered-screenshot overlay. Treat as "In Progress," not "Passed," until a live render exists. |
+| Deploy to staging | **Passed** | `wrangler deploy` via the `dhatree` account succeeded; live at `staging.medby.in` (Version ID `45dccff2-6b54-4dbf-a7fb-453f71b66b38`). |
+| Live check — customer homepage (no regression) | **Passed** | Loaded correctly in a fresh browser tab; hero, search, nav, trust strip all intact. |
+| Live check — new footer entry-point link | **Passed** | "Pharmacy Partner Login" link found in the homepage footer, points to `/vendor`. |
+| Live check — customer portal shell (no regression) | **Passed** | `/customer` still renders the original dark-navy grouped sidebar unchanged — confirms the vendor-only CSS modifier scoping did not leak into the customer role. |
+| Live check — vendor login/register screen, desktop | **Passed** | New centered card, green icon badge, mint background all render correctly at `/vendor`. |
+| Live check — vendor login/register screen, mobile (375px) | **Passed** | Renders correctly; one minor cosmetic nit noted below (not a regression). |
+| Live check — authenticated vendor screens (Dashboard, Orders, Product Master, Stock Entry, Purchase Orders, Suppliers, Manufacturers, Reports, Alerts, Profile, Bank Details, Change Password, mobile bottom-tab-bar) | **Not verified live** | Staging has no test-login shortcut (`localTestAuth: false`) and no vendor password was available in this session — these screens are verified only by code-level review against the mockups (component diffs read line-by-line against the reference boards) and `tsc`, not by an actual authenticated render. This is the one remaining gap before full sign-off. |
+| Desktop screenshots (1440/1280/1024) of authenticated screens | **Not Started** | Blocked by the same missing-credentials issue above. |
+| Mobile/tablet screenshots (768/390/360) of authenticated screens | **Not Started** | Same blocker. |
+| Visual comparison against `04_Complete_Reference_Boards` / `05_Mobile_References` | **In Progress (code-level + partial live)** | Every phase's agent read the board images directly and matched field names/labels/columns from them. The pre-login screens are now additionally confirmed live on staging; the signed-in screens remain a code-level comparison only. |
 
-No screenshot evidence exists for any screen at any breakpoint. Every "Visual parity: In Progress" entry in [[VENDOR-SCREEN-PARITY-TRACKER]] reflects careful reading of the mockup images and the real component/CSS code, not a rendered comparison — this is explicitly called out so it is not mistaken for "Passed."
+### Minor cosmetic nit found during live mobile check (not a regression)
+
+On `/vendor` at 375px width, the small shield badge icon next to "LIVE VENDOR ACCESS" renders with an odd gap above the Register/Login toggle — pre-existing `auth-panel.tsx` layout behavior, not something this redesign introduced or was asked to fix. Logged here for awareness, not blocking.
+
+No screenshot evidence exists yet for any **authenticated** vendor screen at any breakpoint — that is the one open item. Every "Visual parity: In Progress" entry in [[VENDOR-SCREEN-PARITY-TRACKER]] for those screens reflects careful reading of the mockup images and the real component/CSS code, not a rendered comparison — this is explicitly called out so it is not mistaken for "Passed." To close this gap, the owner needs to either share a vendor test-account password or confirm staging's `localTestAuth` can be temporarily enabled for a verification pass.
 
 ## Baseline note on existing test coverage
 
