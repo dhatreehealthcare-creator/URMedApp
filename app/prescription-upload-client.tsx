@@ -239,7 +239,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
     const errs: FieldErrors = {};
     if (!vendorId) errs.vendor = "Choose the pharmacy that will review this prescription.";
     if (!pending) {
-      if (eligible.length && vendorId) { router.push("/customer?section=orders"); return; }
+      if (eligible.length && vendorId) { router.push("/checkout"); return; }
       errs.file = "Add a prescription file (JPG, PNG or PDF) to continue.";
     } else {
       if (!details.patientName.trim()) errs.patientName = "Patient name is required.";

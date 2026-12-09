@@ -1,5 +1,7 @@
 "use client";
 
+import { deliveryFeePaiseFor } from "../lib/delivery-fees";
+import { loadCheckoutPrefs } from "../lib/checkout-prefs";
 import { FormEvent, useEffect, useState } from "react";
 import { Banknote, Boxes, CheckCircle2, CreditCard, MapPin, Minus, PackageCheck, Plus, RefreshCw, RotateCcw, Search, ShoppingBag, ShoppingCart, Store, Trash2, Truck } from "lucide-react";
 import { accessToken, authenticatedFetch, getRuntimeConfig, type RuntimeConfig } from "./marketplace-client";
@@ -146,6 +148,8 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
       setCustomerPincode(savedPin);
       setCustomerPinInput(savedPin);
     }
+    const prefs = loadCheckoutPrefs();
+    if (prefs) setDeliveryMethod(prefs.deliveryMethod);
     setCartHydrated(true);
   }, [role]);
 
@@ -433,7 +437,7 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
   };
   const previewSubtotalPaise = checkoutGroup?.estimatedSubtotalPaise ?? 0;
   const previewTaxPaise = checkoutGroup?.estimatedTaxPaise ?? 0;
-  const previewDeliveryPaise = deliveryMethod === "pickup" ? 0 : deliveryMethod === "pharmacy" ? 2500 : 3900;
+  const previewDeliveryPaise = deliveryFeePaiseFor(deliveryMethod);
 
   return <div className="live-marketplace-stack">
     {role === "vendor" && <IntegrationReadiness config={config} />}

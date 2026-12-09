@@ -169,7 +169,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
 
   const buyNow = (item: CatalogItemDto) => {
     // Same cart + checkout workflow: add the line, then open the existing checkout (auth / Rx rules apply there).
-    if (addLine(item, qty)) router.push("/customer?section=orders");
+    if (addLine(item, qty)) router.push("/checkout");
   };
 
   const applyPincode = (e: React.FormEvent) => {

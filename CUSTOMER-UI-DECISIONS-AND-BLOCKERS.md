@@ -119,3 +119,10 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **S7-4 Single-file model** (see Screen 06 S6-2). **No per-event history for customers**: `audit_events` exist but are not exposed to customers; a customer-safe review-history endpoint would be needed for a richer timeline.
 - **S7-5 Refresh:** manual button plus 60 s polling only while status is pending and the tab is visible; no websockets.
 - **Open:** real approved/rejected/clarification paths need a pharmacist test account to verify end to end.
+
+## Screen 08 decisions (2026-12-09)
+- **S8-1 No migration, no new API.** Reuses `/api/customer/addresses`, cart pharmacy location data, `/api/prescriptions`. Added only two small shared libs and moved the existing delivery-fee rule into `lib/delivery-fees.ts` so UI and charge cannot drift.
+- **S8-2 Delivery options = the three existing methods**; Express is not supported. Availability mirrors the existing rules (own-delivery flag, service radius, public pickup point).
+- **S8-3 Step boundary:** this screen ends at "Continue to Payment", which opens the existing payment/place-order step with address + method preselected; no order is created here (no duplicates possible).
+- **S8-4 Rx rule:** Continue is blocked without an unused uploaded/approved prescription for the pharmacy; approval, dispatch rules and prescription selection remain in the existing flow and API.
+- **Gaps for decision:** (a) delivery time slots (needs scheduling model + rider capacity), (b) coupons/offers, (c) per-address recipient name/phone/PIN fields (address contract change), (d) a delivery quote/ETA API, (e) an address delete endpoint, (f) wide-screen 2-column desktop screenshots still to capture.

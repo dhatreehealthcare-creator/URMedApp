@@ -91,3 +91,12 @@ Differences (driven by real data/rules):
 - **Timeline uses only real timestamps**: uploaded (`createdAt`), review start (`reviewStartedAt` when present), decision (`reviewedAt`). The backend labels both `uploaded` and `under_review` as "Under Review"; the step subtitle distinguishes "Waiting for pharmacist" from "In progress".
 - Clarification and rejected show the real pharmacist message/reason; clarification offers the existing replace flow, rejected offers a new upload (the existing workflow has no re-open of a rejected record).
 - Related Order shows order number, status, items and payable amount from `/api/orders`, or a clear "no order linked yet" state.
+
+## Screen 08 — Checkout parity (2026-12-09)
+Matches: breadcrumb (Home > Cart > Checkout), lock icon heading + subtitle, 3-step progress (Delivery active), Delivery Address card with radio cards, Default tag, Edit and Add New Address, Delivery Options cards with fees, Order Summary with View Items and mint payable row, Important/prescription notice, trust row, Back to Cart, Continue to Payment, mobile sticky payable + CTA and Cart-tab nav.
+Differences (driven by real rules):
+- **Delivery options are the three real ones** (Medby Delivery ₹39, Pharmacy Delivery ₹25, Pharmacy Pickup free), not Standard/Express. There is no express delivery and no "1–2 days" estimate in the backend. Options the selected pharmacy cannot offer are shown disabled with the reason.
+- **Preferred Delivery Slot omitted**: no slot capability exists in the backend. **Available Offers omitted**: no coupon/offer support exists. Neither is faked.
+- **Addresses have a label, one free-text address and a map pin** (latitude/longitude) plus a default flag; there is no per-address name, phone or PIN field. The recipient phone shown is the account phone. Add/Edit form therefore uses label, address and map pin (GPS or coordinates), matching the existing address contract.
+- Summary shows "GST (estimated)" and "Estimated Amount" (GST is added on top; final totals are computed by the order API). Delivery charge shown is the same function the order API charges.
+- Trust copy limited to supported statements.

@@ -146,7 +146,7 @@ export function CustomerCartClient() {
     const first = current.filter((l) => l.vendorId === vendorId);
     const rest = current.filter((l) => l.vendorId !== vendorId);
     saveStoredCustomerCart([...first, ...rest]);
-    router.push("/customer?section=orders");
+    router.push("/checkout");
   };
   const goSearch = (q: string) => router.push(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/search");
 

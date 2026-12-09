@@ -23,3 +23,6 @@ tsc clean; eslint 0 errors on changed files; build + artifact validation pass. N
 
 ## Screen 07 (2026-12-09)
 tsc clean; eslint 0 errors on changed files; build + artifact validation pass; unit suite unchanged (same 11 pre-existing failures); `tests/prescription-upload-screen.test.mjs` 3/3. Live checks in CUSTOMER-WORKFLOW-VALIDATION.md.
+
+## Screen 08 (2026-12-09)
+tsc clean; eslint 0 errors; build + artifact validation pass; unit suite 420/432 (same 11 pre-existing failures; +3 new from Screen 06). Order API fee refactor is behaviour-neutral (same 0/2500/3900). Live checks in CUSTOMER-WORKFLOW-VALIDATION.md.

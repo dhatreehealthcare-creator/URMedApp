@@ -1,4 +1,5 @@
 import type { DbClient, DbTransaction } from "../../../db/client";
+import { deliveryFeePaiseFor } from "../../../lib/delivery-fees";
 import { withDomainDb } from "../../../db/runtime";
 import { appendAuditEvent, appendAuditEventInTransaction } from "../../../lib/audit";
 import { errorResponse, requireLocalProfile } from "../../../lib/auth-server";
@@ -618,7 +619,7 @@ export async function POST(request: Request) {
 
             const subtotalPaise = allocatedLines.reduce((sum, line) => sum + line.taxablePaise, 0);
             const taxPaise = allocatedLines.reduce((sum, line) => sum + line.taxPaise, 0);
-            const deliveryFeePaise = deliveryMethod === "pickup" ? 0 : deliveryMethod === "pharmacy" ? 2500 : 3900;
+            const deliveryFeePaise = deliveryFeePaiseFor(deliveryMethod as DeliveryMethod);
             const totalPaise = subtotalPaise + taxPaise + deliveryFeePaise;
             const number = orderNumber();
             const reservationExpiry = paymentMethod === "online" ? reservationExpiresAt() : null;
@@ -1161,7 +1162,7 @@ export async function POST(request: Request) {
 
       const subtotalPaise = allocatedLines.reduce((sum, line) => sum + line.taxablePaise, 0);
       const taxPaise = allocatedLines.reduce((sum, line) => sum + line.taxPaise, 0);
-      const deliveryFeePaise = deliveryMethod === "pickup" ? 0 : deliveryMethod === "pharmacy" ? 2500 : 3900;
+      const deliveryFeePaise = deliveryFeePaiseFor(deliveryMethod as DeliveryMethod);
       const totalPaise = subtotalPaise + taxPaise + deliveryFeePaise;
       const deliveryAddress = customerAddress.address;
       const latitude = customerAddress.latitude;

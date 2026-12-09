@@ -105,3 +105,14 @@ New test: `tests/prescription-upload-screen.test.mjs`. Not validated live: real 
 
 Components: `app/prescription-status-client.tsx`, `app/prescription-status/page.tsx`, `app/prescription-status/[id]/page.tsx`. The Screen 06 success screen now links to the matching status page. No new API or migration (uses `GET /api/prescriptions`, `GET /api/orders`, `GET /api/documents/[id]`).
 Not validated: real approved / rejected / clarification records (needs a pharmacist session; rendered with a browser-only mock), multi-page PDF viewer, 1280/1024/768/360px.
+
+## Screen 08 — Checkout & Delivery Address (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Checkout desktop (`/checkout`) | Passed (real session, pane 800px so single-column layout) | Passed | Wide 2-column layout not screenshotted | **Awaiting approval** | Address select/add/edit, delivery options, summary, Rx notice, Continue to Payment |
+| Checkout mobile (390px) | Passed | Passed | 390 only | **Awaiting approval** | Sticky payable amount + Continue to Payment bar |
+
+Components: `app/checkout-delivery-client.tsx`, `app/checkout/page.tsx`; reusable `ProgressSteps` (Delivery / Payment / Review & Place Order); `lib/delivery-fees.ts` (single source for fees, now used by `app/api/orders/route.ts`, the existing checkout preview and this screen); `lib/checkout-prefs.ts` (address + method carried to the existing payment step). Cart "Proceed to Checkout", detail "Buy Now" and the prescription page's continue now go to `/checkout`.
+Payment, place-order and prescription selection stay in the existing checkout (`/customer?section=orders`): that is Screen 09 and was not redesigned.
+Not validated: 1280/1024/768/360px, pharmacy delivery/pickup selectable states (staging pharmacy offers only Medby Delivery), out-of-radius address, multi-pharmacy cart, a prescription already approved.

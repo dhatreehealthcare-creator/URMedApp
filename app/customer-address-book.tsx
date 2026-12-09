@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, MapPin, Pencil, Plus, Star } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { GeoLocationPicker } from "./geo-location-picker";
+import { loadCheckoutPrefs } from "../lib/checkout-prefs";
 
 export type CustomerCheckoutIdentity = { name: string; email: string; phone: string };
 export type CustomerSavedAddress = {
@@ -43,7 +44,7 @@ export function CustomerAddressBook({
   const applyPayload = (payload: AddressPayload, requestedId?: number) => {
     setAddresses(payload.addresses);
     onIdentity(payload.identity);
-    const nextId = requestedId || selectedId || payload.addresses.find((address) => address.isDefault)?.id || payload.addresses[0]?.id || 0;
+    const nextId = requestedId || selectedId || loadCheckoutPrefs()?.addressId || payload.addresses.find((address) => address.isDefault)?.id || payload.addresses[0]?.id || 0;
     const selected = payload.addresses.find((address) => address.id === nextId) ?? payload.addresses[0] ?? null;
     setSelectedId(selected?.id ?? 0);
     onSelect(selected);
