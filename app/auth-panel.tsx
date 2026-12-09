@@ -260,6 +260,20 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
     finally { setBusy(false); }
   };
 
+  const sendPasswordReset = async () => {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      if (!email.trim()) throw new Error("Enter your account email first, then request a reset link");
+      const client = await getAuthClient();
+      if (!client) throw new Error("Authentication keys are not connected yet");
+      const redirectTo = role === "customer" ? customerVerificationReturnUrl(window.location.origin) : window.location.origin;
+      const { error: resetError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+      if (resetError) throw resetError;
+      setMessage("If an account exists for that email, a password reset link has been sent.");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The password reset email could not be sent"); }
+    finally { setBusy(false); }
+  };
+
   const sendOtp = async () => {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -366,6 +380,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
         <label className="portal-field"><span>Email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
         <label className="portal-field"><span>Password *</span><input autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
         {mode === "register" && role === "customer" && <label className="portal-field"><span>Confirm password *</span><input autoComplete="new-password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>}
+        {isCustomer && mode === "login" && <button className="portal-link-button auth-forgot-password" disabled={busy} onClick={() => void sendPasswordReset()} type="button">Forgot Password?</button>}
         <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "register" ? (isCustomer ? "Register" : "Register and verify email") : "Sign in securely"}</button>
       </form> : <div className="portal-form-grid one">
         <label className="portal-field"><span>Indian mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} value={phone} /></div></label>

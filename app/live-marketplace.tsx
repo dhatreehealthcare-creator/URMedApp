@@ -537,7 +537,13 @@ export function LiveMarketplace({ role, reorderRequest = null, onReorderPrepared
             </div>
           </div>
         ) : <div className="checkout-steps">
-        <div className="checkout-progress"><span className="checkout-progress-step done"><CheckCircle2 size={14} /> Cart</span><span className="checkout-progress-step active">Address</span><span className="checkout-progress-step">Delivery</span><span className="checkout-progress-step">Payment</span></div>
+        <div className="checkout-progress">
+          <span className="checkout-progress-step done"><CheckCircle2 size={14} /> Cart</span>
+          <span className={customerAddressId ? "checkout-progress-step done" : "checkout-progress-step active"}>{customerAddressId ? <CheckCircle2 size={14} /> : null} Address</span>
+          <span className={customerAddressId ? (selectedDeliveryOptionAvailable ? "checkout-progress-step done" : "checkout-progress-step active") : "checkout-progress-step"}>{customerAddressId && selectedDeliveryOptionAvailable ? <CheckCircle2 size={14} /> : null} Delivery</span>
+          <span className={customerAddressId && selectedDeliveryOptionAvailable ? "checkout-progress-step active" : "checkout-progress-step"}>Payment</span>
+          <span className="checkout-progress-step">Review</span>
+        </div>
         {checkoutGroup?.requiresPrescription && <PrescriptionCenter onSelect={(id) => setPrescriptionByVendor((current) => ({ ...current, [checkoutGroup.vendorId]: id }))} role="customer" selectedId={prescriptionByVendor[checkoutGroup.vendorId] ?? 0} vendorId={checkoutGroup.vendorId} />}
         <div className="checkout-step">
           <div className="checkout-step-head"><span className="checkout-step-num">1</span><h3>Address</h3></div>

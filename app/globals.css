@@ -502,6 +502,7 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .otp-box:focus { outline: 2px solid var(--brand-green, #087F5B); outline-offset: 1px; }
 .portal-link-button { background: none; border: none; padding: 6px 0; color: var(--teal, #087F5B); font-weight: 750; font-size: 10px; text-align: left; cursor: pointer; }
 .portal-link-button:disabled { opacity: .55; cursor: default; }
+.auth-forgot-password { justify-self: end; margin-top: -8px; }
 .auth-success-panel { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 44px 32px 50px; }
 .auth-success-icon { color: var(--brand-green, #087F5B); }
 .auth-success-panel h2 { margin: 0; font-size: 19px; color: var(--brand-navy, #102A43); }
