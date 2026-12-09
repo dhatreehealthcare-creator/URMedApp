@@ -1,16 +1,5 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
-
-const manrope = Inter({
-  variable: "--font-manrope",
-  subsets: ["latin"],
-});
-
-const jakarta = Inter({
-  variable: "--font-jakarta",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "Medby Pharmacy & Medicine Delivery",
@@ -28,7 +17,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${manrope.variable} ${jakarta.variable}`}>{children}</body>
+      <body>{children}</body>
     </html>
   );
 }
