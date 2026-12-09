@@ -23,10 +23,10 @@ test("vendor and customer account routes stay inside their own role", () => {
     signOut: "/vendor/sign-out",
     postLogin: "/vendor/registration/status",
   });
-  assert.equal(accountAccessPaths("customer").postLogin, "/customer");
+  assert.equal(accountAccessPaths("customer").postLogin, "/");
   assert.equal(postLoginPath("vendor", { role: "vendor", status: "active", emailVerified: true }), "/vendor/registration/status");
   assert.equal(postLoginPath("vendor", { role: "vendor", status: "active", emailVerified: true, vendorAccessStatus: "operational" }), "/vendor");
-  assert.equal(postLoginPath("customer", { role: "customer", status: "active", emailVerified: true }), "/customer");
+  assert.equal(postLoginPath("customer", { role: "customer", status: "active", emailVerified: true }), "/");
   assert.equal(postLoginPath("vendor", { role: "customer", status: "active", emailVerified: true }), null);
   assert.equal(postLoginPath("vendor", { role: "vendor", status: "inactive", emailVerified: true }), null);
   assert.equal(postLoginPath("vendor", { role: "vendor", status: "active", emailVerified: false }), "/vendor/verification-pending");

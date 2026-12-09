@@ -21,7 +21,7 @@ export function accountAccessPaths(role: PublicAccountRole) {
     forgotPassword: `${root}/forgot-password`,
     resetPassword: `${root}/reset-password`,
     signOut: `${root}/sign-out`,
-    postLogin: role === "vendor" ? `${root}/registration/status` : root,
+    postLogin: role === "vendor" ? `${root}/registration/status` : "/",
   } as const;
 }
 

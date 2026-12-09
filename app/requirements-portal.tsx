@@ -35,6 +35,7 @@ import { AuthPanel } from "./auth-panel";
 import { CustomerAddressBook } from "./customer-address-book";
 import type { WorkspaceProfile } from "../lib/role-access";
 import { BrandLogo } from "./brand-logo";
+import { CustomerAccountShell } from "./customer-account-shell";
 import { VendorSetup } from "./vendor-setup";
 import { VendorOrderQueue } from "./vendor-order-queue";
 import { VendorPublicLocation } from "./vendor-public-location";
@@ -136,7 +137,7 @@ function ReportsView() {
 function CustomerPortal({ section, guestMode = false, onProfileChange }: { section: CustomerSection; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
   if (section === "account") {
     if (guestMode) {
-      return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Login or create an account</h2><p>Sign in to save addresses, track orders, and get refill reminders. Your cart stays exactly as it is.</p></div><ShieldCheck size={22} /></div><AuthPanel onProfileChange={onProfileChange} role="customer" /></section></div>;
+      return <div className="portal-stack cs-guest"><AuthPanel onProfileChange={onProfileChange} role="customer" /></div>;
     }
     return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You&apos;re signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
   }
@@ -301,6 +302,30 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   const customerDisplayName = guestMode ? "Guest" : vendorName ?? "Customer";
   const customerInitials = customerDisplayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "U";
 
+  if (isCustomer) {
+    const customerTitles: Record<CustomerSection, [string, string]> = {
+      account: [guestMode ? "Sign in or create an account" : "My Account", guestMode ? "Save addresses, track orders and get refill reminders. Your cart stays exactly as it is." : "Your profile, orders and saved details, private to this account."],
+      history: ["My Purchases", "Track orders, view past purchases and reorder in a tap."],
+      addresses: ["My Addresses", "Manage the delivery addresses used at checkout."],
+      reminders: ["Pill Reminders", "Never miss a dose or a refill."],
+      changePassword: ["Change Password", "Keep your account secure."],
+      orders: ["Place an order", "Search a pharmacy and order."],
+      prescriptions: ["Prescriptions", "Upload and track your prescriptions."],
+    };
+    const [pageTitle, pageSubtitle] = customerTitles[customerSection];
+    const navIcons = { account: <UserRound size={19} />, history: <History size={19} />, addresses: <MapPin size={19} />, reminders: <BellRing size={19} />, changePassword: <LockKeyhole size={19} /> } as const;
+    return <CustomerAccountShell
+      active={customerSection}
+      displayName={customerDisplayName}
+      guestMode={guestMode}
+      items={customerFlatNav.map((item) => ({ key: item.section, label: item.label, hint: "", icon: navIcons[item.section as keyof typeof navIcons] }))}
+      onSelect={(key) => setCustomerSection(key as CustomerSection)}
+      onSignOut={onSignOut}
+      subtitle={pageSubtitle}
+      title={pageTitle}
+    >{content}</CustomerAccountShell>;
+  }
+
   return <main className="requirements-shell">
     <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : isCustomer ? "requirements-sidebar customer-sidebar" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
       <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={darkSidebar} /></button>
@@ -323,7 +348,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
           {!isCustomer && <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>}
           <span className="vendor-main-header-spacer" />
           <button aria-label="Notifications" type="button"><BellRing size={18} /></button>
-          {role === "customer" && guestMode ? (
+          {isCustomer && guestMode ? (
             <button className="guest-login-link" onClick={() => setCustomerSection("account")} type="button"><UserRound size={16} /> Login / Sign up</button>
           ) : (
             <button aria-label="Sign out" className="vendor-main-header-avatar" onClick={onSignOut} type="button"><UserRound size={18} /></button>

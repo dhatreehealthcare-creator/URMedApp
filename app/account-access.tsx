@@ -19,6 +19,7 @@ import { customerVerificationReturnUrl } from "../lib/customer-registration";
 import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
 import type { WorkspaceProfile } from "../lib/role-access";
 import { getAuthClient } from "./marketplace-client";
+import { BrandLogo } from "./brand-logo";
 
 type Notice = { tone: "success" | "error"; message: string } | null;
 
@@ -192,6 +193,73 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
         : mode === "reset-password" ? "Set a new password"
           : "Signed out";
   const Icon = mode === "login" ? LogIn : mode === "verification-pending" ? MailCheck : mode === "sign-out" ? LogOut : KeyRound;
+
+  if (role === "customer") {
+    const heading = mode === "login" ? "Welcome back"
+      : mode === "verification-pending" ? "Verify your email"
+        : mode === "forgot-password" ? "Forgot your password?"
+          : mode === "reset-password" ? "Set a new password"
+            : "You have been signed out";
+    const lead = mode === "login" ? "Sign in to order medicines, track deliveries and manage your prescriptions."
+      : mode === "verification-pending" ? "Enter the email you registered with and we will send the verification link again."
+        : mode === "forgot-password" ? "Enter your account email and we will send you a link to reset your password."
+          : mode === "reset-password" ? "Choose a strong password you have not used before."
+            : busy ? "Signing you out…" : signedOut ? "You have been signed out on this device." : "Sign-out finished.";
+    return <main className="ca-page">
+      <header className="ca-top">
+        <Link aria-label="Medby home" className="ca-logo" href="/"><BrandLogo /></Link>
+        <Link className="ca-home" href="/"><ArrowLeft size={16} /> Back to store</Link>
+      </header>
+      <section className="ca-shell">
+        <aside className="ca-side" aria-hidden="true">
+          <h2>Your neighbourhood pharmacy, online</h2>
+          <ul>
+            <li><ShieldCheck size={18} /> Genuine medicines from verified pharmacies</li>
+            <li><MailCheck size={18} /> Upload prescriptions securely</li>
+            <li><KeyRound size={18} /> Pickup or home delivery</li>
+          </ul>
+        </aside>
+        <div className="ca-card">
+          <span className="ca-icon"><Icon size={26} /></span>
+          <h1>{heading}</h1>
+          <p className="ca-lead">{lead}</p>
+          {notice && <div className={`ca-notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</div>}
+
+          {mode === "login" && <form className="ca-form" onSubmit={submitLogin}>
+            <label><span>Email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
+            <label><span>Password</span><input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} placeholder="Your password" required type="password" value={password} /></label>
+            <Link className="ca-forgot" href={paths.forgotPassword}>Forgot password?</Link>
+            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Signing in…" : "Sign in"}</button>
+          </form>}
+
+          {mode === "verification-pending" && <form className="ca-form" onSubmit={resendVerification}>
+            <label><span>Registered email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
+            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Sending…" : "Resend verification email"}</button>
+          </form>}
+
+          {mode === "forgot-password" && <form className="ca-form" onSubmit={requestRecovery}>
+            <label><span>Account email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
+            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Sending…" : "Send reset link"}</button>
+          </form>}
+
+          {mode === "reset-password" && recoveryReady && <form className="ca-form" onSubmit={resetPassword}>
+            <label><span>New password</span><input autoComplete="new-password" minLength={12} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /><small>At least 12 characters with upper and lower case, a number and a symbol.</small></label>
+            <label><span>Confirm new password</span><input autoComplete="new-password" minLength={12} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>
+            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Saving…" : "Change password"}</button>
+          </form>}
+
+          {mode === "reset-password" && busy && <p className="ca-hint">Checking your reset link…</p>}
+          {mode === "sign-out" && !busy && <Link className="ca-primary ca-linkbtn" href={paths.login}>Sign in again</Link>}
+
+          <div className="ca-links">
+            {mode === "login" && <><span>New to Medby? <Link href="/customer">Create an account</Link></span><Link href={paths.verificationPending}>Did not get the verification email?</Link></>}
+            {(mode === "forgot-password" || mode === "verification-pending" || mode === "reset-password") && <Link href={paths.login}>Back to sign in</Link>}
+            {mode === "forgot-password" && <Link href={paths.verificationPending}>Did not get the verification email?</Link>}
+          </div>
+        </div>
+      </section>
+    </main>;
+  }
 
   return <main className="vendor-milestone-page">
     <section className="vendor-milestone-shell">
