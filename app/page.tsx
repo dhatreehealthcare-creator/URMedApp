@@ -195,10 +195,8 @@ export default function Home() {
   }, []);
 
   const selectMedicineSearch = (nextQuery: string) => {
-    setQuery(nextQuery);
-    setCatalogPage(1);
     setShowSuggestions(false);
-    document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
+    router.push(nextQuery.trim() ? `/search?q=${encodeURIComponent(nextQuery.trim())}` : "/search");
   };
 
   useEffect(() => {
@@ -399,7 +397,7 @@ export default function Home() {
         deliveryLabel={activePincode ? `PIN ${activePincode}` : undefined}
         onDeliveryClick={() => setLocationOpen((current) => !current)}
         onSearchQueryChange={(value) => { setQuery(value); setCatalogPage(1); }}
-        onSearchSubmit={() => document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" })}
+        onSearchSubmit={() => selectMedicineSearch(query)}
         onSelectCategory={(label) => selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}
         onSignOut={() => { void getAuthClient().then((client) => client?.auth.signOut()); }}
         searchQuery={query}
@@ -482,16 +480,14 @@ export default function Home() {
                     setShowSuggestions(true);
                   }}
                   onFocus={() => setShowSuggestions(true)}
+                  onKeyDown={(event) => { if (event.key === "Enter") selectMedicineSearch(query); }}
                   placeholder="Search for medicines, brands, or health products..."
                   role="combobox"
                   value={query}
                 />
                 <button
                   aria-label="Search"
-                  onClick={() => {
-                    setShowSuggestions(false);
-                    document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" });
-                  }}
+                  onClick={() => selectMedicineSearch(query)}
                   type="button"
                 >
                   <Search size={20} />
@@ -624,7 +620,7 @@ export default function Home() {
       <section className="content-section mb-popular" aria-labelledby="popular-title">
         <div className="mb-sec-head">
           <h2 id="popular-title">Popular Categories</h2>
-          <a href="#medicines" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>View All <ArrowRight size={14} /></a>
+          <a href="/search" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>View All <ArrowRight size={14} /></a>
         </div>
         <div className="mb-popular-row">
           {POPULAR_CATEGORIES.map(({ name, query: q, icon: Icon, tone }) => (
@@ -638,7 +634,7 @@ export default function Home() {
               <small>{name}</small>
             </a>
           ))}
-          <a className="mb-pop" href="#medicines" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>
+          <a className="mb-pop" href="/search" onClick={(event) => { event.preventDefault(); selectMedicineSearch(""); }}>
             <span className="mb-pop-icon more"><LayoutGrid size={28} strokeWidth={1.5} /></span>
             <small>More</small>
           </a>
@@ -653,7 +649,7 @@ export default function Home() {
           </h2>
           {searchingRecoveredCatalogue
             ? <Link href="/customer?section=prescriptions"><CloudUpload size={16} /> Upload a prescription instead</Link>
-            : <a href="#medicines" onClick={(event) => { event.preventDefault(); setCatalogPage(1); document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" }); }}>See All Medicines <ArrowRight size={14} /></a>}
+            : <Link href="/search">See All Medicines <ArrowRight size={14} /></Link>}
         </div>
         {catalogLoading && <div className="catalogue-state" role="status"><span className="catalogue-loader" /> Searching the live medicine catalogue…</div>}
         {catalogError && <div className="catalogue-state error" role="alert">{catalogError}</div>}
@@ -772,7 +768,7 @@ export default function Home() {
 
       <nav className="mb-bottom-nav" aria-label="Primary">
         <a className="on" href="#top"><HomeIcon size={22} /><span>Home</span></a>
-        <a href="#medicines" onClick={(event) => { event.preventDefault(); document.querySelector("#medicines")?.scrollIntoView({ behavior: "smooth" }); }}><Search size={22} /><span>Search</span></a>
+        <Link href="/search"><Search size={22} /><span>Search</span></Link>
         <Link href="/customer?section=prescriptions"><CloudUpload size={22} /><span>Upload Rx</span></Link>
         <Link href="/customer?section=history"><ClipboardList size={22} /><span>Orders</span></Link>
         <Link href="/customer"><UserRound size={22} /><span>Account</span></Link>

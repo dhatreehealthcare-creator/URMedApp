@@ -70,3 +70,11 @@ The mockups show a customer-specific left sidebar: avatar/name header, then "My 
 - **Forgot/reset password**: fully real, working, dedicated routes already exist (`app/customer/forgot-password`, `app/customer/reset-password`). Pure visual-parity work, no business-logic question.
 - **Design tokens**: `#087F5B` / `#102A43` / `#E8F5EF` / `#F6F9F8` / `#FFFFFF` / `#D97706` are already the live `:root` tokens in `app/globals.css` (applied in the prior customer retokening session) — reuse, do not reintroduce.
 - **Vendor/Admin portals**: out of scope; confirmed untouched by this audit (no files under vendor/admin-specific paths were modified — this pass is read-only).
+
+## Screen 02 decisions (2026-12-09)
+- **S2-1 No migration, no new tables.** Existing `products`, `dosage_forms`, `manufacturers`, `pharmacy_inventory` data already carries dosage form, manufacturer, Rx flag, price, stock.
+- **S2-2 Refinement is post-ranking, bounded.** The relevance search is untouched. When filters/sort/facets are requested, `/api/catalog` takes the top 200 relevance-ranked matches (4 x 50), then filters, sorts, counts facets and paginates them. Facet counts and totals are therefore over those top 200 (UI shows a note when truncated). Default (no refine) behaviour of the API is unchanged and the homepage still works.
+- **S2-3 Sort options offered:** Relevance, Price low/high, Discount, Name A-Z — only those computable from real data. Unpriced (reference-only) items sort last for price-ascending.
+- **S2-4 Ratings / Bestseller omitted** (no data), per brief.
+- **Blocker:** catalogue images absent in staging data; pagination can't be exercised with 7 products.
+- **Open question:** if full-catalogue (not top-200) filtering is required at scale, filters should move into the SQL in `lib/customer-catalog.ts` (needs approval; both Postgres and D1 branches).

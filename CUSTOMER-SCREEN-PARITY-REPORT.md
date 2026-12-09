@@ -29,3 +29,14 @@ Gap audit comparing the three new customer mockup boards (shopping/registration 
 - **Cosmetic only (safe, straightforward)**: homepage, product details, cart, login form fields, forgot/reset password, payment step fields, purchase-history table/cards, address book fields.
 - **Structural but UI-only (safe to rebuild, no backend risk)**: OTP 6-box input + resend timer, prescription upload drop-zone visual, registration success screen, checkout step count/grouping (as long as the real field set and validation order are preserved), splitting delivery/payment into separate step cards.
 - **Structural with a real backend/business-rule constraint (requires a documented decision, not guessing)**: registration step ORDER (email-first vs phone-first), delivery method count (3 real options vs mockup's 2), pill reminders (auto-generated refill system vs mockup's manual CRUD), and the account sidebar shell (shared with vendor portal).
+
+## Screen 02 — Search & Results parity (2026-12-09)
+
+Matches mockup: breadcrumb (home icon > Search Results), "Search Results for “term” (N products found)" with backend total, 228px filter card (Category, Brand, Price Range dual slider, Availability, Prescription, Clear All, collapsible), sort select, grid/list toggle, 4-column card grid, round numeric pager with ellipsis, mobile list rows with "Add", Filters/Sort/view row, bottom nav.
+
+Remaining differences:
+- Product images: staging catalogue has no image URLs, so a pill-icon placeholder shows instead of pack shots (cards render `imageUrl` when present).
+- No star ratings and no "Bestseller" badge: no such data exists, intentionally omitted.
+- "Category" facet = dosage form (Tablet/Syrup...), "Brand" facet = manufacturer; real fields, mockup shows brand names such as Crocin.
+- Header search button is still the text "Search" button shared with Screen 01 (mockup shows icon only).
+- Product info line shows pack only; strength is part of product name in current data.

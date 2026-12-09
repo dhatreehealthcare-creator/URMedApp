@@ -44,3 +44,13 @@ Status values: `Not Started` / `In Progress` / `Passed` / `Failed` / `Blocked`.
 ## Known, pre-existing (not introduced by this pass), out of scope
 
 - The guest "My delivery timeline" panel on the Shop Medicines screen displays shared DEMO-STG order data — this predates this session and is unrelated to the current redesign; not investigated further as it's outside this UI assignment's scope.
+
+## Screen 02 — Medicine Search & Results (2026-12-09)
+
+| Screen | Visual parity | Functional parity | Responsive parity | Status | Notes |
+|---|---|---|---|---|---|
+| Search & Results desktop (`/search`) | Passed (staging screenshots, 1440 layout) | Passed | 1440 + narrow-pane only | **Awaiting approval** | Filters, sort, grid/list, chips, no-results, error+retry, Add to Cart verified live on staging |
+| Search & Results mobile (390px) | Passed | Passed | 390 only | **Awaiting approval** | List rows, Filters bottom-sheet drawer, sort, bottom nav; no horizontal overflow |
+
+Components: `app/search/page.tsx` (page, filter panel, drawer, cards, pager), `lib/catalog-refine.ts` (filter/sort/facets), refine branch in `app/api/catalog/route.ts`. Homepage search, category tiles, Popular Categories and "See All Medicines" now route to `/search`.
+Not yet validated: 1280/1024/768/360px matrix; pagination UI against live data (staging has only 7 products, page size 12 -> pager hidden).

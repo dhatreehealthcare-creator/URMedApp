@@ -1,0 +1,8 @@
+# Customer test results
+
+## Screen 02 (2026-12-09)
+- `tests/catalog-refine.test.mjs`: 5/5 pass (parse, AND filters, price range, stable sorting, facet counts).
+- Full `node --test tests/*.test.mjs`: 429 tests, 417 pass, 11 fail, identical before and after this screen. Failures are pre-existing source-text/contract tests (e.g. looking for `location-control` and checkout copy in the old homepage, free-staging migration set, local PostgreSQL sales matrix needing a local DB, vendor/admin route-gate checks). Not caused by Screen 02; not fixed here.
+- `tsc --noEmit` clean; eslint clean on new files (one `<img>` warning, intentional).
+- `npm run build` + artifact validation pass.
+- Local PostgreSQL is not reachable in this environment, so live behaviour was verified on staging (D1 path).
