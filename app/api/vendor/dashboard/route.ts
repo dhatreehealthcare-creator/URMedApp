@@ -20,7 +20,11 @@ type KpiRow = {
   totalProducts: number;
   nearExpiry: number;
   zeroStock: number;
+  yesterdaysOrders: number;
+  yesterdaysRevenuePaise: number;
 };
+type ExpiryAlertRow = { id: number; productName: string; batchNumber: string; expiryDate: string; quantity: number };
+const ALLOWED_DAYS = [7, 14, 30];
 
 type DailyTrendRow = { day: string; revenuePaise: number };
 type WeeklyOrdersRow = { day: string; onlineCount: number; offlineCount: number };
@@ -32,16 +36,20 @@ type RecentOrderRow = {
   totalPaise: number;
   orderStatus: string;
   prescriptionStatus: string;
+  orderType: string;
 };
 
 export async function GET(request: Request) {
   try {
     const { vendorId } = await requireVendorPermission(request, "reports.read");
     const pgUrl = resolveDomainPgConnectionString();
+    const requestedDays = Number(new URL(request.url).searchParams.get("days") ?? 7);
+    const days = ALLOWED_DAYS.includes(requestedDays) ? requestedDays : 7;
+    const back = days - 1;
 
     if (pgUrl) {
       const payload = await withPgClient(pgUrl, async (pgDb) => {
-        const [kpis, dailyTrend, weeklyOrders, recentOrders] = await Promise.all([
+        const [kpis, dailyTrend, weeklyOrders, recentOrders, expiryAlerts, store] = await Promise.all([
           pgDb.queryOne<KpiRow>(
             `SELECT
               (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online'
@@ -49,6 +57,11 @@ export async function GET(request: Request) {
               (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = $1
                 AND (created_at AT TIME ZONE 'UTC')::date = (NOW() AT TIME ZONE 'UTC')::date
                 AND order_status <> 'cancelled') AS "todaysRevenuePaise",
+              (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online'
+                AND (created_at AT TIME ZONE 'UTC')::date = (NOW() AT TIME ZONE 'UTC')::date - 1) AS "yesterdaysOrders",
+              (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = $1
+                AND (created_at AT TIME ZONE 'UTC')::date = (NOW() AT TIME ZONE 'UTC')::date - 1
+                AND order_status <> 'cancelled') AS "yesterdaysRevenuePaise",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity > 0) AS "inventoryItems",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity > 0 AND quantity <= reorder_level) AS "lowStockAlerts",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE
@@ -66,7 +79,7 @@ export async function GET(request: Request) {
           ),
           pgDb.query<DailyTrendRow>(
             `SELECT TO_CHAR(d.day, 'Dy') AS "day", COALESCE(SUM(o.total_paise), 0) AS "revenuePaise"
-            FROM generate_series((NOW() AT TIME ZONE 'UTC')::date - 6, (NOW() AT TIME ZONE 'UTC')::date, '1 day'::interval) AS d(day)
+            FROM generate_series((NOW() AT TIME ZONE 'UTC')::date - ${back}, (NOW() AT TIME ZONE 'UTC')::date, '1 day'::interval) AS d(day)
             LEFT JOIN orders o ON o.vendor_id = $1 AND (o.created_at AT TIME ZONE 'UTC')::date = d.day AND o.order_status <> 'cancelled'
             GROUP BY d.day ORDER BY d.day ASC`,
             [vendorId],
@@ -75,7 +88,7 @@ export async function GET(request: Request) {
             `SELECT TO_CHAR(d.day, 'Dy') AS "day",
               COALESCE(SUM(CASE WHEN o.order_type = 'online' THEN 1 ELSE 0 END), 0) AS "onlineCount",
               COALESCE(SUM(CASE WHEN o.order_type <> 'online' THEN 1 ELSE 0 END), 0) AS "offlineCount"
-            FROM generate_series((NOW() AT TIME ZONE 'UTC')::date - 6, (NOW() AT TIME ZONE 'UTC')::date, '1 day'::interval) AS d(day)
+            FROM generate_series((NOW() AT TIME ZONE 'UTC')::date - ${back}, (NOW() AT TIME ZONE 'UTC')::date, '1 day'::interval) AS d(day)
             LEFT JOIN orders o ON o.vendor_id = $1 AND (o.created_at AT TIME ZONE 'UTC')::date = d.day AND o.order_status <> 'cancelled'
             GROUP BY d.day ORDER BY d.day ASC`,
             [vendorId],
@@ -83,23 +96,37 @@ export async function GET(request: Request) {
           pgDb.query<RecentOrderRow>(
             `SELECT o.id, o.order_number AS "orderNumber", o.customer_name AS "customerName",
               COALESCE((SELECT string_agg(item.product_name, ', ' ORDER BY item.id) FROM order_items item WHERE item.order_id = o.id), '') AS "itemPreview",
-              o.total_paise AS "totalPaise", o.order_status AS "orderStatus", o.prescription_status AS "prescriptionStatus"
-            FROM orders o WHERE o.vendor_id = $1 AND o.order_type = 'online'
+              o.total_paise AS "totalPaise", o.order_status AS "orderStatus", o.prescription_status AS "prescriptionStatus", o.order_type AS "orderType"
+            FROM orders o WHERE o.vendor_id = $1
             ORDER BY o.created_at DESC LIMIT 8`,
             [vendorId],
           ),
+          pgDb.query<ExpiryAlertRow>(
+            `SELECT i.id, p.name AS "productName", i.batch_number AS "batchNumber", i.expiry_date::text AS "expiryDate", i.quantity
+            FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
+            WHERE i.vendor_id = $1 AND i.active = TRUE AND i.quantity > 0 AND i.expiry_date IS NOT NULL
+              AND i.expiry_date >= (NOW() AT TIME ZONE 'UTC')::date AND i.expiry_date < ((NOW() AT TIME ZONE 'UTC')::date + INTERVAL '90 days')
+            ORDER BY i.expiry_date ASC, i.id ASC LIMIT 5`,
+            [vendorId],
+          ),
+          pgDb.queryOne<{ businessName: string; address: string }>(
+            `SELECT business_name AS "businessName", address FROM vendors WHERE id = $1`,
+            [vendorId],
+          ),
         ]);
-        return { kpis, dailyTrend: dailyTrend.rows, weeklyOrders: weeklyOrders.rows, recentOrders: recentOrders.rows };
+        return { kpis, dailyTrend: dailyTrend.rows, weeklyOrders: weeklyOrders.rows, recentOrders: recentOrders.rows, expiryAlerts: expiryAlerts.rows, store: store ?? null, days };
       });
       return Response.json(payload, { headers: privateResponseHeaders });
     }
 
     const db = getD1();
-    const [kpis, dailyTrendResult, weeklyOrdersResult, recentOrdersResult] = await Promise.all([
+    const [kpis, dailyTrendResult, weeklyOrdersResult, recentOrdersResult, expiryResult, storeRow] = await Promise.all([
       db.prepare(
         `SELECT
           (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND date(created_at) = date('now')) AS todaysOrders,
           (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = ? AND date(created_at) = date('now') AND order_status <> 'cancelled') AS todaysRevenuePaise,
+          (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND date(created_at) = date('now', '-1 day')) AS yesterdaysOrders,
+          (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = ? AND date(created_at) = date('now', '-1 day') AND order_status <> 'cancelled') AS yesterdaysRevenuePaise,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity > 0) AS inventoryItems,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity > 0 AND quantity <= reorder_level) AS lowStockAlerts,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL AND date(expiry_date) < date('now')) AS expiredProducts,
@@ -112,11 +139,11 @@ export async function GET(request: Request) {
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL
             AND date(expiry_date) >= date('now') AND date(expiry_date) < date('now', '+90 days')) AS nearExpiry,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity = 0) AS zeroStock`,
-      ).bind(vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId).first<KpiRow>(),
+      ).bind(vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId).first<KpiRow>(),
       db.prepare(
         `WITH RECURSIVE days(day, n) AS (
-          SELECT date('now', '-6 days'), 0
-          UNION ALL SELECT date(day, '+1 day'), n + 1 FROM days WHERE n < 6
+          SELECT date('now', '-${back} days'), 0
+          UNION ALL SELECT date(day, '+1 day'), n + 1 FROM days WHERE n < ${back}
         )
         SELECT strftime('%w', days.day) AS dow, days.day AS day,
           COALESCE(SUM(o.total_paise), 0) AS revenuePaise
@@ -125,8 +152,8 @@ export async function GET(request: Request) {
       ).bind(vendorId).all<{ day: string; revenuePaise: number }>(),
       db.prepare(
         `WITH RECURSIVE days(day, n) AS (
-          SELECT date('now', '-6 days'), 0
-          UNION ALL SELECT date(day, '+1 day'), n + 1 FROM days WHERE n < 6
+          SELECT date('now', '-${back} days'), 0
+          UNION ALL SELECT date(day, '+1 day'), n + 1 FROM days WHERE n < ${back}
         )
         SELECT days.day AS day,
           COALESCE(SUM(CASE WHEN o.order_type = 'online' THEN 1 ELSE 0 END), 0) AS onlineCount,
@@ -137,10 +164,18 @@ export async function GET(request: Request) {
       db.prepare(
         `SELECT o.id, o.order_number AS orderNumber, o.customer_name AS customerName,
           (SELECT group_concat(item.product_name, ', ') FROM order_items item WHERE item.order_id = o.id) AS itemPreview,
-          o.total_paise AS totalPaise, o.order_status AS orderStatus, o.prescription_status AS prescriptionStatus
-        FROM orders o WHERE o.vendor_id = ? AND o.order_type = 'online'
+          o.total_paise AS totalPaise, o.order_status AS orderStatus, o.prescription_status AS prescriptionStatus, o.order_type AS orderType
+        FROM orders o WHERE o.vendor_id = ?
         ORDER BY o.created_at DESC LIMIT 8`,
       ).bind(vendorId).all<RecentOrderRow>(),
+      db.prepare(
+        `SELECT i.id, p.name AS productName, i.batch_number AS batchNumber, i.expiry_date AS expiryDate, i.quantity
+        FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
+        WHERE i.vendor_id = ? AND i.active = 1 AND i.quantity > 0 AND i.expiry_date IS NOT NULL
+          AND date(i.expiry_date) >= date('now') AND date(i.expiry_date) < date('now', '+90 days')
+        ORDER BY i.expiry_date ASC, i.id ASC LIMIT 5`,
+      ).bind(vendorId).all<ExpiryAlertRow>(),
+      db.prepare(`SELECT business_name AS businessName, address FROM vendors WHERE id = ?`).bind(vendorId).first<{ businessName: string; address: string }>(),
     ]);
 
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -151,6 +186,9 @@ export async function GET(request: Request) {
       dailyTrend: dailyTrendResult.results.map((row) => ({ day: toDayLabel(row.day), revenuePaise: row.revenuePaise })),
       weeklyOrders: weeklyOrdersResult.results.map((row) => ({ day: toDayLabel(row.day), onlineCount: row.onlineCount, offlineCount: row.offlineCount })),
       recentOrders: recentOrdersResult.results.map((row) => ({ ...row, itemPreview: row.itemPreview ?? "" })),
+      expiryAlerts: expiryResult.results,
+      store: storeRow ?? null,
+      days,
     }, { headers: privateResponseHeaders });
   } catch (error) {
     return errorResponse(error);

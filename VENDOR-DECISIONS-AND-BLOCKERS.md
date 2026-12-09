@@ -151,3 +151,12 @@ Grepped the whole `app/` tree for every identifier removed across Phases 1-8 (`v
 ## Standing instruction for Phase 3 onward
 
 The user has reinforced that `04_Complete_Reference_Boards\01_Complete_Vendor_Module_Workflow_Board.png` is a **field-level spec**, not a rough layout guide. For every remaining phase (Orders, Product Master, Purchase Orders, Suppliers, Stock Entry, Reports, Profile & Bank Details), match the board's exact field names, exact table columns, and exact workflow button labels — e.g. the Orders screen's tab set (All/Online Orders/Offline Sales → Prescription Review/Approved/Rejected/Packed/Out for Delivery), the Order Details drawer's exact tabs (Order Details/Prescription/Activity) and action labels ("Approve Prescription" / "Reject" / "Request Clear Prescription"), and the Add Product drawer's exact field set (Product Category, Drug Name, Trade Name, Product Information, Alternate Products, Dosage Unit, Purchase Price per Unit, Sale Price per Unit, Batch No, Prescription Mandatory Yes/No, GST, Manufacturer). Treat label/column/field mismatches against that board as parity bugs, not stylistic liberties — verify against real backend fields per [[VENDOR-WORKFLOW-VALIDATION]] before wiring, but match the board's naming once a real field is confirmed to correspond.
+
+## Vendor Screen 01 – Dashboard (2026-12-10)
+- **Blocker V01-B1**: real-data verification pending. The local test vendor needs `URMED_LOCAL_FIXTURE_PASSWORD` from `.dev.vars` (reading it was blocked in the session) and staging data APIs were returning 500. Local Postgres (Docker) is running and seeded.
+- **Decision V01-D1**: account pages (My Profile, Pharmacy Details = existing registration/pharmacy form, Bank Details, Change Password, Log out) live in the avatar dropdown and mobile More sheet; no page was changed. Help & Support omitted (no support feature exists).
+- **Decision V01-D2**: Branches & Stock Ledger moved under the Inventory dropdown so no existing module lost its entry point.
+- **Open V01-O1**: global header search is not backed by an API (shows a notice).
+- **Open V01-O2**: revenue definition does not net refunds/returns; confirm if the dashboard should.
+- **Open V01-O3**: Orders pending-count badge and per-order detail route do not exist.
+- **Open V01-O4**: brief says Inter; the app uses Plus Jakarta Sans after your earlier global font change.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BrandLogo } from "./brand-logo";
 import {
@@ -61,6 +61,17 @@ export function SiteHeader({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
+  // Only one dropdown at a time; clicking elsewhere or pressing Escape closes them.
+  useEffect(() => {
+    const close = (event: MouseEvent) => {
+      if (!(event.target as Element).closest?.(".site-header-account, .site-header-categories")) { setAccountMenuOpen(false); setCategoriesOpen(false); }
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setAccountMenuOpen(false); setCategoriesOpen(false); } };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, []);
+
   return (
     <header className="site-header">
       <div className="site-header-top">
@@ -106,7 +117,7 @@ export function SiteHeader({
             <button
               aria-expanded={accountMenuOpen}
               className="site-header-action"
-              onClick={() => setAccountMenuOpen((current) => !current)}
+              onClick={() => { setCategoriesOpen(false); setAccountMenuOpen((current) => !current); }}
               type="button"
             >
               <UserRound size={19} />
@@ -156,7 +167,7 @@ export function SiteHeader({
           <button
             aria-expanded={categoriesOpen}
             className="site-header-categories-trigger"
-            onClick={() => setCategoriesOpen((current) => !current)}
+            onClick={() => { setAccountMenuOpen(false); setCategoriesOpen((current) => !current); }}
             type="button"
           >
             <Menu size={16} /> All Categories <ChevronDown size={14} />

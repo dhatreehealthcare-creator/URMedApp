@@ -1,250 +1,195 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Boxes, CalendarClock, CheckCircle2, PackageX, ShieldCheck, ShoppingBag, TrendingDown, TrendingUp, Truck, Wallet } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, ArrowRight, Boxes, CalendarClock, ChevronDown, ChevronRight, IndianRupee, PackagePlus, ShieldCheck, ShoppingBag, TrendingDown, TrendingUp } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import { authenticatedFetch } from "./marketplace-client";
-import styles from "./vendor-dashboard.module.css";
+import type { VendorNavKey } from "./vendor-portal-shell";
 
-type DashboardKpis = {
-  todaysOrders: number;
-  todaysRevenuePaise: number;
-  inventoryItems: number;
-  lowStockAlerts: number;
-  expiredProducts: number;
-  totalOrders: number;
-  pendingReview: number;
-  approvedOrders: number;
-  outForDelivery: number;
-  totalSalesPaise: number;
-  totalProducts: number;
-  nearExpiry: number;
-  zeroStock: number;
+type Kpis = {
+  todaysOrders: number; todaysRevenuePaise: number; inventoryItems: number; lowStockAlerts: number; expiredProducts: number;
+  totalOrders: number; pendingReview: number; approvedOrders: number; outForDelivery: number; totalSalesPaise: number;
+  totalProducts: number; nearExpiry: number; zeroStock: number; yesterdaysOrders?: number; yesterdaysRevenuePaise?: number;
 };
-
-type DailyTrendPoint = { day: string; revenuePaise: number };
-type WeeklyOrdersPoint = { day: string; onlineCount: number; offlineCount: number };
-type RecentOrder = {
-  id: number;
-  orderNumber: string;
-  customerName: string;
-  itemPreview: string;
-  totalPaise: number;
-  orderStatus: string;
-  prescriptionStatus: string;
-};
-
-type DashboardPayload = {
-  kpis: DashboardKpis | null;
-  dailyTrend: DailyTrendPoint[];
-  weeklyOrders: WeeklyOrdersPoint[];
+type RecentOrder = { id: number; orderNumber: string; customerName: string; itemPreview: string; totalPaise: number; orderStatus: string; prescriptionStatus: string; orderType?: string };
+type ExpiryAlert = { id: number; productName: string; batchNumber: string; expiryDate: string; quantity: number };
+type Payload = {
+  kpis: Kpis | null;
+  dailyTrend: { day: string; revenuePaise: number }[];
   recentOrders: RecentOrder[];
+  expiryAlerts?: ExpiryAlert[];
+  store?: { businessName: string; address: string } | null;
+  days?: number;
 };
 
-function formatRupees(paise: number): string {
-  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+export type DashboardSummary = { businessName?: string; address?: string; pendingPrescriptions?: number };
+
+const DAY_OPTIONS = [7, 14, 30] as const;
+const inr = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(paise / 100);
+const inrShort = (paise: number) => { const r = paise / 100; return r >= 100000 ? `₹${(r / 100000).toFixed(1)}L` : r >= 1000 ? `₹${(r / 1000).toFixed(r >= 10000 ? 0 : 1)}K` : `₹${Math.round(r)}`; };
+const change = (now: number, before?: number) => (before === undefined || before === 0 ? null : ((now - before) / before) * 100);
+const prettyStatus = (status: string) => status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const dateLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function orderTypeOf(order: RecentOrder) {
+  if (order.orderType && order.orderType !== "online") return "Offline";
+  return order.prescriptionStatus && order.prescriptionStatus !== "not_required" ? "Prescription" : "Standard";
+}
+function statusTone(status: string) {
+  if (["completed", "delivered", "verified"].includes(status)) return "ok";
+  if (["cancelled", "rejected", "failed"].includes(status)) return "bad";
+  if (["pending", "pending_review", "placed", "confirmed"].includes(status)) return "warn";
+  return "info";
 }
 
-function statusPillClass(status: string): string {
-  if (status === "completed" || status === "verified") return styles.badgeGreen;
-  if (status === "cancelled") return styles.badgeRed;
-  return styles.badgeAmber;
-}
-
-function statusLabel(orderStatus: string, prescriptionStatus: string): string {
-  if (prescriptionStatus === "pending_review" || prescriptionStatus === "clarification_required") return "Pending Review";
-  if (orderStatus === "completed") return "Verified";
-  if (orderStatus === "cancelled") return "Cancelled";
-  return orderStatus.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function percentChange(current: number, previous: number): number | null {
-  if (!previous) return null;
-  return ((current - previous) / previous) * 100;
-}
-
-function TrendBadge({ value }: { value: number | null }) {
+function Delta({ value, suffix }: { value: number | null; suffix: string }) {
   if (value === null) return null;
   const up = value >= 0;
   const Icon = up ? TrendingUp : TrendingDown;
-  return <span className={up ? styles.trendUp : styles.trendDown}><Icon size={12} /> {Math.abs(value).toFixed(1)}%</span>;
+  return <span className={`vd-delta ${up ? "up" : "down"}`}><Icon size={13} /> {up ? "+" : "−"}{Math.abs(value).toFixed(0)}% {suffix}</span>;
 }
 
-export function VendorDashboard({ onViewAllOrders }: { onViewAllOrders?: () => void } = {}) {
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+function Section({ loading, error, onRetry, children }: { loading: boolean; error: boolean; onRetry: () => void; children: ReactNode }) {
+  if (error) return <div className="vd-state error" role="alert"><AlertTriangle size={16} /> Could not load this section. <button onClick={onRetry} type="button">Retry</button></div>;
+  if (loading) return <div aria-busy="true" className="vd-skeleton" />;
+  return <>{children}</>;
+}
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNavigate?: (key: VendorNavKey) => void; onSummary?: (summary: DashboardSummary) => void; businessName?: string }) {
+  const [data, setData] = useState<Payload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [days, setDays] = useState<number>(7);
+
+  const load = useCallback(async (range: number) => {
+    setLoading(true); setError(false);
     try {
-      const response = await authenticatedFetch("/api/vendor/dashboard", { cache: "no-store" });
-      if (!response.ok) throw new Error("Dashboard data is unavailable right now.");
-      setData(await response.json() as DashboardPayload);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Dashboard data is unavailable right now.");
-    } finally {
-      setLoading(false);
-    }
+      const response = await authenticatedFetch(`/api/vendor/dashboard?days=${range}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("dashboard");
+      setData(await response.json() as Payload);
+    } catch { setError(true); } finally { setLoading(false); }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void load(days); }, [days, load]);
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+    if (data) onSummary?.({ businessName: data.store?.businessName, address: data.store?.address, pendingPrescriptions: data.kpis?.pendingReview });
+  }, [data, onSummary]);
 
-  const kpis = data?.kpis ?? { todaysOrders: 0, todaysRevenuePaise: 0, inventoryItems: 0, lowStockAlerts: 0, expiredProducts: 0, totalOrders: 0, pendingReview: 0, approvedOrders: 0, outForDelivery: 0, totalSalesPaise: 0, totalProducts: 0, nearExpiry: 0, zeroStock: 0 };
-  const donutData = [
-    { name: "Fulfilled today", value: kpis.todaysOrders },
-    { name: "Remaining capacity", value: Math.max(0, 50 - kpis.todaysOrders) },
-  ];
+  const go = (key: VendorNavKey) => () => onNavigate?.(key);
+  const k = data?.kpis ?? null;
+  const name = data?.store?.businessName || businessName || "your pharmacy";
+  const todayLabel = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const start = new Date(); start.setDate(start.getDate() - (days - 1));
+  const rangeLabel = `${start.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} – ${todayLabel}`;
 
-  // Day-over-day trend derived from the same 7-day series already fetched for the charts
-  // (today vs yesterday) — no extra API calls, no fabricated percentages.
-  const trend = data?.dailyTrend ?? [];
-  const weekly = data?.weeklyOrders ?? [];
-  const revenueTrend = trend.length >= 2 ? percentChange(trend[trend.length - 1].revenuePaise, trend[trend.length - 2].revenuePaise) : null;
-  const ordersTrend = weekly.length >= 2
-    ? percentChange(
-      weekly[weekly.length - 1].onlineCount + weekly[weekly.length - 1].offlineCount,
-      weekly[weekly.length - 2].onlineCount + weekly[weekly.length - 2].offlineCount,
-    )
-    : null;
+  const inStock = k ? Math.max(0, k.inventoryItems - k.lowStockAlerts) : 0;
+  const total = k?.totalProducts ?? 0;
+  const pct = (n: number) => (total ? `${((n / total) * 100).toFixed(1)}%` : "0%");
+  const donut = [{ name: "In Stock", value: inStock, color: "#087F5B" }, { name: "Low Stock", value: k?.lowStockAlerts ?? 0, color: "#F5B301" }, { name: "Zero Stock", value: k?.zeroStock ?? 0, color: "#E5484D" }];
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+  const daysLeft = (iso: string) => Math.ceil((new Date(`${iso.slice(0, 10)}T00:00:00Z`).getTime() - today.getTime()) / 86400000);
 
-  return (
-    <section className={styles.wrap}>
-      {error && <div className={styles.errorState}><AlertTriangle size={14} /> {error}</div>}
+  const kpis: { key: string; label: string; value: string; icon: ReactNode; tone: string; foot: ReactNode; to: VendorNavKey }[] = k ? [
+    { key: "orders", label: "Today's Orders", value: k.todaysOrders.toLocaleString("en-IN"), icon: <ShoppingBag size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysOrders, k.yesterdaysOrders)} />, to: "orders" },
+    { key: "rx", label: "Pending Prescription Reviews", value: k.pendingReview.toLocaleString("en-IN"), icon: <ShieldCheck size={26} />, tone: "mint", foot: null, to: "prescriptions" },
+    { key: "low", label: "Low Stock Items", value: k.lowStockAlerts.toLocaleString("en-IN"), icon: <AlertTriangle size={26} />, tone: "amber", foot: k.zeroStock ? <span className="vd-delta down">{k.zeroStock.toLocaleString("en-IN")} items out of stock</span> : null, to: "inventory" },
+    { key: "rev", label: "Today's Revenue", value: inr(k.todaysRevenuePaise), icon: <IndianRupee size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysRevenuePaise, k.yesterdaysRevenuePaise)} />, to: "sales" },
+  ] : [];
 
-      <div className={styles.kpiGrid}>
-        <article className={styles.kpiCard}>
-          <small>Total Orders</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.totalOrders.toLocaleString("en-IN")}</strong><ShoppingBag className={styles.inlineIconGreen} size={14} /></div>
-          <TrendBadge value={ordersTrend} />
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Pending Review</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.pendingReview.toLocaleString("en-IN")}</strong><ShieldCheck className={styles.inlineIconGreen} size={14} /></div>
-          <span className={styles.kpiSubtext}>(Prescription)</span>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Approved Orders</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.approvedOrders.toLocaleString("en-IN")}</strong><CheckCircle2 className={styles.inlineIconGreen} size={14} /></div>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Out for Delivery</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.outForDelivery.toLocaleString("en-IN")}</strong><Truck className={styles.inlineIconGreen} size={14} /></div>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Total Sales</small>
-          <div className={styles.kpiValueRow}><strong>{formatRupees(kpis.totalSalesPaise)}</strong><Wallet className={styles.inlineIconGreen} size={14} /></div>
-          <TrendBadge value={revenueTrend} />
-        </article>
+  return <div className="vd-wrap">
+    <div className="vd-heading">
+      <div><h1>Welcome back, {name}</h1><p>Here&apos;s what&apos;s happening at your pharmacy today.</p></div>
+      <div className="vd-filters">
+        <label className="vd-select"><CalendarClockIcon /><select aria-label="Date range" onChange={(event) => setDays(Number(event.target.value))} value={days}>
+          {DAY_OPTIONS.map((option) => <option key={option} value={option}>Last {option} Days</option>)}</select><ChevronDown size={15} /></label>
+        <span className="vd-range">{rangeLabel}</span>
       </div>
+    </div>
 
-      <div className={`${styles.kpiGrid} ${styles.kpiGridFour}`}>
-        <article className={styles.kpiCard}>
-          <small>Total Products</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.totalProducts.toLocaleString("en-IN")}</strong><Boxes className={styles.inlineIconGreen} size={14} /></div>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Low Stock</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.lowStockAlerts.toLocaleString("en-IN")}</strong><span className={styles.circleAmber}><AlertTriangle size={12} /></span></div>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Near Expiry</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.nearExpiry.toLocaleString("en-IN")}</strong><span className={styles.circleAmber}><CalendarClock size={12} /></span></div>
-          <span className={styles.kpiSubtext}>(Next 3 Months)</span>
-        </article>
-        <article className={styles.kpiCard}>
-          <small>Zero Stock</small>
-          <div className={styles.kpiValueRow}><strong>{kpis.zeroStock.toLocaleString("en-IN")}</strong><span className={styles.circleRed}><PackageX size={12} /></span></div>
-        </article>
+    <Section error={error} loading={loading && !data} onRetry={() => void load(days)}>
+      <div className="vd-kpis">
+        {kpis.map((card) => <button className="vd-kpi" key={card.key} onClick={go(card.to)} type="button">
+          <span className={`vd-kpi-icon ${card.tone}`}>{card.icon}</span>
+          <span className="vd-kpi-body"><small>{card.label}</small><strong>{card.value}</strong>{card.foot}</span>
+          <ChevronRight className="vd-kpi-go" size={20} />
+        </button>)}
       </div>
+    </Section>
 
-      <div className={styles.chartGrid}>
-        <article className={styles.chartCard}>
-          <div className={styles.chartHead}><h3>Sales Overview</h3><span className={styles.rangePill}>Last 7 Days</span></div>
-          <ResponsiveContainer height={200} width="100%">
-            <AreaChart data={data?.dailyTrend ?? []}>
-              <defs>
-                <linearGradient id="dashboardRevenueFill" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="5%" stopColor="var(--brand-green, #087F5B)" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="var(--brand-green, #087F5B)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke="#edf2f0" vertical={false} />
-              <XAxis dataKey="day" fontSize={9} tickLine={false} axisLine={false} />
-              <YAxis fontSize={9} tickLine={false} axisLine={false} tickFormatter={(value: number) => { const rupees = value / 100; return rupees >= 1000 ? `${Math.round(rupees / 1000)}K` : `${Math.round(rupees)}`; }} />
-              <Tooltip formatter={(value) => formatRupees(Number(value ?? 0))} />
-              <Area dataKey="revenuePaise" fill="url(#dashboardRevenueFill)" stroke="var(--brand-green, #087F5B)" strokeWidth={2} type="monotone" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </article>
-
-        <article className={styles.chartCard}>
-          <div className={styles.chartHead}><h3>Weekly Orders Chart</h3></div>
-          <ResponsiveContainer height={200} width="100%">
-            <BarChart data={data?.weeklyOrders ?? []}>
-              <CartesianGrid stroke="#edf2f0" vertical={false} />
-              <XAxis dataKey="day" fontSize={9} tickLine={false} axisLine={false} />
-              <YAxis fontSize={9} tickLine={false} axisLine={false} />
-              <Tooltip />
-              <Bar dataKey="offlineCount" fill="var(--brand-navy, #102A43)" name="Offline" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="onlineCount" fill="var(--brand-green, #087F5B)" name="Online" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </article>
-
-        <article className={styles.chartCard}>
-          <div className={styles.chartHead}><h3>Today vs Capacity</h3></div>
-          <ResponsiveContainer height={200} width="100%">
-            <PieChart>
-              <Pie data={donutData} dataKey="value" innerRadius={55} outerRadius={75} paddingAngle={2} startAngle={90} endAngle={-270}>
-                <Cell fill="var(--brand-green, #087F5B)" />
-                <Cell fill="#e2e8f0" />
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
-          <div className={styles.donutLegend}>
-            <span><i className={styles.dot} style={{ background: "var(--brand-green, #087F5B)" }} /> Fulfilled today</span>
-            <span><i className={styles.dot} style={{ background: "#e2e8f0" }} /> Remaining capacity</span>
-          </div>
-        </article>
+    <div className="vd-quick">
+      <h2>Quick Actions</h2>
+      <div className="vd-quick-grid">
+        <button onClick={go("prescriptions")} type="button"><ShieldCheck size={22} /><span>Review Prescriptions</span></button>
+        <button onClick={go("orders")} type="button"><ShoppingBag size={22} /><span>View Orders</span></button>
+        <button onClick={go("products")} type="button"><PackagePlus size={22} /><span>Add Product</span></button>
+        <button onClick={go("inventory")} type="button"><Boxes size={22} /><span>Update Inventory</span></button>
       </div>
+    </div>
 
-      <div className={styles.tablePanel}>
-        <div className={styles.tablePanelHead}><h3>Recent Orders</h3>{onViewAllOrders && <button className={styles.viewAllLink} onClick={onViewAllOrders} type="button">View All</button>}</div>
-        {loading
-          ? <div className={styles.loadingState}>Loading recent orders…</div>
-          : !data?.recentOrders.length
-            ? <div className={styles.emptyState}>No online orders yet.</div>
-            : <table className={styles.table}>
-              <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
-              <tbody>
-                {data.recentOrders.map((order) => <tr key={order.id}>
-                  <td>{order.orderNumber}</td>
-                  <td>{order.customerName}</td>
-                  <td>{formatRupees(order.totalPaise)}</td>
-                  <td><span className={`${styles.statusPill} ${statusPillClass(statusLabel(order.orderStatus, order.prescriptionStatus) === "Pending Review" ? "pending" : order.orderStatus)}`}>{statusLabel(order.orderStatus, order.prescriptionStatus)}</span></td>
-                </tr>)}
-              </tbody>
-            </table>}
-      </div>
-    </section>
-  );
+    <div className="vd-grid2">
+      <section className="vd-card">
+        <div className="vd-card-head"><h2>Sales Trend <small>(Last {days} Days)</small></h2></div>
+        <Section error={error} loading={loading} onRetry={() => void load(days)}>
+          {data && data.dailyTrend.some((point) => point.revenuePaise > 0)
+            ? <div className="vd-chart"><ResponsiveContainer height={240} width="100%">
+              <BarChart data={data.dailyTrend} margin={{ top: 24, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="#e7efec" vertical={false} />
+                <XAxis axisLine={false} dataKey="day" fontSize={12} tickLine={false} />
+                <YAxis axisLine={false} fontSize={11} tickFormatter={(value: number) => inrShort(value)} tickLine={false} width={52} />
+                <Bar dataKey="revenuePaise" radius={[6, 6, 0, 0]}>
+                  {data.dailyTrend.map((_, index) => <Cell fill={index === data.dailyTrend.length - 1 ? "#087F5B" : "#9ADBBE"} key={index} />)}
+                  {data.dailyTrend.length <= 14 && <LabelList dataKey="revenuePaise" fill="#102A43" fontSize={11} formatter={(value) => inrShort(Number(value))} position="top" />}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer></div>
+            : <div className="vd-state">No sales recorded in this period yet.</div>}
+        </Section>
+      </section>
+
+      <section className="vd-card">
+        <div className="vd-card-head"><h2>Inventory Overview</h2><button className="vd-link" onClick={go("inventory")} type="button">Open <ArrowRight size={15} /></button></div>
+        <Section error={error} loading={loading && !data} onRetry={() => void load(days)}>
+          {k && total > 0 ? <div className="vd-inv">
+            <div className="vd-donut"><ResponsiveContainer height={190} width={190}><PieChart>
+              <Pie data={donut} dataKey="value" innerRadius={58} outerRadius={84} paddingAngle={1} startAngle={90} endAngle={-270} stroke="none">{donut.map((slice) => <Cell fill={slice.color} key={slice.name} />)}</Pie>
+            </PieChart></ResponsiveContainer><div className="vd-donut-center"><strong>{total.toLocaleString("en-IN")}</strong><span>Total Items</span></div></div>
+            <ul className="vd-legend">{donut.map((slice) => <li key={slice.name}><i style={{ background: slice.color }} /><span>{slice.name}</span><b>{slice.value.toLocaleString("en-IN")} <em>({pct(slice.value)})</em></b></li>)}</ul>
+          </div> : <div className="vd-state">No stock added yet. Use Update Inventory to add your first batch.</div>}
+        </Section>
+      </section>
+    </div>
+
+    <div className="vd-grid2">
+      <section className="vd-card">
+        <div className="vd-card-head"><h2>Recent Orders</h2><button className="vd-link" onClick={go("orders")} type="button">View All Orders <ArrowRight size={15} /></button></div>
+        <Section error={error} loading={loading && !data} onRetry={() => void load(days)}>
+          {data && data.recentOrders.length ? <div className="vd-table-wrap"><table className="vd-table">
+            <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Type</th><th>Status</th></tr></thead>
+            <tbody>{data.recentOrders.slice(0, 5).map((order) => <tr key={order.id} onClick={go("orders")}>
+              <td data-label="Order ID">{order.orderNumber}</td><td data-label="Customer">{order.customerName || "Walk-in"}</td><td data-label="Amount">{inr(order.totalPaise)}</td>
+              <td data-label="Type"><span className="vd-type">{orderTypeOf(order)}</span></td>
+              <td data-label="Status"><span className={`vd-pill ${statusTone(order.orderStatus)}`}>{prettyStatus(order.orderStatus)}</span></td>
+            </tr>)}</tbody></table></div>
+            : <div className="vd-state">No orders yet. New online and offline orders will appear here.</div>}
+        </Section>
+      </section>
+
+      <section className="vd-card">
+        <div className="vd-card-head"><h2>Expiry Alerts <small>(Next 3 Months)</small></h2><button className="vd-link" onClick={go("alerts")} type="button">View All Alerts <ArrowRight size={15} /></button></div>
+        <Section error={error} loading={loading && !data} onRetry={() => void load(days)}>
+          {data?.expiryAlerts?.length ? <div className="vd-table-wrap"><table className="vd-table">
+            <thead><tr><th>Product</th><th>Batch No.</th><th>Expiry</th><th>Qty</th></tr></thead>
+            <tbody>{data.expiryAlerts.map((row) => { const left = daysLeft(row.expiryDate); return <tr key={row.id} onClick={go("alerts")}>
+              <td data-label="Product">{row.productName}</td><td data-label="Batch No.">{row.batchNumber}</td><td data-label="Expiry">{dateLabel(row.expiryDate)}</td>
+              <td data-label="Qty"><span className={`vd-qty ${left <= 30 ? "bad" : left <= 60 ? "warn" : "ok"}`} title={`${left} days left`}>{row.quantity.toLocaleString("en-IN")}</span></td>
+            </tr>; })}</tbody></table></div>
+            : <div className="vd-state"><CalendarClockIcon /> No batches expire in the next 3 months.</div>}
+        </Section>
+      </section>
+    </div>
+  </div>;
 }
+
+function CalendarClockIcon() { return <CalendarClock size={17} aria-hidden="true" />; }
