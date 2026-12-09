@@ -1324,6 +1324,7 @@ fieldset.portal-field { margin: 0; padding: 0; border: 0; }
   .site-header-delivery strong { max-width: 90px; }
   .site-header-delivery span small { display: none; }
   .site-header-actions .site-header-action:not(.site-header-cart) span { display: none; }
+  .site-header-account-chevron { display: none; }
   .site-header-burger { display: inline-flex; margin-left: auto; }
   .site-header-nav { display: none; }
   .site-header-nav.open { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }

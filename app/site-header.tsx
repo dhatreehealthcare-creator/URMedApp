@@ -107,7 +107,7 @@ export function SiteHeader({
             >
               <UserRound size={19} />
               <span>Sign In</span>
-              <ChevronDown size={14} />
+              <ChevronDown className="site-header-account-chevron" size={14} />
             </button>
             {accountMenuOpen && (
               <div className="site-header-account-menu" role="menu">
