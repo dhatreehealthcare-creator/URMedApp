@@ -23,13 +23,19 @@ All changes are committed to `main` and pushed to the `dhatree` GitHub remote, a
 - **`.portal-panel-heading` mobile gap bug**: a pre-existing (not introduced this session) layout issue at ~375px — see Decisions doc #3. Not fixed.
 - **Homepage "Local pharmacies" section**: still on the old visual style (tracker row still "Not started").
 
-## Known blocker (external, not a code issue)
+## Known blocker — UPDATED after D1 quota reset (2026-12-09)
 
-Cloudflare D1's free-tier daily row-read quota was exhausted during this session. `/api/catalog`, `/api/inventory`, and any endpoint reading D1-backed product/order data return HTTP 500 regardless of this redesign. This blocked live visual verification of: product grid cards, a populated/signed-in cart and checkout, order history with real orders, and refill reminders with real data. Resets at 00:00 UTC. **Recommended next step**: re-verify these surfaces visually once the quota resets, or in an environment without the quota constraint.
+The Cloudflare D1 free-tier daily row-read quota reset at 00:00 UTC as expected, and was re-checked: `/api/catalog` now returns 200. Re-verification confirmed **product grid cards and the medicine detail page now render correctly with real data** — both are marked Done in the tracker.
+
+However, a **deeper, separate blocker** was found that the quota reset does not fix: staging has **no live vendor inventory seeded** (`/api/inventory` returns `{"inventory":[]}`), and `localTestAuth` is `false` (no test-login shortcut). This means:
+- No medicine can be added to a real cart (nothing is in stock).
+- No customer can be signed in without real Supabase credentials, which this session does not have.
+
+As a result, **cart/checkout with a populated cart, order history with real orders, and refill reminders with real data remain unverified** — not because of the quota, but because the test data and credentials needed don't exist in this environment. The structural changes themselves (checkout step-grouping, cart cards, order-history cards) are still low-risk: no state, handlers, or field names were altered, and `tsc`/build are clean on every commit.
 
 ## How to continue
 
-1. Re-verify D1-dependent surfaces once the quota resets (see above).
+1. **To close out the remaining verification**: either (a) seed staging with at least one live vendor + in-stock inventory row and a test customer account, or (b) temporarily enable `localTestAuth` on staging, or (c) verify against local Postgres dev data instead of staging D1, if it has live inventory seeded.
 2. If continuing the "full structural redesign" standard into the deferred items, start with Phase 5's payment-status badges and Phase 6's refill reminders — both are customer-only components, safe to restructure without affecting vendor/admin.
 3. Consider the shared component library only as a deliberate follow-up task, scoped and reviewed separately, since it touches shared surfaces.
 4. Production deployment has not been attempted in this session — only `staging.medby.in` was targeted. Confirm with the user before deploying this work to production.
