@@ -64,7 +64,7 @@ export function buildUnifiedOrdersSql(pg: boolean, vendorId: number, branchId: n
   const onlineWhere = [`o.vendor_id = ${ph(vendorId)}`, "o.order_type = 'online'"];
   if (q.query) {
     const pattern = `%${escapeLike(q.query)}%`;
-    onlineWhere.push(`(o.order_number ${like} ${ph(pattern)} ESCAPE '\' OR o.customer_name ${like} ${ph(pattern)} ESCAPE '\' OR o.customer_phone ${like} ${ph(pattern)} ESCAPE '\')`);
+    onlineWhere.push(`(o.order_number ${like} ${ph(pattern)} ESCAPE '\\' OR o.customer_name ${like} ${ph(pattern)} ESCAPE '\\' OR o.customer_phone ${like} ${ph(pattern)} ESCAPE '\\')`);
   }
   if (q.from) onlineWhere.push(`${day("o.created_at")} >= ${dateCast(q.from)}`);
   if (q.to) onlineWhere.push(`${day("o.created_at")} <= ${dateCast(q.to)}`);
@@ -92,7 +92,7 @@ export function buildUnifiedOrdersSql(pg: boolean, vendorId: number, branchId: n
   if (branchId !== null) offlineWhere.push(`s.branch_id = ${ph(branchId)}`);
   if (q.query) {
     const pattern = `%${escapeLike(q.query)}%`;
-    offlineWhere.push(`(s.sale_number ${like} ${ph(pattern)} ESCAPE '\' OR s.customer_name ${like} ${ph(pattern)} ESCAPE '\' OR s.customer_phone ${like} ${ph(pattern)} ESCAPE '\')`);
+    offlineWhere.push(`(s.sale_number ${like} ${ph(pattern)} ESCAPE '\\' OR s.customer_name ${like} ${ph(pattern)} ESCAPE '\\' OR s.customer_phone ${like} ${ph(pattern)} ESCAPE '\\')`);
   }
   if (q.from) offlineWhere.push(`${day("s.created_at")} >= ${dateCast(q.from)}`);
   if (q.to) offlineWhere.push(`${day("s.created_at")} <= ${dateCast(q.to)}`);

@@ -51,3 +51,11 @@ test("every query is scoped to the vendor id in both branches", () => {
   assert.match(sql, /o\.vendor_id = \$1/);
   assert.match(sql, /s\.vendor_id = \$\d+/);
 });
+
+test("generated SQL declares a one-character LIKE escape (SQLite/D1 rejects an empty one)", () => {
+  for (const pg of [true, false]) {
+    const { sql } = buildUnifiedOrdersSql(pg, 1, null, parse("q=abc"), true);
+    assert.equal(sql.split(`ESCAPE '${bs}'`).length - 1, 6);
+    assert.equal(sql.includes("ESCAPE ''"), false);
+  }
+});
