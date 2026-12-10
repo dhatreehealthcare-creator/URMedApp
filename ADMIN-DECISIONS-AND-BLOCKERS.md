@@ -46,5 +46,5 @@
 | # | Question | Current behaviour |
 |---|---|---|
 | D13 | Should administrators be able to add a store? | No such function exists, so there is no button |
-| D14 | Should the map show streets, as in the mockup? | No: the earlier rule of no outside map tiles is kept, because loading them reveals roughly where private store locations are to the map provider. Street tiles (OpenStreetMap, already used for picking an address) can be added if you accept that |
+| D14 | Should the map show streets, as in the mockup? | Decided by the owner: yes, OpenStreetMap. The provider can tell which area is being viewed. Its free tile service is meant for light use; a paid tile provider may be needed if admin traffic grows |
 | D15 | Stores have no city or state field. | The city comes from the free-text address; the state shown in the mockup is not available |

@@ -124,4 +124,6 @@ A store can count as "Approved" on Registrations and be Inactive here if its lic
 
 ## Privacy
 
-Private coordinates and addresses are returned only by the administrator endpoint. The public catalogue does not include them. The map loads nothing from outside services.
+Private coordinates and addresses are returned only by the administrator endpoint. The public catalogue does not include them.
+
+The map shows OpenStreetMap street tiles (owner decision, 11 December 2026). The tile provider receives tile numbers and the site address, so it can tell which area an administrator is viewing; it receives no store names or records. No tiles load until a map is on screen.

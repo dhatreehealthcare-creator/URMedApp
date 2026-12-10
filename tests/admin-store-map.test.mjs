@@ -103,7 +103,7 @@ test("blank and 0,0 coordinates are not locations", async (t) => {
   assert.equal(all.points[0].latitude, 17.44, "the published point is shown in preference");
 });
 
-test("admin store map rejects unsupported filters and never relies on third-party tiles", async (t) => {
+test("admin store map rejects unsupported filters and sends the tile provider no store data", async (t) => {
   const db = fixture(t);
   await assert.rejects(loadAdminStoreMap(db, new URL("https://urmed.test/api/admin/stores/map?status=operational")),
     (error) => error instanceof AdminStoreMapFilterError);
@@ -116,7 +116,10 @@ test("admin store map rejects unsupported filters and never relies on third-part
   assert.match(route, /requireAdminProfile\(request\)/);
   assert.match(route, /private, no-store/);
   assert.match(ui, /authenticatedFetch\(`\/api\/admin\/stores\/map/);
-  assert.doesNotMatch(ui + map, /tileLayer|openstreetmap|google\.com\/maps|leaflet/i);
-  assert.match(map, /no external map tiles/);
+  // Street tiles were approved by the owner. The request carries only zoom and tile numbers, with attribution.
+  assert.match(map, /https:\/\/tile\.openstreetmap\.org\/\{z\}\/\{x\}\/\{y\}\.png/);
+  assert.equal(map.match(/openstreetmap\.org\/[^"']*\$\{/g), null, "no store values in any map provider address");
+  assert.match(map, /OpenStreetMap<\/a> contributors/);
+  assert.doesNotMatch(ui + map, /google\.com\/maps|api\.mapbox\.com/i);
   assert.doesNotMatch(ui, /Add Store/);
 });

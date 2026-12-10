@@ -97,3 +97,7 @@ Found and fixed: a store with blank coordinates was plotted at 0,0.
 ## Staging, signed in as administrator (Page 04)
 
 Commit `16bdb67`, version `0e42d306-bbf5-427e-ad40-9358f01ee59b`. 2 stores: 1 active, 1 inactive (registration not submitted, no coordinates, listed as "Map location unavailable"), 1 location. Cards, status filter, search, list and map views, marker popup and both stores' details worked, with no horizontal overflow. No map tiles were requested; the only outside hosts were the sign-in provider and Cloudflare analytics.
+
+## Street map added (owner decision), 11 December 2026
+
+Unit 567 passed, 1 skipped; stores PostgreSQL 7 checks; integration, TypeScript, lint (0 errors) and build passed. Headless Chrome with sample data at 1672 to 360 px: no overflow; markers, list/marker selection, zoom, fit-all, search and view switching worked; no tiles requested on narrow screens until the map was opened; tile requests carried only tile numbers and the site address.

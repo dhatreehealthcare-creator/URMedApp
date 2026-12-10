@@ -30,13 +30,15 @@
 .line svg { flex-shrink: 0; color: #087F5B; }
 .note { margin: 10px 4px 0; color: #52667A; font-size: 12.5px; }
 
-.map { position: relative; height: 440px; overflow: hidden; border: 1px solid #DCE7E3; border-radius: 14px; background-color: #EEF5F2; background-image: linear-gradient(rgba(8, 127, 91, .08) 1px, transparent 1px), linear-gradient(90deg, rgba(8, 127, 91, .08) 1px, transparent 1px); background-size: 44px 44px; }
+.map { position: relative; isolation: isolate; z-index: 0; height: 440px; overflow: hidden; border: 1px solid #DCE7E3; border-radius: 14px; background: #EEF5F2; }
 .mapTall { height: min(620px, 70vh); min-height: 380px; }
-.map .marker { position: absolute; display: grid; place-items: center; width: 32px; height: 32px; margin: -38px 0 0 -16px; border: 2px solid #fff; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: #087F5B; color: #fff; box-shadow: 0 4px 10px rgba(16, 42, 67, .25); }
-.map .marker svg { transform: rotate(45deg); }
-.map .markerOff { background: #B4232A; }
-.map .marker[aria-pressed="true"] { z-index: 3; outline: 3px solid #102A43; outline-offset: 1px; }
-.map .popup { position: absolute; z-index: 4; display: flex; align-items: center; gap: 10px; width: 228px; margin-left: -114px; transform: translateY(calc(-100% - 46px)); padding: 10px; border: 1px solid #DCE7E3; border-radius: 12px; background: #fff; color: #102A43; text-align: left; box-shadow: 0 12px 28px rgba(16, 42, 67, .2); }
+.canvas { position: absolute; inset: 0; z-index: 0; }
+.pin { border: 0; background: none; }
+.pin > span { display: grid; place-items: center; width: 32px; height: 32px; border: 2px solid #fff; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: #087F5B; color: #fff; box-shadow: 0 4px 10px rgba(16, 42, 67, .3); }
+.pin > span > svg { transform: rotate(45deg); }
+.pinOff > span { background: #B4232A; }
+.pin[aria-pressed="true"] > span { outline: 3px solid #102A43; outline-offset: 1px; }
+.map .popup { position: absolute; z-index: 1100; display: flex; align-items: center; gap: 10px; width: 228px; margin-left: -114px; transform: translateY(calc(-100% - 46px)); padding: 10px; border: 1px solid #DCE7E3; border-radius: 12px; background: #fff; color: #102A43; text-align: left; box-shadow: 0 12px 28px rgba(16, 42, 67, .2); }
 .map .popupBelow { transform: translateY(6px); }
 .popup > span:nth-child(2) { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .popup strong { font-size: 13px; overflow-wrap: anywhere; }
@@ -45,11 +47,9 @@
 .activeTag { background: #E3F5EA; color: #0F7A3D; }
 .inactiveTag { background: #FCE4E5; color: #B4232A; }
 .popupIcon { flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #E8F5EF; color: #087F5B; }
-.zoom { position: absolute; z-index: 2; top: 10px; right: 10px; display: grid; gap: 5px; }
+.zoom { position: absolute; z-index: 1000; top: 10px; right: 10px; display: grid; gap: 5px; }
 .zoom button { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #DCE7E3; border-radius: 9px; background: #fff; color: #102A43; }
-.scale { position: absolute; left: 10px; bottom: 28px; border: 2px solid #52667A; border-top: 0; padding-bottom: 2px; color: #243B53; font-size: 11px; font-weight: 600; text-align: center; white-space: nowrap; }
-.caption { position: absolute; left: 10px; bottom: 8px; color: #52667A; font-size: 11px; }
-.mapEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 20px; color: #52667A; font-size: 13.5px; text-align: center; }
+.mapEmpty, .tileError { position: absolute; z-index: 900; left: 12px; right: 12px; bottom: 30px; margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff; color: #243B53; font-size: 13px; text-align: center; box-shadow: 0 4px 14px rgba(16, 42, 67, .14); }
 
 /* A narrow list shows each store as a block. */
 @container (max-width: 600px) {

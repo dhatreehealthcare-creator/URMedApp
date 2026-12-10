@@ -172,7 +172,7 @@ export async function loadAdminStoreMap(database: D1Database | DbClient, url: UR
   const stores = pageSize ? matched.slice((page - 1) * pageSize, page * pageSize) : matched.slice(0, STORE_MAP_LIMIT);
 
   return {
-    privacy: "Private legal coordinates are returned only by this administrator-authenticated endpoint. The in-app plot uses no third-party map tiles.",
+    privacy: "Private legal coordinates are returned only by this administrator-authenticated endpoint. The admin map loads OpenStreetMap street tiles, which reveal the area being viewed but no store records.",
     filters: { status, state, location, homeDelivery, query, city },
     // Whole-directory figures, whatever is being filtered.
     summary: { total: everything.length, active: activeCount, inactive: everything.length - activeCount, cities: cities.length },

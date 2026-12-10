@@ -74,5 +74,5 @@
 | List View / Map View | Matches | |
 | Search, Status, City, Reset | Matches | plus "More" holding the earlier approval, home-delivery and map-point filters |
 | Store table | Matches | an inactive store shows why |
-| Map | Positions, zoom and popup match | no street map behind the markers (D14) |
+| Map | Matches: OpenStreetMap streets, markers, zoom, popup | |
 | Pagination | Matches | 25 per page |
