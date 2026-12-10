@@ -23,8 +23,9 @@ Decisions already made, and unresolved blockers requiring approval before implem
 | B4 | The bell counts notifications but opens Stock Alerts; there is no inbox for other notification types | decide whether an inbox is wanted |
 | B5 | Uploaded files are type-checked but not virus-scanned | scanning service |
 | B6 | The staging pharmacy has no GSTIN, so it cannot sell items that carry GST | add it in Profile |
-| B7 | Staging sample order DEMO-STG-ORD-014 is marked as not needing a prescription although it should | correct or delete the sample row |
+| B7 | Staging sample data: order DEMO-STG-ORD-014 is marked as not needing a prescription although it should, and sample prescriptions have no stored file (opening one returns 404) | correct or delete the sample rows |
 | B8 | PostgreSQL is verified locally only; staging runs on D1 | the planned migration |
+| B9 | The Inventory screen counts zero stock by stock batch (staging shows 0) while Dashboard and Stock Alerts count products with nothing sellable (shows 1) | decide which Inventory should show; recommended: the product count |
 
 ---
 

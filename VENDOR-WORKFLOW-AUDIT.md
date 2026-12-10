@@ -42,3 +42,11 @@ An order that needs a prescription cannot be accepted until the prescription is 
 ## Not verified
 
 Real SMS OTP, verification and password emails, and online payment (not configured). PostgreSQL results are from a local database; staging runs on D1.
+
+## Staging verification
+
+Commit `88d3938`, version `b62dddaa-ad01-4287-a1bf-8267c3f8a91a`, https://staging.medby.in. Read-only walk as the staging pharmacy; no data was created.
+
+Checked: Dashboard (zero-stock count 1, matches Stock Alerts), Orders, Prescriptions, Sales counter, Reports (opens Sales Reports), header search (opens Product Master filtered, 8 categories), New Purchase Order (manufacturing date present), Receiving & accounts, Suppliers accounts view, Manufacturers, Inventory, Stock Alerts, Registration Status.
+
+Server log: 61 requests, 0 exceptions. The only errors were 404 for the browser tab icon and for a sample prescription that has no stored file.

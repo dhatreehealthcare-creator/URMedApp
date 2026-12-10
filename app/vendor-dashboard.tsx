@@ -94,7 +94,7 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
   const kpis: { key: string; label: string; value: string; icon: ReactNode; tone: string; foot: ReactNode; to: VendorNavKey }[] = k ? [
     { key: "orders", label: "Today's Orders", value: k.todaysOrders.toLocaleString("en-IN"), icon: <ShoppingBag size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysOrders, k.yesterdaysOrders)} />, to: "orders" },
     { key: "rx", label: "Pending Prescription Reviews", value: k.pendingReview.toLocaleString("en-IN"), icon: <ShieldCheck size={26} />, tone: "mint", foot: null, to: "prescriptions" },
-    { key: "low", label: "Low Stock Items", value: k.lowStockAlerts.toLocaleString("en-IN"), icon: <AlertTriangle size={26} />, tone: "amber", foot: k.zeroStock ? <span className="vd-delta down">{k.zeroStock.toLocaleString("en-IN")} products out of stock</span> : null, to: "inventory" },
+    { key: "low", label: "Low Stock Items", value: k.lowStockAlerts.toLocaleString("en-IN"), icon: <AlertTriangle size={26} />, tone: "amber", foot: k.zeroStock ? <span className="vd-delta down">{k.zeroStock.toLocaleString("en-IN")} {k.zeroStock === 1 ? "product" : "products"} out of stock</span> : null, to: "inventory" },
     { key: "rev", label: "Today's Revenue", value: inr(k.todaysRevenuePaise), icon: <IndianRupee size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysRevenuePaise, k.yesterdaysRevenuePaise)} />, to: "sales" },
   ] : [];
 
