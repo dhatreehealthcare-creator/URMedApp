@@ -104,12 +104,13 @@ function toForm(product: ProductRow) {
   };
 }
 
-export function ProductMaster({ role }: { role: ProductRole }) {
+export function ProductMaster({ role, initialQuery = "" }: { role: ProductRole; initialQuery?: string }) {
   const endpoint = role === "admin" ? "/api/admin/products" : "/api/vendor/products";
   const [data, setData] = useState<MasterData | null>(null);
   const [form, setForm] = useState(emptyForm);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState(role === "admin" ? "pending" : "all");
+  const [query, setQuery] = useState(initialQuery);
+  // Admins open on the approval queue, unless they arrived from a search.
+  const [status, setStatus] = useState(role === "admin" && !initialQuery ? "pending" : "all");
   const [manufacturerQuery, setManufacturerQuery] = useState("");
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");

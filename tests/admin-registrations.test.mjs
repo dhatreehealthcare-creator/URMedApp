@@ -65,5 +65,5 @@ test("registration HTTP and UI surfaces use admin auth, no-store and authenticat
   assert.match(route, /private, no-store/);
   assert.match(ui, /authenticatedFetch\(`\/api\/admin\/registrations/);
   assert.match(ui, /Account category \/ role/);
-  assert.match(portal, /<AdminRegistrationList \/>/);
+  assert.match(portal, /<AdminRegistrationList initialQuery=\{query\} \/>/);
 });

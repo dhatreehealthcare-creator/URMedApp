@@ -1844,6 +1844,24 @@ export async function runPhase0IntegrationSuite() {
     }), 200, "delivery report other-store scope");
     assert.equal(crossStoreDelivery.payload.pagination.total, 0);
 
+    // The dashboard runs its own SQL on D1 and must agree with the report pages.
+    for (const range of ["7d", "30d", "month"]) {
+      const board = await expectStatus(api(`/api/admin/dashboard?range=${range}`, { token: context.tokens.admin }), 200, `admin dashboard ${range}`);
+      assert.equal(board.payload.trend.at(-1).day, board.payload.today);
+    }
+    const dashboard = await expectStatus(api("/api/admin/dashboard", { token: context.tokens.admin }), 200, "admin dashboard");
+    const [allStock, allRegistrations, allStores, allDelivery] = await Promise.all([
+      "/api/admin/reports/stock", "/api/admin/registrations", "/api/admin/stores/map", "/api/admin/reports/home-delivery",
+    ].map((target) => expectStatus(api(target, { token: context.tokens.admin }), 200, target)));
+    assert.equal(dashboard.payload.kpis.stockUnits, allStock.payload.summary.physicalQuantity);
+    assert.equal(dashboard.payload.kpis.totalRegistrations, allRegistrations.payload.counts.total);
+    assert.equal(dashboard.payload.kpis.registeredStores, allStores.payload.counts.total);
+    assert.equal(dashboard.payload.kpis.homeDeliveryOrders, allDelivery.payload.summary.total);
+    assert.ok(dashboard.payload.recentOrders.length > 0);
+    assert.ok(dashboard.payload.recentRegistrations.length > 0);
+    await expectStatus(api("/api/admin/dashboard?range=year", { token: context.tokens.admin }), 400, "dashboard range allowlist");
+    await expectStatus(api("/api/admin/dashboard"), 401, "dashboard requires sign-in");
+
     const stockCsv = await expectStatus(api(`/api/admin/reports/stock?${stockQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "stock CSV report");

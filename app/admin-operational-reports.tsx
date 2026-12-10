@@ -53,17 +53,17 @@ const columns: Record<ReportKind, Array<[string, string]>> = {
   "home-delivery": [["orderNumber", "Order"], ["businessName", "Store"], ["deliveryMethod", "Method"], ["deliveryStatus", "Status"], ["riderName", "Rider"], ["paymentMethod", "Payment"], ["deliveryFeePaise", "Fee"], ["estimatedDistanceKm", "Distance estimate"], ["elapsedMinutes", "Elapsed"], ["slaStatus", "SLA"]],
 };
 
-export function AdminOperationalReports() {
+export function AdminOperationalReports({ initialReport = "stock", initialStatus = "all", initialQuery = "" }: { initialReport?: ReportKind; initialStatus?: string; initialQuery?: string }) {
   const [initialDates] = useState(() => defaultReportDateRange());
-  const [report, setReport] = useState<ReportKind>("stock");
+  const [report, setReport] = useState<ReportKind>(initialReport);
   const [data, setData] = useState<ReportResponse | null>(null);
-  const [queryInput, setQueryInput] = useState("");
-  const [query, setQuery] = useState("");
+  const [queryInput, setQueryInput] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [dateFrom, setDateFrom] = useState(initialDates.dateFrom);
   const [dateTo, setDateTo] = useState(initialDates.dateTo);
-  const [groupBy, setGroupBy] = useState("medicine");
+  const [groupBy, setGroupBy] = useState(initialReport === "stock" || initialReport === "sales" ? "medicine" : "date");
   const [channel, setChannel] = useState("all");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(initialStatus);
   const [secondaryFilter, setSecondaryFilter] = useState("all");
   const [vendorId, setVendorId] = useState("");
   const [rider, setRider] = useState("all");

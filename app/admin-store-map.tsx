@@ -23,9 +23,9 @@ function plot(point: Point) {
   return { left: `${left}%`, top: `${top}%` };
 }
 
-export function AdminStoreMap() {
+export function AdminStoreMap({ initialQuery = "" }: { initialQuery?: string }) {
   const [payload, setPayload] = useState<Payload | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [status, setStatus] = useState("all");
   const [location, setLocation] = useState("all");
   const [homeDelivery, setHomeDelivery] = useState("all");

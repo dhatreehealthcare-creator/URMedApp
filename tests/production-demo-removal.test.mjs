@@ -23,5 +23,6 @@ test("production surfaces avoid hard-coded location, counts, financial claims, a
   assert.doesNotMatch(portal, /PHASE 6/);
   assert.match(portal, /Operational reports/);
   assert.doesNotMatch(operations, /test customer|Net sales less expense|Operational position/);
-  assert.match(operations, /Not profit or a balance sheet/);
+  // The old overview card that subtracted expenses from sales was replaced by the dashboard.
+  assert.doesNotMatch(operations, /Recorded sales − expenses/);
 });

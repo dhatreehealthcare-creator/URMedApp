@@ -127,6 +127,7 @@ test("every admin API route uses the shared authorization contract", () => {
 test("every admin UI request uses the authenticated request helper", () => {
   const components = [
     "../app/operations-centers.tsx",
+    "../app/admin-dashboard.tsx",
     "../app/admin-registration-list.tsx",
     "../app/admin-operational-reports.tsx",
     "../app/admin-store-map.tsx",
@@ -154,6 +155,7 @@ test("every admin UI request uses the authenticated request helper", () => {
   }
   assert.deepEqual([...endpoints].sort(), [
     "/api/admin/architecture",
+    "/api/admin/dashboard",
     "/api/admin/email-outbox",
     "/api/admin/manufacturers",
     "/api/admin/operations",

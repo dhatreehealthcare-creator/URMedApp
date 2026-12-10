@@ -4,37 +4,25 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
-  ArrowLeft,
   BellRing,
   Building2,
   CalendarClock,
   CheckCircle2,
   Database,
-  Factory,
-  FileText,
   History,
-  Landmark,
   LayoutDashboard,
-  Boxes,
   LockKeyhole,
-  LogOut,
-  MailCheck,
   MapPin,
-  MoreHorizontal,
-  PackagePlus,
   Pill,
-  ReceiptIndianRupee,
   RefreshCw,
-  Search,
   ShieldCheck,
-  ShoppingBag,
-  Store,
   UserRound,
 } from "lucide-react";
 import { AuthPanel } from "./auth-panel";
 import { CustomerAddressBook } from "./customer-address-book";
 import type { WorkspaceProfile } from "../lib/role-access";
-import { BrandLogo } from "./brand-logo";
+import { AdminPortalShell, type AdminPendingCounts, type AdminSearchScope, type AdminSection } from "./admin-portal-shell";
+import { AdminDashboard } from "./admin-dashboard";
 import { CustomerAccountShell } from "./customer-account-shell";
 import { VendorPortalShell, type VendorShellMeta } from "./vendor-portal-shell";
 import { VendorOrdersScreen } from "./vendor-orders-screen";
@@ -71,15 +59,6 @@ import { customerAccountIntent, type CustomerAccountSection } from "../lib/store
 type PortalRole = "vendor" | "customer" | "admin";
 type VendorSection = "overview" | "registration" | "profile" | "branches" | "prescriptions" | "orders" | "inventory" | "sales" | "purchase" | "products" | "masters" | "manufacturers" | "reports" | "bankDetails" | "changePassword" | "alerts" | "orderDetail" | "salesReports" | "registrationStatus";
 type CustomerSection = CustomerAccountSection;
-type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "cod_custody" | "razorpay_settlements" | "reports";
-
-const portalNavigation = {
-  admin: [
-    ["overview", "Admin overview", LayoutDashboard], ["architecture", "Database foundation", Database], ["registrations", "Store registrations", Store], ["categories", "Product categories", Pill],
-    ["accounts", "Ledgers & expenses", Landmark], ["cod_custody", "COD custody & remittance", ReceiptIndianRupee], ["razorpay_settlements", "Razorpay settlements & MDR", Landmark], ["reports", "Operational reports", FileText],
-  ],
-} as const;
-
 // Customer account sidebar. Shopping, cart and prescriptions are separate storefront pages.
 const customerFlatNav: { section: CustomerSection; label: string; icon: typeof LayoutDashboard }[] = [
   { section: "account", label: "My Account", icon: UserRound },
@@ -201,15 +180,44 @@ function DatabaseArchitecture() {
   </div>;
 }
 
-function AdminPortal({ section }: { section: AdminSection }) {
-  if (section === "overview") return <div className="portal-stack"><AdminOperationsCenter mode="overview" /><RecoveredDataCard /></div>;
-  if (section === "architecture") return <DatabaseArchitecture />;
-  if (section === "registrations") return <div className="portal-stack"><AdminRegistrationList /><AdminStoreMap /><VendorCompliance /></div>;
-  if (section === "categories") return <ProductMaster role="admin" />;
+/** What an admin page was opened with: a header search term or a report filter. */
+type AdminView = { section: AdminSection; query?: string; filter?: string; visit: number };
+
+const adminTitles: Record<Exclude<AdminSection, "overview">, string> = {
+  registrations: "Registrations", vendor_approvals: "Vendor approvals", categories: "Product categories", stores: "Registered stores",
+  accounts: "Store ledgers", cod_custody: "COD custody & remittance", razorpay_settlements: "Razorpay settlements & MDR",
+  stock_reports: "Operational reports: stock", sales_reports: "Operational reports: sales", expense_reports: "Operational reports: expenses",
+  delivery: "Home delivery", settings: "System & email", architecture: "Database & archive",
+};
+
+function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
+  const { section, query, filter } = view;
+  if (section === "registrations") return <AdminRegistrationList initialQuery={query} />;
+  if (section === "vendor_approvals") return <VendorCompliance />;
+  if (section === "categories") return <ProductMaster role="admin" initialQuery={query} />;
+  if (section === "stores") return <AdminStoreMap initialQuery={query} />;
   if (section === "accounts") return <AdminOperationsCenter mode="accounts" />;
   if (section === "cod_custody") return <AdminCodCustodyCenter />;
   if (section === "razorpay_settlements") return <AdminRazorpaySettlementCenter />;
-  return <AdminOperationalReports />;
+  if (section === "stock_reports") return <AdminOperationalReports initialReport="stock" initialStatus={filter} />;
+  if (section === "sales_reports") return <AdminOperationalReports initialReport="sales" />;
+  if (section === "expense_reports") return <AdminOperationalReports initialReport="expenses" />;
+  if (section === "delivery") return <div className="portal-stack"><AdminOperationsCenter mode="delivery" /><AdminOperationalReports initialQuery={query} initialReport="home-delivery" /></div>;
+  if (section === "settings") return <AdminOperationsCenter mode="system" />;
+  return <div className="portal-stack"><DatabaseArchitecture /><RecoveredDataCard /></div>;
+}
+
+function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; onSignOut?: () => void; userName: string }) {
+  const [view, setView] = useState<AdminView>({ section: "overview", visit: 0 });
+  const [pending, setPending] = useState<AdminPendingCounts | null>(null);
+  // Each visit remounts the page, so a new search or filter is applied.
+  const open = (section: AdminSection, extra: { query?: string; filter?: string } = {}) => setView((current) => ({ section, ...extra, visit: current.visit + 1 }));
+  const search = (scope: AdminSearchScope, query: string) => open(scope, { query });
+  return <AdminPortalShell active={view.section} onBack={onBack} onSearch={search} onSelect={(section) => open(section)} onSignOut={onSignOut} pending={pending} userName={userName}>
+    {view.section === "overview"
+      ? <AdminDashboard key={view.visit} onOpen={(section, filter) => open(section, { filter })} onPending={setPending} />
+      : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={view} /></div>}
+  </AdminPortalShell>;
 }
 
 export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut, guestMode = false, onProfileChange }: { initialRole: PortalRole; onBack: () => void; vendorName?: string; onSignOut?: () => void; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
@@ -231,7 +239,6 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   }, [initialRole]);
   const [customerSection, setCustomerSection] = useState<CustomerSection>("account");
   const searchParams = useSearchParams();
-  const [adminSection, setAdminSection] = useState<AdminSection>("overview");
   // The address bar decides which account section is open, so header links work from anywhere.
   useEffect(() => {
     if (role !== "customer") return;
@@ -244,10 +251,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
     setCustomerSection(key);
     window.history.replaceState({}, "", key === "account" ? "/customer" : `/customer?section=${key}`);
   };
-  const section = role === "vendor" ? vendorSection : role === "customer" ? customerSection : adminSection;
-  const setSection = (value: string) => { if (role === "vendor") setVendorSection(value as VendorSection); else if (role === "customer") setCustomerSection(value as CustomerSection); else setAdminSection(value as AdminSection); };
-  const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "Medby administration";
-  let content: React.ReactNode;
+  let content: React.ReactNode = null;
   if (role === "vendor") {
     content = vendorSection === "registrationStatus" || vendorSection === "registration" ? <VendorRegistrationStatus embedded onOpenBank={() => setVendorSection("bankDetails")} /> : vendorSection === "overview" ? <VendorDashboard businessName={vendorName} onNavigate={(key) => setVendorSection(key)} onSummary={handleVendorSummary} /> : vendorSection === "profile" || vendorSection === "bankDetails" || vendorSection === "changePassword" ? <VendorAccountScreen initialTab={vendorSection === "bankDetails" ? "bank" : vendorSection === "changePassword" ? "password" : "profile"} key={vendorSection} /> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrdersScreen onCreateOfflineSale={() => setVendorSection("sales")} onViewOfflineSale={() => setVendorSection("sales")} onViewOrder={(id, tab) => { setVendorOrderDetail({ id, tab: tab ?? "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "orderDetail" ? <VendorOrderDetailScreen initialTab={vendorOrderDetail?.tab} key={vendorOrderDetail?.id} onBack={() => setVendorSection("orders")} orderId={vendorOrderDetail?.id ?? 0} /> : vendorSection === "inventory" ? <VendorInventoryScreen onOpenProductMaster={() => setVendorSection("products")} /> : vendorSection === "sales" ? <VendorPosScreen onOpenReports={() => setVendorSection("salesReports")} /> : vendorSection === "salesReports" || vendorSection === "reports" ? <VendorSalesReports onOpenPos={() => setVendorSection("sales")} onOpenProducts={() => setVendorSection("products")} onViewOrder={(id) => { setVendorOrderDetail({ id, tab: "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "purchase" ? <VendorPurchasesScreen onOpenSuppliers={() => setVendorSection("masters")} /> : vendorSection === "products" ? <VendorProductMasterScreen initialSearch={productSearch} key={productSearch} onOpenManufacturers={() => setVendorSection("manufacturers")} onOpenStockEntry={() => setVendorSection("inventory")} /> : vendorSection === "masters" ? <VendorSuppliersScreen /> : vendorSection === "manufacturers" ? <VendorManufacturersScreen /> : vendorSection === "alerts" ? <VendorStockAlerts initialTab={stockAlertTab.tab} key={stockAlertTab.visit} onOpenProduct={(name) => { setProductSearch(name); setVendorSection("products"); }} /> : null;
   } else if (role === "customer") {
@@ -257,7 +261,6 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
       content = <CustomerOrderHistory onReorder={(request) => { void reorderIntoCart(request).then((added) => window.location.assign(added ? "/cart" : `/search?q=${encodeURIComponent(request.productName)}`)); }} />;
     } else content = <CustomerPortal guestMode={guestMode} onProfileChange={onProfileChange} section={customerSection} />;
   }
-  else content = <AdminPortal section={adminSection} />;
 
   const isVendor = role === "vendor";
   const isCustomer = role === "customer";
@@ -299,16 +302,5 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
     >{content}</CustomerAccountShell>;
   }
 
-  return <main className="requirements-shell">
-    <aside className="requirements-sidebar">
-      <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo /></button>
-      <div className="portal-role-card"><span><ShieldCheck size={18} /></span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>
-      <nav className="requirements-nav">{portalNavigation.admin.map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>
-      <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>
-    </aside>
-    <section className="requirements-main">
-      <header className="requirements-header"><div><span className="portal-kicker">{role.toUpperCase()} MODULE</span><h1>{roleTitle}</h1><p>Medby Pharmacy & Medicine Delivery</p></div><div><button aria-label="Notifications" type="button"><BellRing size={18} /></button><button type="button"><UserRound size={18} /> AD</button></div></header>
-      {content}
-    </section>
-  </main>;
+  return <AdminWorkspace onBack={onBack} onSignOut={onSignOut} userName={vendorName ?? "Admin"} />;
 }

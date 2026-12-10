@@ -27,7 +27,7 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
 
   const guestCustomer = role === "customer" && !sessionAuthorized;
   const needsOnboardingOrDashboard = authorized || (sessionAuthorized && role === "vendor") || guestCustomer;
-  const unifiedDashboard = (role === "vendor" || role === "customer") && authorized;
+  const unifiedDashboard = role !== "delivery" && authorized;
   const handleSignOut = useCallback(async () => {
     await signOutCurrentSession();
     setProfile(null);
@@ -61,8 +61,8 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
           initialRole={role}
           onBack={() => window.location.assign("/")}
           onProfileChange={guestCustomer ? updateProfile : undefined}
-          onSignOut={role === "vendor" || role === "customer" ? handleSignOut : undefined}
-          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : role === "customer" ? profile?.name ?? "Customer" : undefined}
+          onSignOut={handleSignOut}
+          vendorName={role === "vendor" ? profile?.name ?? "Vendor" : role === "customer" ? profile?.name ?? "Customer" : profile?.name || "Admin"}
         />)}
   </div>;
 }

@@ -18,9 +18,9 @@ type Payload = {
   error?: string;
 };
 
-export function AdminRegistrationList() {
+export function AdminRegistrationList({ initialQuery = "" }: { initialQuery?: string }) {
   const [payload, setPayload] = useState<Payload | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [role, setRole] = useState("all");
   const [status, setStatus] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
