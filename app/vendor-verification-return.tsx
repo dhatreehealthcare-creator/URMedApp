@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, CheckCircle2, MailCheck, ShieldCheck } from "lucide-react";
 import { isRoleSessionAuthorized, type WorkspaceProfile } from "../lib/role-access";
 import {
   inspectVendorVerificationReturn,
@@ -10,6 +9,7 @@ import {
   type VendorVerificationUser,
 } from "../lib/vendor-verification-return";
 import { getAuthClient } from "./marketplace-client";
+import { VendorAuthBrand, VendorAuthShell, VendorMailArt } from "./vendor-auth-ui";
 
 type ReturnState = { kind: "checking" | "signed_in" | "returned" | "error"; message: string };
 
@@ -103,20 +103,17 @@ export function VendorVerificationReturn({ initialProblem = false }: { initialPr
     return () => { mounted.current = false; };
   }, [initialProblem]);
 
-  return <main className="vendor-milestone-page">
-    <section className="vendor-milestone-shell verification-return-shell">
-      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> Medby marketplace</Link>
-      <div className={`milestone-hero ${state.kind}`}>
-        <span className="milestone-icon">{state.kind === "error" ? <AlertTriangle size={30} /> : state.kind === "returned" ? <MailCheck size={30} /> : state.kind === "signed_in" ? <CheckCircle2 size={30} /> : <ShieldCheck size={30} />}</span>
-        <small>VENDOR EMAIL VERIFICATION</small>
-        <h1>{state.kind === "error" ? "Verification needs attention" : state.kind === "returned" ? "Vendor sign-in required" : state.kind === "signed_in" ? "Verification completed" : "Securing verified session"}</h1>
-        <p>{state.message}</p>
-        <div className="milestone-actions">
-          <Link className="portal-primary" href="/vendor/login">Sign in with vendor email</Link>
-          <Link className="portal-outline" href={statusPath}>View registration status</Link>
-        </div>
-      </div>
-      <div className="milestone-privacy"><CheckCircle2 size={18} /><span><strong>Provider verification remains authoritative.</strong><small>Callback tokens are removed from the address before validation, and Medby confirms the resulting provider session server-side. The vendor sign-in fallback remains available if the link is expired or the session cannot be completed.</small></span></div>
-    </section>
-  </main>;
+  const title = state.kind === "error" ? "Verification needs attention" : state.kind === "returned" ? "Vendor sign-in required" : state.kind === "signed_in" ? "Email Verified!" : "Verifying your email…";
+
+  return <VendorAuthShell>
+    <VendorAuthBrand />
+    <VendorMailArt pending={state.kind !== "signed_in"} />
+    <h1>{title}</h1>
+    <div className={`va-notice ${state.kind === "error" ? "error" : "success"}`} role={state.kind === "error" ? "alert" : "status"}>{state.message}</div>
+    {state.kind === "signed_in" && <Link className="va-primary" href={statusPath}>View registration status</Link>}
+    {(state.kind === "error" || state.kind === "returned") && <>
+      <Link className="va-primary" href="/vendor/login">Sign in with vendor email</Link>
+      <Link className="va-outline" href="/vendor/verification-pending">Request a new link</Link>
+    </>}
+  </VendorAuthShell>;
 }

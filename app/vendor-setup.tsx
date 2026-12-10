@@ -4,6 +4,8 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, FileCheck2, Landmark, LockKeyhole, MapPin, RefreshCw, ShieldCheck, Store, Upload, UserRoundCheck } from "lucide-react";
 import { authenticatedFetch, getAuthClient } from "./marketplace-client";
 import { GeoLocationPicker } from "./geo-location-picker";
+import { useResendCooldown } from "./vendor-auth-ui";
+import { licenceFileError } from "../lib/vendor-auth-form";
 import { isValidGeoPoint } from "../lib/geo";
 import { isProviderIdentityConflict, verifiedContactConflictMessage } from "../lib/auth-identity-messages";
 import {
@@ -82,6 +84,8 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [licenceFile, setLicenceFile] = useState<File | null>(null);
+  const [licenceDragging, setLicenceDragging] = useState(false);
+  const { left: otpWait, start: startOtpWait } = useResendCooldown();
   const [pharmacistFile, setPharmacistFile] = useState<File | null>(null);
   const [phoneDraft, setPhoneDraft] = useState("");
   const [phoneOtp, setPhoneOtp] = useState("");
@@ -116,6 +120,19 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
         deliveryRadiusKm: String(storedDraft?.deliveryRadiusKm || result.vendor.deliveryRadiusKm || 5),
         licenceNumber: storedDraft?.licenceNumber || result.vendor.licenceNumber || "",
       });
+      // A new vendor's phone, landline and GST number were typed at sign-up and
+      // are held by the identity provider until the phone is verified.
+      if (!result.vendor.phone) {
+        const client = await getAuthClient();
+        const metadata = (await client?.auth.getUser())?.data.user?.user_metadata ?? {};
+        const typed = (value: unknown) => String(value ?? "").trim();
+        if (/^\d{10}$/.test(typed(metadata.phone))) setPhoneDraft(typed(metadata.phone));
+        setRegistrationDraft((current) => ({
+          ...current,
+          landline: current.landline || typed(metadata.landline),
+          gstNumber: current.gstNumber || typed(metadata.gst_number),
+        }));
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Vendor setup is unavailable");
     } finally { setLoading(false); }
@@ -162,7 +179,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
       const { error: authError } = await client.auth.updateUser({ phone: `+91${phoneDraft}` });
       if (authError && isProviderIdentityConflict(authError)) throw new Error(verifiedContactConflictMessage("phone"));
       if (authError) throw authError;
-      setProviderVerifiedPhone(""); setPhoneOtpSent(true); setMessage("OTP sent to the new phone number. The profile is unchanged until provider verification succeeds.");
+      setProviderVerifiedPhone(""); setPhoneOtpSent(true); startOtpWait(); setMessage("OTP sent to the new phone number. The profile is unchanged until provider verification succeeds.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Phone OTP could not be sent"); }
     finally { setBusy(""); }
   };
@@ -229,6 +246,12 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
   const submitPharmacist = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     void (async () => { setBusy("pharmacist"); setError(""); const documentId = await upload(pharmacistFile, "pharmacist_registration"); await save("pharmacist", { ...Object.fromEntries(form.entries()), documentId }); setPharmacistFile(null); })().catch((reason) => { setBusy(""); setError(reason instanceof Error ? reason.message : "Pharmacist registration could not be submitted"); });
+  };
+
+  const chooseLicence = (file: File | null) => {
+    const problem = file ? licenceFileError(file) : null;
+    if (problem) { setLicenceFile(null); setError(problem); return; }
+    setError(""); setLicenceFile(file);
   };
 
   const updateRegistration = <Key extends keyof RegistrationDraft>(key: Key, value: RegistrationDraft[Key]) => {
@@ -333,7 +356,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
         <label className="portal-field"><span>10-digit landline</span><input inputMode="numeric" maxLength={10} onChange={(event) => updateRegistration("landline", event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" value={registrationDraft.landline} /><small>Optional; exactly 10 digits when entered.</small></label>
         <label className="portal-field"><span>Account email</span><input readOnly value={vendor.email} /><small>{vendor.emailVerified ? "Email verified by the identity provider" : "Email verification is still pending; open the verification link before submission"}</small></label>
         <label className="portal-field"><span>GSTIN</span><input maxLength={15} onChange={(event) => updateRegistration("gstNumber", event.target.value.toUpperCase())} pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]" value={registrationDraft.gstNumber} /><small>Optional at registration; required before GST-rated sales.</small></label>
-        <div className="phone-verify-row wide"><button className="portal-outline" disabled={Boolean(busy) || phoneChangeReady} onClick={() => void sendPhoneOtp()} type="button">{phoneChangeReady ? "Phone verified" : busy === "phone-otp" ? "Sending…" : "Send phone OTP"}</button>{phoneOtpSent && <><input aria-label="Phone OTP" inputMode="numeric" maxLength={6} onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, ""))} placeholder="6-digit OTP" value={phoneOtp} /><button className="portal-secondary" disabled={Boolean(busy) || phoneOtp.length !== 6} onClick={() => void verifyPhoneOtp()} type="button">Verify OTP</button></>}</div>
+        <div className="phone-verify-row wide"><button className="portal-outline" disabled={Boolean(busy) || phoneChangeReady || otpWait > 0} onClick={() => void sendPhoneOtp()} type="button">{phoneChangeReady ? "Phone verified" : busy === "phone-otp" ? "Sending…" : otpWait > 0 ? `Resend OTP in ${otpWait}s` : phoneOtpSent ? "Resend OTP" : "Request OTP"}</button>{phoneOtpSent && <><input aria-label="Phone OTP" inputMode="numeric" maxLength={6} onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, ""))} placeholder="6-digit OTP" value={phoneOtp} /><button className="portal-secondary" disabled={Boolean(busy) || phoneOtp.length !== 6} onClick={() => void verifyPhoneOtp()} type="button">Verify OTP</button></>}</div>
       </div>}
       {registrationStep === 2 && <div className="portal-form-grid">
         <label className="portal-field wide"><span>Private registered address *</span><textarea maxLength={500} onChange={(event) => updateRegistration("address", event.target.value)} required rows={4} value={registrationDraft.address} /><small>Legal/compliance use only. Customers cannot see this address or its coordinates.</small></label>
@@ -348,7 +371,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
         <label className="portal-field"><span>Issue date</span><input onChange={(event) => updateRegistration("issuedOn", event.target.value)} type="date" value={registrationDraft.issuedOn} /></label>
         <label className="portal-field"><span>Valid from *</span><input onChange={(event) => updateRegistration("validFrom", event.target.value)} required type="date" value={registrationDraft.validFrom} /></label>
         <label className="portal-field"><span>Valid until *</span><input onChange={(event) => updateRegistration("validUntil", event.target.value)} required type="date" value={registrationDraft.validUntil} /></label>
-        <label className="portal-field wide"><span>Licence document *</span><div className="file-control"><Upload size={17} /><span>{licenceFile?.name || "Choose JPG, JPEG, PNG, PDF, DOC or DOCX (maximum 8 MB)"}</span><input accept=".jpg,.jpeg,.png,.pdf,.doc,.docx" onChange={(event) => setLicenceFile(event.target.files?.[0] || null)} required type="file" /></div></label>
+        <label className="portal-field wide"><span>Licence document *</span><div className={`file-control va-drop ${licenceDragging ? "dragging" : ""}`} onDragLeave={() => setLicenceDragging(false)} onDragOver={(event) => { event.preventDefault(); setLicenceDragging(true); }} onDrop={(event) => { event.preventDefault(); setLicenceDragging(false); chooseLicence(event.dataTransfer.files?.[0] ?? null); }}><Upload size={22} /><span>{licenceFile ? `${licenceFile.name} · ${(licenceFile.size / 1024 / 1024).toFixed(2)} MB` : "Choose a file or drag it here"}</span><small>JPG, JPEG, PNG, PDF, DOC or DOCX (maximum 8 MB)</small><input accept=".jpg,.jpeg,.png,.pdf,.doc,.docx" onChange={(event) => chooseLicence(event.target.files?.[0] ?? null)} type="file" /></div></label>
       </div>}
       {registrationStep === 4 && <div className="registration-review">
         <article><Store size={18} /><div><small>Business and contact</small><strong>{registrationDraft.businessName}</strong><p>{registrationDraft.ownerName} · {phoneDraft}{registrationDraft.landline ? ` · ${registrationDraft.landline}` : ""}<br />{vendor.email}{registrationDraft.gstNumber ? ` · ${registrationDraft.gstNumber}` : " · GSTIN not supplied"}</p></div><button onClick={() => setRegistrationStep(1)} type="button">Edit</button></article>

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, KeyRound, LogIn, LogOut, MailCheck, ShieldCheck } from "lucide-react";
+import { ArrowLeft, KeyRound, LogIn, LogOut, Lock, Mail, MailCheck, RotateCw, ShieldCheck } from "lucide-react";
 import {
   accountAccessPaths,
   accountPasswordPolicyMessage,
@@ -17,13 +17,20 @@ import {
 } from "../lib/account-access";
 import { customerVerificationReturnUrl } from "../lib/customer-registration";
 import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
+import { vendorVerificationProfileSeed, type VendorVerificationUser } from "../lib/vendor-verification-return";
 import type { WorkspaceProfile } from "../lib/role-access";
 import { getAuthClient } from "./marketplace-client";
 import { BrandLogo } from "./brand-logo";
+import { useResendCooldown, VendorAuthBrand, VendorAuthField, VendorAuthShell, VendorMailArt } from "./vendor-auth-ui";
 
 type Notice = { tone: "success" | "error"; message: string } | null;
 
-const roleLabel: Record<PublicAccountRole, string> = { customer: "Customer", vendor: "Vendor" };
+const CONNECTION_FAILURE = "We could not reach the sign-in service. Check your connection and try again.";
+
+/** A network or provider outage, as opposed to an answer about the account. */
+function isConnectionFailure(error: { name?: string; status?: number } | null | undefined) {
+  return Boolean(error && (error.name === "AuthRetryableFetchError" || (error.status ?? 0) >= 500));
+}
 
 async function activeProfile(accessToken: string) {
   const response = await fetch("/api/auth/profile", {
@@ -34,7 +41,20 @@ async function activeProfile(accessToken: string) {
   return response.ok ? payload.profile ?? null : null;
 }
 
-export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mode: AccountAccessMode }) {
+/** A verified vendor whose email link never finished still gets their account record on first login. */
+async function createVerifiedVendorProfile(accessToken: string, user: VendorVerificationUser) {
+  const seed = vendorVerificationProfileSeed(user);
+  if (!seed) return null;
+  const response = await fetch("/api/auth/profile", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(seed),
+  });
+  const payload = await response.json() as { profile?: WorkspaceProfile | null };
+  return response.ok ? payload.profile ?? null : null;
+}
+
+export function AccountAccessPage({ role, mode, embedded = false }: { role: PublicAccountRole; mode: AccountAccessMode; embedded?: boolean }) {
   const paths = accountAccessPaths(role);
   const mounted = useRef(false);
   const recoveryStarted = useRef(false);
@@ -45,6 +65,8 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const [otherEmail, setOtherEmail] = useState(false);
+  const cooldown = useResendCooldown();
 
   useEffect(() => {
     mounted.current = true;
@@ -98,14 +120,21 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
       if (!client) throw new Error("Authentication keys are not connected yet");
       const result = await client.auth.signInWithPassword({ email: email.trim(), password });
       if (result.error || !result.data.session) {
+        if (isConnectionFailure(result.error)) throw new Error(CONNECTION_FAILURE);
         if (/email not confirmed/i.test(result.error?.message ?? "")) {
+          // An unverified vendor gets a fresh link straight away. A provider
+          // rate limit is not fatal: the pending screen offers resend again.
+          if (role === "vendor") {
+            await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: vendorVerificationReturnUrl(window.location.origin) } }).catch(() => {});
+          }
           sessionStorage.setItem(`urmed_pending_verification_${role}`, email.trim().toLowerCase());
           window.location.assign(paths.verificationPending);
           return;
         }
         throw new Error(GENERIC_LOGIN_FAILURE);
       }
-      const profile = await activeProfile(result.data.session.access_token);
+      let profile = await activeProfile(result.data.session.access_token);
+      if (!profile && role === "vendor") profile = await createVerifiedVendorProfile(result.data.session.access_token, result.data.user);
       const destination = profile ? postLoginPath(role, profile) : null;
       if (!destination) {
         await client.auth.signOut();
@@ -117,7 +146,7 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
       }
       window.location.assign(destination);
     } catch (reason) {
-      const message = reason instanceof Error && /not connected/i.test(reason.message) ? reason.message : GENERIC_LOGIN_FAILURE;
+      const message = reason instanceof Error && (/not connected/i.test(reason.message) || reason.message === CONNECTION_FAILURE) ? reason.message : GENERIC_LOGIN_FAILURE;
       setNotice({ tone: "error", message });
     } finally { setBusy(false); }
   };
@@ -130,8 +159,11 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
       const emailRedirectTo = role === "vendor"
         ? vendorVerificationReturnUrl(window.location.origin)
         : customerVerificationReturnUrl(window.location.origin);
-      await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo } });
+      const result = await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo } });
+      if (isConnectionFailure(result.error)) { setNotice({ tone: "error", message: CONNECTION_FAILURE }); return; }
       sessionStorage.setItem(`urmed_pending_verification_${role}`, email.trim().toLowerCase());
+      setOtherEmail(false);
+      cooldown.start();
       setNotice({ tone: "success", message: GENERIC_VERIFICATION_RESEND_NOTICE });
     } catch (reason) {
       if (reason instanceof Error && /not connected/i.test(reason.message)) setNotice({ tone: "error", message: reason.message });
@@ -144,9 +176,11 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
     try {
       const client = await getAuthClient();
       if (!client) throw new Error("Authentication keys are not connected yet");
-      await client.auth.resetPasswordForEmail(email.trim(), {
+      const result = await client.auth.resetPasswordForEmail(email.trim(), {
         redirectTo: new URL(paths.resetPassword, window.location.origin).toString(),
       });
+      if (isConnectionFailure(result.error)) { setNotice({ tone: "error", message: CONNECTION_FAILURE }); return; }
+      cooldown.start();
       setNotice({ tone: "success", message: GENERIC_PASSWORD_RECOVERY_NOTICE });
     } catch (reason) {
       if (reason instanceof Error && /not connected/i.test(reason.message)) setNotice({ tone: "error", message: reason.message });
@@ -187,11 +221,6 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
     if (stored) setEmail(stored);
   }, [mode, role]);
 
-  const title = mode === "login" ? `${roleLabel[role]} login`
-    : mode === "verification-pending" ? "Email verification pending"
-      : mode === "forgot-password" ? "Recover password"
-        : mode === "reset-password" ? "Set a new password"
-          : "Signed out";
   const Icon = mode === "login" ? LogIn : mode === "verification-pending" ? MailCheck : mode === "sign-out" ? LogOut : KeyRound;
 
   if (role === "customer") {
@@ -261,51 +290,73 @@ export function AccountAccessPage({ role, mode }: { role: PublicAccountRole; mod
     </main>;
   }
 
-  return <main className="vendor-milestone-page">
-    <section className="vendor-milestone-shell">
-      <Link className="milestone-back" href="/"><ArrowLeft size={16} /> Medby marketplace</Link>
-      <div className={`milestone-hero ${notice?.tone === "error" ? "error" : ""}`}>
-        <span className="milestone-icon"><Icon size={30} /></span>
-        <small>{role.toUpperCase()} ACCOUNT ACCESS</small>
-        <h1>{title}</h1>
-        <p>{mode === "login" ? `Use the verified ${role} email and password. This page cannot create accounts or switch account roles.`
-          : mode === "verification-pending" ? "Request another provider verification message without revealing whether an account exists."
-            : mode === "forgot-password" ? "Request a role-scoped recovery link. The same response is shown for recognized and unrecognized emails."
-              : mode === "reset-password" ? "A valid recovery session for this account role is required before a password can be changed."
-                : busy ? "Ending the current provider session…" : signedOut ? "The provider session has ended on this browser." : "Session sign-out completed."}</p>
-        {notice && <div className={`auth-message ${notice.tone}`}>{notice.message}</div>}
+  const notices = notice && <div className={`va-notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</div>;
+  const backToLogin = <Link className="va-back-link" href={paths.login}><ArrowLeft size={16} /> Back to Login</Link>;
+  const emailField = <VendorAuthField autoComplete="email" icon={<Mail size={18} />} label="Email address" onChange={(event) => setEmail(event.target.value)} placeholder="Email address" quiet required type="email" value={email} />;
 
-        {mode === "login" && <form className="portal-form-grid one" onSubmit={submitLogin}>
-          <label className="portal-field"><span>Email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-          <label className="portal-field"><span>Password *</span><input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
-          <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Signing in…" : "Sign in securely"}</button>
-        </form>}
+  return <VendorAuthShell embedded={embedded}>
+    <VendorAuthBrand />
 
-        {mode === "verification-pending" && <form className="portal-form-grid one" onSubmit={resendVerification}>
-          <label className="portal-field"><span>Registration email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-          <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Requesting…" : "Resend verification email"}</button>
-        </form>}
+    {mode === "login" && <>
+      <h1>Vendor Login</h1>
+      <p className="va-lead">Login to your Medby Vendor Portal.</p>
+      {notices}
+      <form className="va-form" onSubmit={submitLogin}>
+        {emailField}
+        <VendorAuthField autoComplete="current-password" icon={<Lock size={18} />} label="Password" onChange={(event) => setPassword(event.target.value)} placeholder="Password" quiet required type="password" value={password} />
+        <button className="va-primary" disabled={busy} type="submit">{busy ? "Logging in…" : "Login"}</button>
+      </form>
+      <Link className="va-text-link" href={paths.forgotPassword}>Forgot Password?</Link>
+      <div className="va-tip"><ShieldCheck aria-hidden="true" size={24} /><p>Use your verified email to login. Please verify your email if you have not completed the verification yet.</p></div>
+      <p className="va-foot">New pharmacy? <Link href="/vendor/register">Register as a vendor</Link></p>
+    </>}
 
-        {mode === "forgot-password" && <form className="portal-form-grid one" onSubmit={requestRecovery}>
-          <label className="portal-field"><span>Account email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-          <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Requesting…" : "Send password recovery instructions"}</button>
-        </form>}
+    {mode === "verification-pending" && <>
+      <VendorMailArt pending />
+      <h1>Email Verification Pending</h1>
+      <p className="va-lead">Your email is not verified yet.</p>
+      {notices}
+      {email && !otherEmail && <div className="va-tip"><Mail aria-hidden="true" size={24} /><p>A verification link was sent to<strong className="va-block">{email}</strong></p></div>}
+      <p className="va-lead">Please open the email and click the verification link to activate your account.</p>
+      <form className="va-form" onSubmit={resendVerification}>
+        {(!email || otherEmail) && emailField}
+        <button className="va-primary" disabled={busy || cooldown.left > 0} type="submit"><RotateCw aria-hidden="true" size={17} /> {busy ? "Sending…" : cooldown.left > 0 ? `Resend in ${cooldown.left}s` : "Resend Verification Link"}</button>
+      </form>
+      {email && !otherEmail && <button className="va-outline" onClick={() => { setOtherEmail(true); setEmail(""); setNotice(null); }} type="button">Use a Different Email</button>}
+      {(otherEmail || !email) && <p className="va-foot">Registered with the wrong email? <Link href="/vendor/register">Register again with the correct one</Link></p>}
+      {backToLogin}
+    </>}
 
-        {mode === "reset-password" && recoveryReady && <form className="portal-form-grid one" onSubmit={resetPassword}>
-          <label className="portal-field"><span>New password *</span><input autoComplete="new-password" minLength={12} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /><small>Use uppercase, lowercase, a number and a symbol.</small></label>
-          <label className="portal-field"><span>Confirm new password *</span><input autoComplete="new-password" minLength={12} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>
-          <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Changing…" : "Change password"}</button>
-        </form>}
+    {mode === "forgot-password" && <>
+      <h1>Forgot Password</h1>
+      <p className="va-lead">Enter your registered email. We’ll send a password reset link.</p>
+      {notices}
+      <form className="va-form" onSubmit={requestRecovery}>
+        {emailField}
+        <button className="va-primary" disabled={busy || cooldown.left > 0} type="submit">{busy ? "Sending…" : cooldown.left > 0 ? `Send again in ${cooldown.left}s` : "Send Reset Link"}</button>
+      </form>
+      {backToLogin}
+    </>}
 
-        {mode === "reset-password" && busy && <div className="milestone-actions"><span>Validating the recovery session…</span></div>}
-        {mode === "sign-out" && !busy && <div className="milestone-actions"><Link className="portal-primary" href={paths.login}>Return to {role} login</Link></div>}
-        {mode !== "sign-out" && <div className="milestone-actions">
-          {mode !== "login" && <Link className="portal-outline" href={paths.login}>Back to login</Link>}
-          {mode === "login" && <><Link className="portal-outline" href={paths.verificationPending}>Verification pending</Link><Link className="portal-outline" href={paths.forgotPassword}>Forgot password</Link></>}
-          {mode === "forgot-password" && <Link className="portal-outline" href={paths.verificationPending}>Need email verification?</Link>}
-        </div>}
-      </div>
-      <div className="milestone-privacy"><ShieldCheck size={18} /><span><strong>Provider-backed access only.</strong><small>These pages never accept a browser-supplied role or verification flag. Verification and recovery messages use neutral responses, and recovery tokens are removed from the address before validation.</small></span></div>
-    </section>
-  </main>;
+    {mode === "reset-password" && <>
+      <h1>Reset Password</h1>
+      <p className="va-lead">Choose a new password for your vendor account.</p>
+      {notices}
+      {busy && !recoveryReady && <p className="va-lead" role="status">Checking your reset link…</p>}
+      {recoveryReady && <form className="va-form" onSubmit={resetPassword}>
+        <VendorAuthField autoComplete="new-password" hint="At least 12 characters with upper and lower case, a number and a symbol." icon={<Lock size={18} />} label="New password" minLength={12} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
+        <VendorAuthField autoComplete="new-password" icon={<Lock size={18} />} label="Confirm new password" minLength={12} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} />
+        <button className="va-primary" disabled={busy} type="submit">{busy ? "Saving…" : "Reset Password"}</button>
+      </form>}
+      {!busy && !recoveryReady && notice?.tone === "error" && <Link className="va-primary" href={paths.forgotPassword}>Request a new link</Link>}
+      {backToLogin}
+    </>}
+
+    {mode === "sign-out" && <>
+      <h1>{busy ? "Signing out…" : "Signed out"}</h1>
+      <p className="va-lead">{busy ? "Ending your session." : signedOut ? "You have been signed out on this device." : "Sign-out finished."}</p>
+      {notices}
+      {!busy && <Link className="va-primary" href={paths.login}>Return to Vendor Login</Link>}
+    </>}
+  </VendorAuthShell>;
 }
