@@ -103,3 +103,18 @@ Commit `16bdb67`, version `0e42d306-bbf5-427e-ad40-9358f01ee59b`. 2 stores: 1 ac
 Unit 567 passed, 1 skipped; stores PostgreSQL 7 checks; integration, TypeScript, lint (0 errors) and build passed. Headless Chrome with sample data at 1672 to 360 px: no overflow; markers, list/marker selection, zoom, fit-all, search and view switching worked; no tiles requested on narrow screens until the map was opened; tile requests carried only tile numbers and the site address.
 
 Staging (commit `7472b7b`, version `83d69902-a98a-4b14-9e00-d4708dffb2d2`): street tiles loaded around the one located store, its marker and popup worked, no tile error and no horizontal overflow.
+
+# Page 05 Store Ledgers, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests (includes the D1 calculations) | 571 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 33 files | 236 passed, 3 failed on the first run, all in the email outbox and vendor onboarding files; both files passed in two further runs and none of their code changed (timing-dependent tests) |
+| Ledgers on PostgreSQL (`PG_ADMIN_LEDGERS_TEST=1`) | 7 checks passed: access (401/403), store totals including stores with none, search/store/period filters, account totals, running totals, pages/empty/unknown store, and no ledger, audit or journal rows changed by viewing |
+| API integration on D1 against the production build | passed, including ledger totals and access |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow on the directory or the full ledger. Selecting stores, a store with no entries, search, store and period filters, Reset, full ledger, account filter, View All, breadcrumb, Expense entry, empty and error states worked; no script errors.
+
+Found and fixed: after saving an expense or assigning a delivery rider, the form raised an error although the record was saved.

@@ -16,7 +16,7 @@
 | # | Issue |
 |---|---|
 | I1 | The Registrations page filters dates by UTC; the dashboard counts by Indian date. Registrations between midnight and 5:30 am fall on different days. |
-| I2 | The expense and delivery-assignment forms read the form after saving, which raises an error after a successful save. |
+| I2 | Fixed on 11 December 2026: the expense and delivery-assignment forms raised an error after a successful save. |
 | I3 | Pages other than the dashboard still have their earlier design. |
 
 ## Page 02 decisions (current behaviour kept until decided)
@@ -48,3 +48,11 @@
 | D13 | Should administrators be able to add a store? | No such function exists, so there is no button |
 | D14 | Should the map show streets, as in the mockup? | Decided by the owner: yes, OpenStreetMap. The provider can tell which area is being viewed. Its free tile service is meant for light use; a paid tile provider may be needed if admin traffic grows |
 | D15 | Stores have no city or state field. | The city comes from the free-text address; the state shown in the mockup is not available |
+
+## Page 05
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D16 | The mockup shows Billed, Received and Outstanding. Should the system track them per store? | Not shown. Defining what a store is billed and owes needs an accounting decision and likely new records |
+| D17 | Is full store accounting wanted (chart of accounts, opening balances, reconciliation, balance sheet)? | Not built. Confirm the policy with an accountant first (roadmap P6-04) |
+| D18 | Should stores have a store code? | None exists; adding one needs a schema change |

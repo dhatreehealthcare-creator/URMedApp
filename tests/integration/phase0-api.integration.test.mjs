@@ -1887,6 +1887,17 @@ export async function runPhase0IntegrationSuite() {
     assert.ok(activeOnly.payload.points.every((point) => point.active));
     await expectStatus(api("/api/admin/stores/map", { token: context.tokens.vendor }), 403, "vendors cannot read store locations");
 
+    // Store ledgers on D1: the directory and one store agree, and only admins may read them.
+    const books = await expectStatus(api("/api/admin/store-ledgers?pageSize=100", { token: context.tokens.admin }), 200, "store ledgers");
+    const active = books.payload.stores.find((row) => row.entries > 0);
+    assert.ok(active, "the fixtures post ledger entries");
+    const book = await expectStatus(api(`/api/admin/store-ledgers/${active.storeId}`, { token: context.tokens.admin }), 200, "one store ledger");
+    assert.equal(book.payload.totals.entries, active.entries);
+    assert.equal(book.payload.totals.debitPaise, active.debitPaise);
+    const oneAccount = await expectStatus(api(`/api/admin/store-ledgers/${active.storeId}?account=${book.payload.accounts[0].accountCode}`, { token: context.tokens.admin }), 200, "one account with running total");
+    assert.equal(oneAccount.payload.entries[0].runningPaise !== null, true);
+    await expectStatus(api("/api/admin/store-ledgers", { token: context.tokens.vendor }), 403, "vendors cannot read admin ledgers");
+
     // Product categories on D1: add, refuse a duplicate, deactivate, and check what a pharmacy can then pick.
     const categories = await expectStatus(api("/api/admin/product-categories", { token: context.tokens.admin }), 200, "product categories");
     assert.ok(categories.payload.categories.some((row) => row.name === "Tablet"));

@@ -5,8 +5,9 @@
 | 01 | Admin Dashboard | Implemented 11 December 2026; approved |
 | 02 | Registrations | Implemented 11 December 2026; approved |
 | 03 | Product Categories | Implemented 11 December 2026; approved |
-| 04 | Registered Stores | Implemented 11 December 2026; awaiting owner review |
-| 05 onwards | Ledgers, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 04 | Registered Stores | Implemented 11 December 2026; approved |
+| 05 | Store Ledgers | Implemented 11 December 2026; awaiting owner review |
+| 06 onwards | Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -33,7 +34,8 @@
 | Product categories (Tablet, Capsule, …) | Product Categories |
 | Product master and approvals | Product Master |
 | Store location map | Registered Stores |
-| Ledgers and expense entry | Store Ledgers → Ledgers & expense entry |
+| Store ledgers | Store Ledgers → Store Ledgers |
+| Expense entry | Store Ledgers → Expense entry |
 | COD custody, Razorpay settlements | Store Ledgers |
 | Operational reports | Stock Reports, Sales Reports, Expenses |
 | Delivery dispatch, delivery report | Home Delivery |
@@ -76,3 +78,15 @@
 | Store table | Matches | an inactive store shows why |
 | Map | Matches: OpenStreetMap streets, markers, zoom, popup | |
 | Pagination | Matches | 25 per page |
+
+## Page 05 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title | Matches | description reads "ledger transactions and account information" |
+| Four summary cards | Layout matches | Total Stores, Ledger Entries, Total Debits, Total Credits instead of Billed, Received, Outstanding (D16) |
+| Search, Store, period, Reset | Matches | the period is two date fields; no search by store code |
+| Store table | Layout matches | no Store Code (none exists); Entries, Debits, Credits, Last entry |
+| Selected store panel | Matches | balances by account, then recent transactions |
+| View Full Ledger | Matches | account filter, period, pages; running total when one account is chosen |
+| Sidebar | Matches, with sub-entries | Expense entry, COD custody, Razorpay settlements |

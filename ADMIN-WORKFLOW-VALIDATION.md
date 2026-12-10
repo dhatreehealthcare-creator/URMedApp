@@ -127,3 +127,31 @@ A store can count as "Approved" on Registrations and be Inactive here if its lic
 Private coordinates and addresses are returned only by the administrator endpoint. The public catalogue does not include them.
 
 The map shows OpenStreetMap street tiles (owner decision, 11 December 2026). The tile provider receives tile numbers and the site address, so it can tell which area an administrator is viewing; it receives no store names or records. No tiles load until a map is on screen.
+
+# Page 05 Store Ledgers
+
+New read-only APIs, administrators only: `GET /api/admin/store-ledgers` and `GET /api/admin/store-ledgers/[id]` (id 0 = entries with no store). Nothing is posted, changed or migrated; `gl_enabled` stays 0.
+
+## What the ledger holds
+
+`ledger_entries`: store, account code, date, description, debit, credit, source type and source id. Posted automatically by counter sales, online orders and payments, refunds and returns, purchases, supplier payments and returns, stock adjustments, credit collections, settlements and administrator expenses. Each transaction writes matching debit and credit lines.
+
+## Shown, and how it is calculated
+
+| Item | Calculation |
+|---|---|
+| Total Stores | all pharmacies; "with ledger entries" counts those with at least one line in the period |
+| Ledger Entries, Total Debits, Total Credits | sums of the lines in the chosen period, all stores and platform entries |
+| Per store: entries, debits, credits, last entry | the same, for that store |
+| Balances by account | debits less credits per account code for the period; Dr or Cr says which is larger |
+| Running total | shown only for one account: that account added up from its first recorded line, including lines before the period |
+
+## Not shown, because the data cannot support it
+
+- Billed, received and outstanding per store: no such measure exists; customer credit is tracked per customer, not as a store balance.
+- Store codes.
+- A single running balance across accounts: debits and credits cancel out.
+
+## Not built (would need accounting approval)
+
+Chart of accounts and account names, opening balances, period closing, reconciliation, trial balance, profit and loss, balance sheet, ledger export, manual journal entries.

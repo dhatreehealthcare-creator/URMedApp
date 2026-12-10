@@ -9,7 +9,7 @@ import { BrandLogo } from "./brand-logo";
 import styles from "./admin-portal.module.css";
 
 export type AdminSection =
-  | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "products" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
+  | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "products" | "stores" | "accounts" | "expense_entry" | "cod_custody" | "razorpay_settlements"
   | "stock_reports" | "sales_reports" | "expense_reports" | "delivery" | "settings" | "architecture";
 export type AdminSearchScope = "registrations" | "stores" | "products" | "delivery";
 export type AdminPendingCounts = { vendorRegistrations: number; productApprovals: number; prescriptionReviews: number; lowStock: number };
@@ -26,7 +26,7 @@ const NAV: NavItem[] = [
   { key: "products", label: "Product Master", icon: <Pill size={19} /> },
   { key: "stores", label: "Registered Stores", icon: <Store size={19} /> },
   { key: "accounts", label: "Store Ledgers", icon: <ReceiptText size={19} />, children: [
-    { key: "accounts", label: "Ledgers & expense entry" }, { key: "cod_custody", label: "COD custody" }, { key: "razorpay_settlements", label: "Razorpay settlements" },
+    { key: "accounts", label: "Store Ledgers" }, { key: "expense_entry", label: "Expense entry" }, { key: "cod_custody", label: "COD custody" }, { key: "razorpay_settlements", label: "Razorpay settlements" },
   ] },
   { key: "stock_reports", label: "Stock Reports", icon: <ChartColumnBig size={19} /> },
   { key: "sales_reports", label: "Sales Reports", icon: <ChartLine size={19} /> },
