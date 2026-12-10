@@ -133,6 +133,7 @@ test("every admin UI request uses the authenticated request helper", () => {
     "../app/admin-registration-list.tsx",
     "../app/admin-operational-reports.tsx",
     "../app/admin-store-map.tsx",
+    "../app/admin-registered-stores.tsx",
     "../app/manufacturer-master.tsx",
     "../app/product-alternates.tsx",
     "../app/product-master.tsx",

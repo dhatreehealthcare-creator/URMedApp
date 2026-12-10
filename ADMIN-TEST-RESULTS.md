@@ -78,3 +78,18 @@ Headless Chrome with sample data: 1586, 1440, 1280, 1024, 768, 390 and 360 px ha
 ## Staging, signed in as administrator (Page 03)
 
 Commit `50c3c88`, version `aebb6553-ca6f-4039-9b7a-471b76a5168e`. The eight stored categories load, all active; search, status filter (empty result), Reset, the edit dialog (name filled in), the deactivation confirmation (6 products use Tablet) and Product Master work, with no horizontal overflow. Nothing was saved on staging: add, rename and deactivate are **not** exercised there.
+
+# Page 04 Registered Stores, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 567 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 32 files | 230 passed, 0 failed |
+| Stores on PostgreSQL (`PG_ADMIN_STORES_TEST=1`) | 7 checks passed: access (401/403), counts, search by name/location/contact, status and city filters, map points and missing coordinates, private data absent from the public catalogue, pagination |
+| API integration on D1 against the production build | passed, including store counts and access |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: list and map views at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. List-to-map and marker-to-list selection, zoom, search, filters (kept across views), Reset, More filters, pagination, details, the actions menu, empty and error states worked; no script errors and no requests to outside hosts.
+
+Found and fixed: a store with blank coordinates was plotted at 0,0.

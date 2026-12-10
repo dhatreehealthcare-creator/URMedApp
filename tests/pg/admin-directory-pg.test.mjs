@@ -65,8 +65,10 @@ test("admin registration and store map routes use native PostgreSQL with poisone
       id bigint PRIMARY KEY, profile_id bigint, business_name text NOT NULL, owner_name text NOT NULL,
       registration_status text NOT NULL, approval_status text NOT NULL, compliance_status text NOT NULL,
       suspended_at timestamptz, home_delivery boolean NOT NULL, latitude text NOT NULL, longitude text NOT NULL,
-      address text NOT NULL DEFAULT ''
+      address text NOT NULL DEFAULT '', phone text NOT NULL DEFAULT '', email text NOT NULL DEFAULT ''
     );
+    CREATE TABLE vendor_licences (vendor_id bigint, verification_status text, suspended_at timestamptz, valid_from date, valid_until date);
+    CREATE TABLE pharmacists (vendor_id bigint, verification_status text, active boolean, valid_from date, valid_until date);
     CREATE TABLE customer_addresses (id bigint PRIMARY KEY, profile_id bigint NOT NULL, address text NOT NULL,
       is_default boolean NOT NULL);
     CREATE TABLE vendor_staff (id bigint PRIMARY KEY, vendor_id bigint NOT NULL, profile_id bigint NOT NULL,

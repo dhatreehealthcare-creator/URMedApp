@@ -102,3 +102,26 @@ API: `/api/admin/product-categories` — GET (search, status, page), POST (add),
 | While inactive | not offered to pharmacies for new or edited products; its products stay in the catalogue but get no alternative-medicine suggestions, and editing one requires choosing an active category |
 | Activate | immediate |
 | Audit | every add and change recorded with who, before and after |
+
+# Page 04 Registered Stores
+
+API: `GET /api/admin/stores/map` (the existing endpoint, extended with `state`, `city`, `page`, `pageSize`, `summary`, `cities`, `points`). Administrators only, not cached. Details reuse the Page 02 registration panel. No schema change.
+
+## Definitions
+
+| Item | Rule |
+|---|---|
+| Total Stores | every pharmacy record |
+| Active | the rule customers are served by (`lib/operational-vendor.ts`): registration submitted, approved, compliance verified, not suspended, current verified drug licence and pharmacist |
+| Inactive | every other store; the row says why: Suspended, Rejected, Registration not submitted, Awaiting review, or Licence or pharmacist not current |
+| Cities / Locations | distinct towns, taken from the end of each registered address |
+| Cards | whole directory; filters do not change them |
+| Search | store or owner name, registered or public address, phone, email |
+| Map point | the published public point if there is one, otherwise the private registered point; the popup says which |
+| No location | blank or 0,0 coordinates: the store stays in the list, marked "Map location unavailable" |
+
+A store can count as "Approved" on Registrations and be Inactive here if its licence or pharmacist has expired.
+
+## Privacy
+
+Private coordinates and addresses are returned only by the administrator endpoint. The public catalogue does not include them. The map loads nothing from outside services.

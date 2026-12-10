@@ -4,8 +4,9 @@
 |---|---|---|
 | 01 | Admin Dashboard | Implemented 11 December 2026; approved |
 | 02 | Registrations | Implemented 11 December 2026; approved |
-| 03 | Product Categories | Implemented 11 December 2026; awaiting owner review |
-| 04 onwards | Stores, Ledgers, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 03 | Product Categories | Implemented 11 December 2026; approved |
+| 04 | Registered Stores | Implemented 11 December 2026; awaiting owner review |
+| 05 onwards | Ledgers, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -62,3 +63,16 @@
 | Table: name, status, edit and on/off | Matches | Names are the stored ones ("Aerosol", "Transdermal Patch") |
 | Pagination | Matches | 25 per page |
 | Sidebar | Matches, plus "Product Master" | the product approval queue that used to sit under this entry needed its own (D12) |
+
+## Page 04 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, description | Matches | |
+| "Add Store" button | Left out | administrators cannot create stores (D13) |
+| Four summary cards | Matches, live counts | |
+| List View / Map View | Matches | |
+| Search, Status, City, Reset | Matches | plus "More" holding the earlier approval, home-delivery and map-point filters |
+| Store table | Matches | an inactive store shows why |
+| Map | Positions, zoom and popup match | no street map behind the markers (D14) |
+| Pagination | Matches | 25 per page |

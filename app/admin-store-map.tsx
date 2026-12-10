@@ -1,66 +1,102 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { LocateFixed, MapPin, RefreshCw, Search } from "lucide-react";
-import { authenticatedFetch } from "./marketplace-client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, LocateFixed, Minus, Plus, Store as StoreIcon } from "lucide-react";
+import styles from "./admin-stores.module.css";
 
-type Point = { latitude: number; longitude: number };
-type Store = {
-  vendorId: number; businessName: string; ownerName: string; registrationStatus: string;
-  approvalStatus: string; complianceStatus: string; effectiveStatus: string; homeDelivery: boolean;
-  privatePoint: Point | null;
-  publicLocation: (Point & { label: string; address: string; pickupEnabled: boolean; serviceEnabled: boolean }) | null;
-};
-type Payload = {
-  privacy: string; stores: Store[]; truncated: boolean;
-  counts: { total: number; published: number; privateLocated: number; approved: number; suspended: number };
-  error?: string;
+export type StorePointer = {
+  vendorId: number; profileId: number | null; businessName: string; city: string;
+  active: boolean; published: boolean; latitude: number; longitude: number;
 };
 
-function plot(point: Point) {
-  const left = Math.max(1, Math.min(99, ((point.longitude - 68) / 30) * 100));
-  const top = Math.max(1, Math.min(99, ((37 - point.latitude) / 31) * 100));
-  return { left: `${left}%`, top: `${top}%` };
+const KM_PER_DEGREE = 111.32;
+
+/** The largest round distance that fits in about a quarter of the map. */
+function scaleStep(kilometres: number) {
+  const power = 10 ** Math.floor(Math.log10(kilometres));
+  return ([5, 2, 1].find((factor) => factor * power <= kilometres) ?? 1) * power;
 }
 
-export function AdminStoreMap({ initialQuery = "" }: { initialQuery?: string }) {
-  const [payload, setPayload] = useState<Payload | null>(null);
-  const [query, setQuery] = useState(initialQuery);
-  const [status, setStatus] = useState("all");
-  const [location, setLocation] = useState("all");
-  const [homeDelivery, setHomeDelivery] = useState("all");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
-    const parameters = new URLSearchParams({ status, location, homeDelivery });
-    if (query.trim()) parameters.set("q", query.trim());
-    try {
-      const response = await authenticatedFetch(`/api/admin/stores/map?${parameters}`, { cache: "no-store" });
-      const next = await response.json() as Payload;
-      if (!response.ok) throw new Error(next.error || "Store locations are unavailable");
-      setPayload(next);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Store locations are unavailable"); }
-    finally { setLoading(false); }
-  }, [homeDelivery, location, query, status]);
-  useEffect(() => { // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
-  return <section className="portal-panel">
-    <div className="portal-panel-heading"><div><span className="portal-kicker">ADMIN-ONLY STORE LOCATIONS</span><h2>Registered-store location plot</h2><p>{payload?.privacy || "Private legal coordinates stay within the authenticated administration workspace."}</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
-    <form className="portal-form-grid" onSubmit={(event) => { event.preventDefault(); void load(); }}>
-      <label className="portal-field"><span>Store or owner</span><input onChange={(event) => setQuery(event.target.value)} placeholder="Search locations" value={query} /></label>
-      <label className="portal-field"><span>Status</span><select onChange={(event) => setStatus(event.target.value)} value={status}><option value="all">All statuses</option><option value="approved">Approved</option><option value="pending">Pending</option><option value="testing">Testing</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option></select></label>
-      <label className="portal-field"><span>Location state</span><select onChange={(event) => setLocation(event.target.value)} value={location}><option value="all">All locations</option><option value="published">Public point published</option><option value="unpublished">Public point unpublished</option><option value="private_missing">Private location missing</option></select></label>
-      <label className="portal-field"><span>Home delivery</span><select onChange={(event) => setHomeDelivery(event.target.value)} value={homeDelivery}><option value="all">All</option><option value="yes">Enabled</option><option value="no">Disabled</option></select></label>
-      <button className="portal-primary" type="submit"><Search size={15} /> Apply filters</button>
-    </form>
-    {error && <div className="recovery-error"><MapPin size={18} /><span><strong>Store map unavailable</strong><small>{error}</small></span></div>}
-    {payload && <div className="recovery-counts"><article><MapPin size={19} /><span><small>Filtered stores</small><strong>{payload.counts.total}</strong></span></article><article><MapPin size={19} /><span><small>Published points</small><strong>{payload.counts.published}</strong></span></article><article><LocateFixed size={19} /><span><small>Private legal points</small><strong>{payload.counts.privateLocated}</strong></span></article><article><MapPin size={19} /><span><small>Approved / suspended</small><strong>{payload.counts.approved} / {payload.counts.suspended}</strong></span></article></div>}
-    {loading ? <div className="recovery-loading"><span className="catalogue-loader" /> Loading store locations…</div> : payload && <div className="portal-split">
-      <div className="admin-location-plot" aria-label="Privacy-safe coordinate plot of registered pharmacies"><span className="plot-north">North</span><span className="plot-caption">India coordinate extent · no external map tiles</span>{payload.stores.flatMap((store) => { const point = store.publicLocation || store.privatePoint; return point ? [<button aria-label={`${store.businessName}, ${store.publicLocation ? "published public point" : "private legal point"}`} className={`admin-location-marker ${store.publicLocation ? "public" : "private"}`} key={store.vendorId} style={plot(point)} title={`${store.businessName} · ${store.publicLocation ? "published" : "private legal"}`} type="button"><MapPin size={15} /></button>] : []; })}</div>
-      <div className="history-cards">{payload.stores.map((store) => <article key={store.vendorId}><span><MapPin size={18} /></span><div><strong>{store.businessName}</strong><small>{store.ownerName} · {store.effectiveStatus} · {store.complianceStatus}</small><em>{store.publicLocation ? `${store.publicLocation.label}: ${store.publicLocation.address}` : store.privatePoint ? `Private legal point ${store.privatePoint.latitude.toFixed(4)}, ${store.privatePoint.longitude.toFixed(4)}` : "Location missing"}</em></div></article>)}</div>
-    </div>}
-    {payload?.truncated && <p className="secure-recovery-note">The plot is limited to 500 records. Narrow the filters to inspect the remaining stores.</p>}
-  </section>;
+/**
+ * Plots stores from their stored coordinates. It deliberately draws no street
+ * map: loading outside map tiles would reveal private store locations to a third party.
+ */
+export function AdminStoreMap({ points, selectedId, onSelect, onOpen, tall = false }: {
+  points: StorePointer[];
+  selectedId: number | null;
+  onSelect: (vendorId: number | null) => void;
+  onOpen: (store: StorePointer) => void;
+  tall?: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 360, height: 440 });
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () => setSize({ width: element.clientWidth || 360, height: element.clientHeight || 440 });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // A new set of stores starts zoomed to fit all of them.
+  const key = points.map((point) => point.vendorId).join(",");
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) { setShownKey(key); setZoom(1); }
+
+  const frame = useMemo(() => {
+    const latitudes = points.map((point) => point.latitude), longitudes = points.map((point) => point.longitude);
+    const latitude = points.length ? (Math.min(...latitudes) + Math.max(...latitudes)) / 2 : 22;
+    const longitude = points.length ? (Math.min(...longitudes) + Math.max(...longitudes)) / 2 : 80;
+    const east = KM_PER_DEGREE * Math.cos((latitude * Math.PI) / 180);
+    // At least 4 km across, so a single store is not shown at an absurd scale.
+    const width = Math.max(4, points.length ? (Math.max(...longitudes) - Math.min(...longitudes)) * east : 0);
+    const height = Math.max(4, points.length ? (Math.max(...latitudes) - Math.min(...latitudes)) * KM_PER_DEGREE : 0);
+    return { latitude, longitude, east, width, height };
+  }, [points]);
+
+  const selected = points.find((point) => point.vendorId === selectedId) ?? null;
+  const kmPerPixel = Math.max(frame.width / Math.max(1, size.width - 90), frame.height / Math.max(1, size.height - 110)) / zoom;
+  // When zoomed in, keep the selected store in the middle.
+  const centre = selected && zoom > 1 ? selected : frame;
+  const place = (point: { latitude: number; longitude: number }) => ({
+    left: size.width / 2 + ((point.longitude - centre.longitude) * frame.east) / kmPerPixel,
+    top: size.height / 2 - ((point.latitude - centre.latitude) * KM_PER_DEGREE) / kmPerPixel,
+  });
+  const inView = ({ left, top }: { left: number; top: number }) => left >= 0 && left <= size.width && top >= 0 && top <= size.height;
+  const scale = scaleStep((size.width / 4) * kmPerPixel);
+  const card = selected ? place(selected) : null;
+
+  return <div aria-label="Store locations" className={`${styles.map} ${tall ? styles.mapTall : ""}`} ref={box} role="group">
+    {points.map((point) => {
+      const position = place(point);
+      if (!inView(position)) return null;
+      return <button aria-label={`${point.businessName}, ${point.active ? "active" : "inactive"}`} aria-pressed={point.vendorId === selectedId}
+        className={`${styles.marker} ${point.active ? "" : styles.markerOff}`} key={point.vendorId}
+        onClick={() => onSelect(point.vendorId === selectedId ? null : point.vendorId)} style={position} title={point.businessName} type="button">
+        <StoreIcon size={15} />
+      </button>;
+    })}
+    {selected && card && inView(card) && <button className={`${styles.popup} ${card.top < 170 ? styles.popupBelow : ""}`} onClick={() => onOpen(selected)}
+      style={{ left: Math.min(size.width - 118, Math.max(118, card.left)), top: card.top }} type="button">
+      <span className={styles.popupIcon}><StoreIcon size={19} /></span>
+      <span>
+        <strong>{selected.businessName}</strong>
+        <small>{selected.city || "Town not recorded"} · {selected.published ? "public point" : "private registered point"}</small>
+        <em className={selected.active ? styles.activeTag : styles.inactiveTag}>{selected.active ? "Active" : "Inactive"}</em>
+      </span>
+      <ChevronRight size={17} />
+    </button>}
+    {points.length === 0 && <p className={styles.mapEmpty}>None of these stores has a map location.</p>}
+    <div className={styles.zoom}>
+      <button aria-label="Zoom in" disabled={zoom >= 64 || !points.length} onClick={() => setZoom(zoom * 2)} type="button"><Plus size={18} /></button>
+      <button aria-label="Zoom out" disabled={zoom <= 0.25 || !points.length} onClick={() => setZoom(zoom / 2)} type="button"><Minus size={18} /></button>
+      <button aria-label="Show all stores" disabled={zoom === 1 || !points.length} onClick={() => setZoom(1)} type="button"><LocateFixed size={17} /></button>
+    </div>
+    {points.length > 0 && <span className={styles.scale} style={{ width: scale / kmPerPixel }}>{scale >= 1 ? `${scale} km` : `${Math.round(scale * 1000)} m`}</span>}
+    <span className={styles.caption}>North up · no external map tiles</span>
+  </div>;
 }

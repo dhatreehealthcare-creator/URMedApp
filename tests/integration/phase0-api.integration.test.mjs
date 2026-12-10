@@ -1877,6 +1877,16 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api(`/api/admin/registrations/${vendorRow.profileId}`, { token: context.tokens.customer }), 403, "registration details are admin only");
     await expectStatus(api("/api/admin/registrations/999999", { token: context.tokens.admin }), 404, "unknown registration");
 
+    // Registered stores on D1: list, filters and map markers from the same matches.
+    const storePage = await expectStatus(api("/api/admin/stores/map?pageSize=100", { token: context.tokens.admin }), 200, "registered stores");
+    assert.equal(storePage.payload.summary.total, storePage.payload.pagination.total);
+    assert.equal(storePage.payload.summary.active + storePage.payload.summary.inactive, storePage.payload.summary.total);
+    assert.ok(storePage.payload.summary.active >= 1);
+    const activeOnly = await expectStatus(api("/api/admin/stores/map?state=active&pageSize=100", { token: context.tokens.admin }), 200, "active stores");
+    assert.equal(activeOnly.payload.pagination.total, storePage.payload.summary.active);
+    assert.ok(activeOnly.payload.points.every((point) => point.active));
+    await expectStatus(api("/api/admin/stores/map", { token: context.tokens.vendor }), 403, "vendors cannot read store locations");
+
     // Product categories on D1: add, refuse a duplicate, deactivate, and check what a pharmacy can then pick.
     const categories = await expectStatus(api("/api/admin/product-categories", { token: context.tokens.admin }), 200, "product categories");
     assert.ok(categories.payload.categories.some((row) => row.name === "Tablet"));
