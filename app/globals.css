@@ -3041,12 +3041,7 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 }
 @media (max-width: 640px) { .od-tabs button { flex: 1 1 auto; padding: 0 8px; font-size: 14px; white-space: nowrap; } }
 
-/* ===== Inventory secondary navigation (vs-subnav) and inventory screen (iv-) ===== */
-.vs-subnav { max-width: 1440px; margin: 0 auto; padding: 0 24px 10px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; border-top: 1px solid var(--line); padding-top: 8px; }
-.vs-subnav::-webkit-scrollbar { display: none; }
-.vs-subnav button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--brand-navy); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.vs-subnav button:hover { background: #f1f7f5; } .vs-subnav button.active { background: var(--teal); color: #fff; }
-@media (max-width: 860px) { .vs-subnav { display: none; } }
+/* ===== Inventory screen (iv-) ===== */
 .iv-add { min-height: 48px; padding: 0 22px; }
 .iv-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .iv-kpi { display: flex; align-items: center; gap: 14px; padding: 16px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 16px; font: inherit; color: var(--brand-navy); cursor: pointer; box-shadow: 0 4px 14px rgba(16,42,67,.04); }
