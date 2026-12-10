@@ -201,7 +201,7 @@ function ViewDrawer({ product, stock, onClose, onEdit, onWithdrawn }: { product:
   const rows: [string, string][] = [
     ["Product Category", product.dosageFormName || "—"], ["Drug Name", product.genericName], ["Trade Name", product.tradeName || "—"],
     ["Product Information", product.productInformation || "—"], ["Dosage Unit", `${product.strengthValue ?? ""} ${product.strengthUnit ?? ""}`.trim() || "—"],
-    ["Pack", `${product.packSizeValue ?? ""} ${product.packSizeUnit ?? ""} per ${product.packType ?? ""}`.trim()], ["Manufacturer", product.manufacturerName || "—"],
+    ["Pack", product.packSizeValue && product.packType ? `${product.packSizeValue} ${product.packSizeUnit ?? ""} per ${product.packType}` : "—"], ["Manufacturer", product.manufacturerName || "—"],
     ["Prescription Mandatory", product.prescriptionRequired ? "Yes" : "No"], ["GST", `${product.gstPercent}%`], ["HSN", product.hsnCode || "—"], ["Drug Schedule", product.drugSchedule || "—"],
     ["Purchase Price (latest batch)", stock ? inr(stock.purchasePricePaise) : "—"], ["Sale Price (latest batch)", stock ? inr(stock.salePricePaise) : "—"], ["MRP (latest batch)", stock?.mrpPaise ? inr(stock.mrpPaise) : "—"],
     ["Batch No. (latest)", stock?.batchNumber ?? "—"], ["Your stock", stock ? `${stock.available} available in ${stock.batches} batch${stock.batches === 1 ? "" : "es"}` : "No stock"],

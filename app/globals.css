@@ -3113,3 +3113,5 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .pm-x { width: 32px; height: 32px; border: 0; background: transparent; border-radius: 8px; cursor: pointer; color: #9b1c1c; display: grid; place-items: center; }
 @media (max-width: 1100px) { .pm-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); } .pm-filters .vo-search { grid-column: 1 / -1; } .pm-filters .vo-btn.ghost { justify-self: start; } }
 @media (max-width: 640px) { .pm-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; } .pm-filters .vo-btn.ghost { justify-self: stretch; } .pm-drawer { max-width: none; } }
+/* only the orders table stacks content in its first column */
+.pm-table td:first-child, .iv-table td:first-child { display: table-cell; }
