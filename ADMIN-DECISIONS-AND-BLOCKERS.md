@@ -32,3 +32,11 @@
 
 - I1 is fixed: the registration date filter now uses Indian dates.
 - Not changed: a licence can be verified or rejected before the pharmacy has submitted its registration.
+
+## Page 03
+
+| # | Item | State |
+|---|---|---|
+| D11 | Which list is "Product Categories"? | Decided by the owner: the Tablet/Capsule list |
+| D12 | Where do product approvals go? | New sidebar entry "Product Master"; the dashboard and search link there |
+| N1 | The internal `categories` grouping has no screen (staging holds one test entry) | Left as it is |

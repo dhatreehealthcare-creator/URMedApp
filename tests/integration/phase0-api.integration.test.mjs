@@ -1877,6 +1877,18 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api(`/api/admin/registrations/${vendorRow.profileId}`, { token: context.tokens.customer }), 403, "registration details are admin only");
     await expectStatus(api("/api/admin/registrations/999999", { token: context.tokens.admin }), 404, "unknown registration");
 
+    // Product categories on D1: add, refuse a duplicate, deactivate, and check what a pharmacy can then pick.
+    const categories = await expectStatus(api("/api/admin/product-categories", { token: context.tokens.admin }), 200, "product categories");
+    assert.ok(categories.payload.categories.some((row) => row.name === "Tablet"));
+    const change = (method, body, token = context.tokens.admin) => api("/api/admin/product-categories", { method, token, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const added = await expectStatus(change("POST", { name: "Integration Drops" }), 201, "add product category");
+    await expectStatus(change("POST", { name: "integration drops" }), 409, "duplicate product category");
+    await expectStatus(change("POST", { name: "Not Allowed" }, context.tokens.vendor), 403, "vendors cannot add categories");
+    const pickable = async () => (await expectStatus(api("/api/vendor/products?status=all", { token: context.tokens.vendor }), 200, "vendor product master")).payload.dosageForms.map((row) => row.name);
+    assert.ok((await pickable()).includes("Integration Drops"));
+    await expectStatus(change("PATCH", { id: added.payload.category.id, status: "inactive" }), 200, "deactivate product category");
+    assert.ok(!(await pickable()).includes("Integration Drops"));
+
     const stockCsv = await expectStatus(api(`/api/admin/reports/stock?${stockQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "stock CSV report");

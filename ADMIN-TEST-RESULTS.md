@@ -61,3 +61,16 @@ Headless Chrome with sample data: 1672, 1440, 1280, 1024, 768, 390 and 360 px ha
 ## Staging, signed in as administrator (Page 02)
 
 Commit `7146d2a`, version `4f037ef0-55a0-40b0-a633-eee321336668`. 6 registrations: 2 vendors (1 approved, 1 incomplete), 2 customers (1 active, 1 unverified), 1 delivery, 1 admin. The three views, cards, status, location, search and date filters, Reset and a pharmacy's details loaded with no API errors and no horizontal overflow. Verify and Reject were **not** pressed on staging; they are covered by the PostgreSQL test.
+
+# Page 03 Product Categories, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests (includes the D1 save rules) | 562 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 31 files | 222 passed, 0 failed |
+| Categories on PostgreSQL (`PG_ADMIN_CATEGORIES_TEST=1`) | 10 checks passed: loading, access (401/403), add, empty/invalid/duplicate names, simultaneous duplicate, rename keeping product links, deactivate (products kept, hidden from pharmacies), activate, search/filter/pages, audit log |
+| API integration on D1 against the production build | passed, including a pharmacy no longer seeing a deactivated category |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: 1586, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow, page or dialog. Add, empty and duplicate errors, edit with the name filled in, cancel and confirm deactivation, activate, search, status filter, Reset, Escape, breadcrumb, Product Master, empty and error states worked; no script errors.

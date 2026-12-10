@@ -2,16 +2,16 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft, Bell, BriefcaseMedical, ChartColumnBig, ChartLine, ChevronDown, ChevronRight, Home, LayoutGrid, LogOut, Menu, ReceiptText,
+  ArrowLeft, Bell, BriefcaseMedical, ChartColumnBig, ChartLine, ChevronDown, ChevronRight, Home, LayoutGrid, LogOut, Menu, Pill, ReceiptText,
   Search, Settings, Store, Truck, UserRound, UsersRound, WalletCards, X,
 } from "lucide-react";
 import { BrandLogo } from "./brand-logo";
 import styles from "./admin-portal.module.css";
 
 export type AdminSection =
-  | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
+  | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "products" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
   | "stock_reports" | "sales_reports" | "expense_reports" | "delivery" | "settings" | "architecture";
-export type AdminSearchScope = "registrations" | "stores" | "categories" | "delivery";
+export type AdminSearchScope = "registrations" | "stores" | "products" | "delivery";
 export type AdminPendingCounts = { vendorRegistrations: number; productApprovals: number; prescriptionReviews: number; lowStock: number };
 
 type NavItem = { key: AdminSection; label: string; icon: ReactNode; children?: { key: AdminSection; label: string }[] };
@@ -23,6 +23,7 @@ const NAV: NavItem[] = [
     { key: "customer_registrations", label: "Customer Registrations" }, { key: "vendor_approvals", label: "Vendor approvals" },
   ] },
   { key: "categories", label: "Product Categories", icon: <LayoutGrid size={19} /> },
+  { key: "products", label: "Product Master", icon: <Pill size={19} /> },
   { key: "stores", label: "Registered Stores", icon: <Store size={19} /> },
   { key: "accounts", label: "Store Ledgers", icon: <ReceiptText size={19} />, children: [
     { key: "accounts", label: "Ledgers & expense entry" }, { key: "cod_custody", label: "COD custody" }, { key: "razorpay_settlements", label: "Razorpay settlements" },
@@ -38,7 +39,7 @@ const NAV: NavItem[] = [
 
 const SEARCH_SCOPES: { key: AdminSearchScope; label: string }[] = [
   { key: "registrations", label: "Registrations" }, { key: "stores", label: "Stores" },
-  { key: "categories", label: "Products" }, { key: "delivery", label: "Delivery orders" },
+  { key: "products", label: "Products" }, { key: "delivery", label: "Delivery orders" },
 ];
 
 /**
@@ -77,7 +78,7 @@ export function AdminPortalShell({ active, onSelect, onSearch, onSignOut, onBack
 
   const alerts: { label: string; count: number; target: AdminSection }[] = pending ? [
     { label: "vendor registrations to review", count: pending.vendorRegistrations, target: "vendor_approvals" as const },
-    { label: "products awaiting approval", count: pending.productApprovals, target: "categories" as const },
+    { label: "products awaiting approval", count: pending.productApprovals, target: "products" as const },
     { label: "medicines low on stock", count: pending.lowStock, target: "stock_reports" as const },
   ].filter((item) => item.count > 0) : [];
 

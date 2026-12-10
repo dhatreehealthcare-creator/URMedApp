@@ -48,16 +48,13 @@ test("case-insensitive duplicates and missing records are rejected without false
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM audit_events").get().count, 0);
 });
 
-test("category governance is editable in the live admin screen and keeps dosage forms separate", async () => {
+// The admin screen now manages the Tablet/Capsule list (see admin-product-categories.test.mjs).
+// This internal grouping keeps its service and API.
+test("the internal category grouping keeps its governed API", async () => {
   const { readFile } = await import("node:fs/promises");
-  const [route, ui] = await Promise.all([
-    readFile(new URL("../app/api/admin/operations/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/operations-centers.tsx", import.meta.url), "utf8"),
-  ]);
+  const route = await readFile(new URL("../app/api/admin/operations/route.ts", import.meta.url), "utf8");
   assert.match(route, /saveProductCategory/);
   assert.match(route, /COALESCE\(product\.display_category_id,product\.category_id\)/);
-  assert.match(ui, /Categories are a commercial browsing taxonomy, separate from governed pharmaceutical dosage forms/);
-  assert.match(ui, /setCategoryDraft\(\{id:row\.id,name:row\.name,status:row\.status\}\)/);
 });
 
 test("concurrent category creations allocate unique IDs without collision", async (t) => {

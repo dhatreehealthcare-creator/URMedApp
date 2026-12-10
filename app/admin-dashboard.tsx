@@ -179,7 +179,7 @@ export function AdminDashboard({ onOpen, onPending }: {
           <ul className={styles.pending}>
             {([
               ["New Vendor Registrations", data.pending.vendorRegistrations, <UserPlus key="v" size={21} />, () => onOpen("vendor_approvals")],
-              ["New Product Approvals", data.pending.productApprovals, <Package key="p" size={21} />, () => onOpen("categories")],
+              ["New Product Approvals", data.pending.productApprovals, <Package key="p" size={21} />, () => onOpen("products")],
               ["Prescription Reviews", data.pending.prescriptionReviews, <FileText key="r" size={21} />, null],
               ["Low Stock Alerts", data.pending.lowStock, <AlertTriangle className={styles.warn} key="s" size={21} />, () => onOpen("stock_reports", "low")],
             ] as [string, number, ReactNode, (() => void) | null][]).map(([label, value, icon, open]) => {

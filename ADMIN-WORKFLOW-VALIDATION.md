@@ -81,3 +81,24 @@ A reviewed record cannot be reviewed again (409). Every decision writes an audit
 ## Not available anywhere in the application
 
 Creating a registration, suspending or reactivating an account, and bulk actions.
+
+# Page 03 Product Categories
+
+## Which data
+
+The app has two lists. The owner chose (11 December 2026) that this page manages **`dosage_forms`** — Tablet, Capsule, Injection, Ointment, Cream, Aerosol, Transdermal Patch, Syrup — which pharmacies pick as "Product Category". The separate `categories` table (an internal grouping) is unchanged and keeps its API; its old screen could not be opened from anywhere and was removed.
+
+API: `/api/admin/product-categories` — GET (search, status, page), POST (add), PATCH (rename, activate, deactivate). Administrators only. No delete. No schema change.
+
+## Rules
+
+| Rule | Behaviour |
+|---|---|
+| Name | required, spaces tidied, at most 60 characters, needs a letter or number |
+| Duplicate | refused whatever the capitals or spacing, including two requests at once |
+| New category | starts active |
+| Rename | same ID, code and products |
+| Deactivate | asks for confirmation and shows how many products use it |
+| While inactive | not offered to pharmacies for new or edited products; its products stay in the catalogue but get no alternative-medicine suggestions, and editing one requires choosing an active category |
+| Activate | immediate |
+| Audit | every add and change recorded with who, before and after |

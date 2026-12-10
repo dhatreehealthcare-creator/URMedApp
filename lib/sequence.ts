@@ -1,6 +1,7 @@
 const SEQUENCE_TABLES = {
   expenses: "expenses",
   categories: "categories",
+  dosage_forms: "dosage_forms",
   offline_sales: "offline_sales",
   sales_returns: "sales_returns",
   refund_payouts: "refund_payouts",

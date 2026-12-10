@@ -3,8 +3,9 @@
 | Page | Screen | Status |
 |---|---|---|
 | 01 | Admin Dashboard | Implemented 11 December 2026; approved |
-| 02 | Registrations | Implemented 11 December 2026; awaiting owner review |
-| 03 onwards | Product Categories, Stores, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 02 | Registrations | Implemented 11 December 2026; approved |
+| 03 | Product Categories | Implemented 11 December 2026; awaiting owner review |
+| 04 onwards | Stores, Ledgers, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -28,7 +29,8 @@
 | Registration directory | Registrations → All, Vendor, Customer Registrations |
 | Licence and pharmacist review | the details panel on Registrations, and Registrations → Vendor approvals |
 | Bank account review | Registrations → Vendor approvals |
-| Product master and approvals | Product Categories |
+| Product categories (Tablet, Capsule, …) | Product Categories |
+| Product master and approvals | Product Master |
 | Store location map | Registered Stores |
 | Ledgers and expense entry | Store Ledgers → Ledgers & expense entry |
 | COD custody, Razorpay settlements | Store Ledgers |
@@ -50,3 +52,13 @@
 | View and more actions | Matches | The "more" menu appears for pharmacies only |
 | Pagination | Matches | 25 per page, the existing page size (the mockup shows 5) |
 | Sidebar | Expanded with three views | "Vendor approvals" stays as a fourth entry for bank review |
+
+## Page 03 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, description, Add Category | Matches | |
+| Search, status filter, Reset | Matches | |
+| Table: name, status, edit and on/off | Matches | Names are the stored ones ("Aerosol", "Transdermal Patch") |
+| Pagination | Matches | 25 per page |
+| Sidebar | Matches, plus "Product Master" | the product approval queue that used to sit under this entry needed its own (D12) |

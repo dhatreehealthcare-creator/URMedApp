@@ -39,6 +39,7 @@ import { VendorPrescriptionDashboard } from "./vendor-prescription-dashboard";
 import { VendorDashboard } from "./vendor-dashboard";
 import { VendorCompliance } from "./vendor-compliance";
 import { AdminRegistrationList, type RegistrationRole } from "./admin-registration-list";
+import { AdminProductCategories } from "./admin-product-categories";
 import { AdminStoreMap } from "./admin-store-map";
 import { AdminOperationalReports } from "./admin-operational-reports";
 import { RefillCenter } from "./refill-center";
@@ -187,8 +188,8 @@ type RegistrationSection = "registrations" | "vendor_registrations" | "customer_
 const isRegistrationSection = (section: AdminSection): section is RegistrationSection =>
   section === "registrations" || section === "vendor_registrations" || section === "customer_registrations";
 
-const adminTitles: Record<Exclude<AdminSection, "overview" | RegistrationSection>, string> = {
-  vendor_approvals: "Vendor approvals", categories: "Product categories", stores: "Registered stores",
+const adminTitles: Record<Exclude<AdminSection, "overview" | "categories" | RegistrationSection>, string> = {
+  vendor_approvals: "Vendor approvals", products: "Product master & approvals", stores: "Registered stores",
   accounts: "Store ledgers", cod_custody: "COD custody & remittance", razorpay_settlements: "Razorpay settlements & MDR",
   stock_reports: "Operational reports: stock", sales_reports: "Operational reports: sales", expense_reports: "Operational reports: expenses",
   delivery: "Home delivery", settings: "System & email", architecture: "Database & archive",
@@ -197,7 +198,7 @@ const adminTitles: Record<Exclude<AdminSection, "overview" | RegistrationSection
 function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
   const { section, query, filter } = view;
   if (section === "vendor_approvals") return <VendorCompliance />;
-  if (section === "categories") return <ProductMaster role="admin" initialQuery={query} />;
+  if (section === "products") return <ProductMaster role="admin" initialQuery={query} />;
   if (section === "stores") return <AdminStoreMap initialQuery={query} />;
   if (section === "accounts") return <AdminOperationsCenter mode="accounts" />;
   if (section === "cod_custody") return <AdminCodCustodyCenter />;
@@ -228,6 +229,8 @@ function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; o
   return <AdminPortalShell active={view.section} onBack={onBack} onSearch={search} onSelect={(section) => open(section)} onSignOut={onSignOut} pending={pending} userName={userName}>
     {view.section === "overview"
       ? <AdminDashboard key={view.visit} onOpen={(section, filter) => open(section, { filter })} onPending={setPending} />
+      : view.section === "categories"
+        ? <AdminProductCategories key={view.visit} onHome={() => open("overview")} />
       : isRegistrationSection(view.section)
         ? <AdminRegistrationList initialQuery={view.query} key={view.visit} onHome={() => open("overview")} onOpenStore={(name) => open("stores", { query: name })} onRoleChange={showRole} role={registrationRole} />
         : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={{ ...view, section: view.section }} /></div>}
