@@ -57,3 +57,7 @@ This supersedes "Not tested: signed in as an administrator on staging" above.
 | Lint | 0 errors (32 existing warnings) |
 
 Headless Chrome with sample data: 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow, page or details panel. Tabs, every filter, combined filters, pagination, Reset, details, the actions menu, verify, reject-without-reason, Escape, empty and error states worked; no script errors.
+
+## Staging, signed in as administrator (Page 02)
+
+Commit `7146d2a`, version `4f037ef0-55a0-40b0-a633-eee321336668`. 6 registrations: 2 vendors (1 approved, 1 incomplete), 2 customers (1 active, 1 unverified), 1 delivery, 1 admin. The three views, cards, status, location, search and date filters, Reset and a pharmacy's details loaded with no API errors and no horizontal overflow. Verify and Reject were **not** pressed on staging; they are covered by the PostgreSQL test.
