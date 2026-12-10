@@ -10,6 +10,7 @@ import { authenticatedFetch } from "./marketplace-client";
 import { downloadInvoice, printInvoice } from "./invoice-client";
 import { VendorOperationsCenter } from "./operations-centers";
 import { calculatePosBill, posCashChange, type PosBatch } from "../lib/vendor-pos-cart";
+import { indiaDateTime } from "../lib/india-time";
 
 type Product = {
   productId: number; productName: string; genericName: string; tradeName: string; manufacturer: string;
@@ -81,7 +82,7 @@ function ReceiptDialog({ receipt, fresh, onClose }: { receipt: ReceiptDetail; fr
         <dl className="vp-facts">
           <div><dt>Sale number</dt><dd>{receipt.saleNumber}</dd></div>
           <div><dt>Invoice number</dt><dd>{receipt.invoiceNumber}</dd></div>
-          <div><dt>Date and time</dt><dd>{new Date(receipt.createdAt).toLocaleString("en-IN")}</dd></div>
+          <div><dt>Date and time</dt><dd>{indiaDateTime(receipt.createdAt)}</dd></div>
           <div><dt>Customer</dt><dd>{receipt.customerName}{receipt.customerPhone ? ` · ${receipt.customerPhone}` : ""}</dd></div>
           <div><dt>Payment</dt><dd>{receipt.paymentMode.toUpperCase()}</dd></div>
         </dl>
@@ -520,7 +521,7 @@ function Receipts({ branchId, onOpen }: { branchId: number; onOpen: (receipt: Re
     {!data && !error ? <div aria-busy="true" className="vd-skeleton vo-skeleton" />
       : data && !data.sales.length ? <div className="vd-state vo-empty"><Receipt size={22} /><div><strong>No sales found.</strong></div></div>
         : <ul className="vp-list">{data?.sales.map((sale) => <li key={sale.id}>
-          <span><strong>{sale.saleNumber}</strong><small>{sale.customerName} · {sale.paymentMode.toUpperCase()} · {new Date(sale.createdAt).toLocaleString("en-IN")}</small></span>
+          <span><strong>{sale.saleNumber}</strong><small>{sale.customerName} · {sale.paymentMode.toUpperCase()} · {indiaDateTime(sale.createdAt)}</small></span>
           <b>{money(sale.totalPaise)}</b>
           <button className="od-btn" onClick={() => void open(sale.id)} type="button">View receipt</button>
         </li>)}</ul>}
