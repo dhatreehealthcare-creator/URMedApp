@@ -31,7 +31,7 @@ test("vendor notification popover exposes its relationship and keyboard lifecycl
 });
 
 test("POS icon-only pagination and cart controls have accessible names", async () => {
-  const component = await source("app/offline-pos.tsx");
+  const component = await source("app/vendor-pos-screen.tsx");
   assert.match(component, /aria-label="Previous product page"/);
   assert.match(component, /aria-label="Next product page"/);
   assert.match(component, /aria-label=\{`Reduce \$\{line\.productName\} quantity`\}/);

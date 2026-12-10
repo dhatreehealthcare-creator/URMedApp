@@ -42,7 +42,7 @@ test("admin email outbox API enforces requireAdminProfile, no-store headers, mas
 });
 
 test("offline POS supports direct selection of eligible approved prescriptions while preserving manual input", () => {
-  const pos = read("../app/offline-pos.tsx");
+  const pos = read("../app/vendor-pos-screen.tsx");
   const listRoute = read("../app/api/vendor/pos/prescriptions/route.ts");
 
   assert.match(listRoute, /AS usedInSaleId/);

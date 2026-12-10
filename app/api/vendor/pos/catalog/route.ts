@@ -10,6 +10,16 @@ function isPgClient(value: D1Database | DbClient): value is DbClient {
   return Boolean(value && typeof value === "object" && "engine" in value && value.engine === "postgres");
 }
 
+type BatchRow = {
+  productId: number;
+  inventoryId: number;
+  batchNumber: string;
+  expiryDate: string;
+  availableQuantity: number;
+  unitPricePaise: number;
+  gstPercent: number;
+};
+
 type CatalogRow = {
   productId: number;
   productName: string;
@@ -34,6 +44,40 @@ type CatalogRow = {
   totalCount: number;
 };
 
+async function eligibleBatches(conn: D1Database | DbClient, vendorId: number, branchId: number | null, productIds: number[]): Promise<BatchRow[]> {
+  if (!productIds.length) return [];
+  if (isPgClient(conn)) {
+    return (await conn.query<BatchRow>(
+      `
+        SELECT i.product_id AS "productId", i.id AS "inventoryId", i.batch_number AS "batchNumber",
+          i.expiry_date::text AS "expiryDate", (i.quantity - i.reserved_quantity)::int AS "availableQuantity",
+          i.sale_price_paise AS "unitPricePaise", i.gst_percent::int AS "gstPercent"
+        FROM pharmacy_inventory i
+        WHERE i.vendor_id = $1 AND COALESCE(i.branch_id, $2) = $2 AND i.product_id = ANY($3::bigint[])
+          AND i.active = TRUE AND i.quarantine_status = 'available'
+          AND i.cold_chain_status IN ('not_applicable', 'within_range')
+          AND i.expiry_date IS NOT NULL AND i.expiry_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+          AND (i.quantity - i.reserved_quantity) > 0
+        ORDER BY i.product_id, i.expiry_date, i.id
+      `,
+      [vendorId, branchId, productIds],
+    )).rows;
+  }
+  return (await conn.prepare(`
+    SELECT i.product_id AS productId, i.id AS inventoryId, i.batch_number AS batchNumber,
+      i.expiry_date AS expiryDate, (i.quantity - i.reserved_quantity) AS availableQuantity,
+      i.sale_price_paise AS unitPricePaise, i.gst_percent AS gstPercent
+    FROM pharmacy_inventory i
+    WHERE i.vendor_id = ? AND COALESCE(i.branch_id, ?) = ?
+      AND i.product_id IN (${productIds.map(() => "?").join(",")})
+      AND i.active = 1 AND i.quarantine_status = 'available'
+      AND i.cold_chain_status IN ('not_applicable','within_range')
+      AND i.expiry_date IS NOT NULL AND date(i.expiry_date) >= date('now')
+      AND (i.quantity - i.reserved_quantity) > 0
+    ORDER BY i.product_id, i.expiry_date, i.id
+  `).bind(vendorId, branchId, branchId, ...productIds).all<BatchRow>()).results;
+}
+
 function boundedInteger(value: string | null, fallback: number, minimum: number, maximum: number) {
   const parsed = Number(value);
   return Number.isInteger(parsed) ? Math.min(maximum, Math.max(minimum, parsed)) : fallback;
@@ -50,7 +94,11 @@ export async function GET(request: Request) {
     const offset = (page - 1) * pageSize;
     const search = `%${query}%`;
 
-    const rows = await withDomainDb(async (conn) => {
+    const { rows, batches } = await withDomainDb(async (conn) => {
+      const withBatches = async (found: CatalogRow[]) => ({
+        rows: found,
+        batches: await eligibleBatches(conn, vendorId, activeBranchId, found.map((row) => Number(row.productId))),
+      });
       await releaseExpiredReservations(conn);
       const branchCtx = await resolveVendorBranchContext(conn, {
         vendorId,
@@ -116,7 +164,7 @@ export async function GET(request: Request) {
           `,
           [vendorId, query, search, pageSize, offset, activeBranchId],
         );
-        return res.rows;
+        return withBatches(res.rows);
       }
 
       const db = conn;
@@ -151,7 +199,7 @@ export async function GET(request: Request) {
         SELECT * FROM counted
         ORDER BY lower(productName), productId LIMIT ? OFFSET ?
       `).bind(vendorId, activeBranchId, activeBranchId, query, search, search, search, search, pageSize, offset).all<CatalogRow>();
-      return result.results;
+      return withBatches(result.results);
     });
 
     const total = Number(rows[0]?.totalCount ?? 0);
@@ -165,6 +213,14 @@ export async function GET(request: Request) {
           gstRates: String(row.gstRates ?? "").split(",").filter(Boolean).map(Number).filter(Number.isFinite).toSorted((a, b) => a - b),
           requiresPrescription: posProductRequiresPrescription(row),
           classificationRequired: row.drugSchedule === "UNCLASSIFIED",
+          batches: batches.filter((batch) => Number(batch.productId) === Number(row.productId)).map((batch) => ({
+            inventoryId: Number(batch.inventoryId),
+            batchNumber: batch.batchNumber,
+            expiryDate: String(batch.expiryDate).slice(0, 10),
+            availableQuantity: Number(batch.availableQuantity),
+            unitPricePaise: Number(batch.unitPricePaise),
+            gstPercent: Number(batch.gstPercent),
+          })),
         };
       }),
       pagination: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
