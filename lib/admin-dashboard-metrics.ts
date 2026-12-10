@@ -54,25 +54,6 @@ export function parseDashboardQuery(parameters: URLSearchParams, today = istDate
   return { range, date, today };
 }
 
-/** The town or area at the end of a free-text address, without PIN code or country. */
-export function shortLocation(address: unknown) {
-  const parts = String(address ?? "").split(/[,\n]/)
-    .map((part) => part.replace(/\b\d{3}\s?\d{3}\b/g, "").replace(/[-–\s]+$/g, "").trim())
-    .filter((part) => part && !/^india$/i.test(part));
-  return parts.at(-1)?.slice(0, 40) ?? "";
-}
-
-export function registrationBadge(row: { role: string; accountStatus: string; verificationStatus: string; registrationStatus: string; approvalStatus: string; complianceStatus: string }) {
-  if (row.accountStatus === "suspended") return { label: "Suspended", tone: "red" };
-  if (row.accountStatus !== "active") return { label: "Inactive", tone: "grey" };
-  if (row.role === "vendor") {
-    if (row.approvalStatus === "rejected" || row.complianceStatus === "rejected") return { label: "Rejected", tone: "red" };
-    if (row.approvalStatus === "approved" && row.complianceStatus === "verified") return { label: "Approved", tone: "green" };
-    return row.registrationStatus === "submitted" ? { label: "Pending", tone: "amber" } : { label: "Incomplete", tone: "grey" };
-  }
-  return row.verificationStatus === "verified" || row.role !== "customer" ? { label: "Active", tone: "green" } : { label: "Unverified", tone: "amber" };
-}
-
 const ORDER_STATUS: Record<string, { label: string; tone: string }> = {
   completed: { label: "Completed", tone: "green" },
   cancelled: { label: "Cancelled", tone: "red" },
@@ -126,18 +107,6 @@ export async function loadAdminDashboard(db: AdminDashboardDb, query: { range: D
   ]);
 
   const recent = registrations.registrations.slice(0, 5);
-  const marks = recent.map(() => "?").join(",");
-  const addresses = recent.length
-    ? await run(db, `SELECT profile.id AS id,
-        COALESCE((SELECT vendor.address FROM vendors vendor WHERE vendor.profile_id = profile.id ORDER BY vendor.id DESC LIMIT 1), '') AS store_address,
-        COALESCE((SELECT address.address FROM customer_addresses address WHERE address.profile_id = profile.id
-          ORDER BY address.is_default DESC, address.id DESC LIMIT 1), '') AS home_address
-      FROM account_profiles profile WHERE profile.id IN (${marks})`, recent.map((row) => row.profileId))
-    : [];
-  const locationOf = (profileId: number) => {
-    const row = addresses.find((item) => num(item.id) === num(profileId));
-    return shortLocation(row?.store_address || row?.home_address);
-  };
 
   const days: string[] = [];
   for (let day = from; day <= date; day = addDays(day, 1)) days.push(day);
@@ -171,9 +140,10 @@ export async function loadAdminDashboard(db: AdminDashboardDb, query: { range: D
       id: num(row.profileId),
       name: row.businessName || row.name,
       type: row.role,
-      location: locationOf(row.profileId),
+      location: row.location,
       registeredAt: isoText(row.registeredAt),
-      ...registrationBadge(row),
+      label: row.label,
+      tone: row.tone,
     })),
     recentOrders: recentOrders.map((row) => ({
       id: num(row.id),

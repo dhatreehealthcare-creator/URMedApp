@@ -9,7 +9,7 @@ import { BrandLogo } from "./brand-logo";
 import styles from "./admin-portal.module.css";
 
 export type AdminSection =
-  | "overview" | "registrations" | "vendor_approvals" | "categories" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
+  | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
   | "stock_reports" | "sales_reports" | "expense_reports" | "delivery" | "settings" | "architecture";
 export type AdminSearchScope = "registrations" | "stores" | "categories" | "delivery";
 export type AdminPendingCounts = { vendorRegistrations: number; productApprovals: number; prescriptionReviews: number; lowStock: number };
@@ -19,7 +19,8 @@ type NavItem = { key: AdminSection; label: string; icon: ReactNode; children?: {
 const NAV: NavItem[] = [
   { key: "overview", label: "Dashboard", icon: <Home size={19} /> },
   { key: "registrations", label: "Registrations", icon: <UsersRound size={19} />, children: [
-    { key: "registrations", label: "All registrations" }, { key: "vendor_approvals", label: "Vendor approvals" },
+    { key: "registrations", label: "All Registrations" }, { key: "vendor_registrations", label: "Vendor Registrations" },
+    { key: "customer_registrations", label: "Customer Registrations" }, { key: "vendor_approvals", label: "Vendor approvals" },
   ] },
   { key: "categories", label: "Product Categories", icon: <LayoutGrid size={19} /> },
   { key: "stores", label: "Registered Stores", icon: <Store size={19} /> },

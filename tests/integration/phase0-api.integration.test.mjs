@@ -1862,6 +1862,21 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api("/api/admin/dashboard?range=year", { token: context.tokens.admin }), 400, "dashboard range allowlist");
     await expectStatus(api("/api/admin/dashboard"), 401, "dashboard requires sign-in");
 
+    // Registrations runs separate SQL on D1: every filter together, then one record's details.
+    const registrationPage = await expectStatus(api("/api/admin/registrations?pageSize=100", { token: context.tokens.admin }), 200, "registration list");
+    const vendorRow = registrationPage.payload.registrations.find((row) => row.role === "vendor");
+    assert.ok(vendorRow);
+    assert.equal(registrationPage.payload.summary.total, registrationPage.payload.pagination.total);
+    assert.equal(registrationPage.payload.tabs.all, registrationPage.payload.pagination.total);
+    const narrowed = await expectStatus(api(`/api/admin/registrations?role=vendor&state=${vendorRow.state}&q=${encodeURIComponent(vendorRow.name)}&location=${encodeURIComponent(vendorRow.location)}&dateFrom=2000-01-01&dateTo=2100-01-01&pageSize=100`, { token: context.tokens.admin }), 200, "combined registration filters");
+    assert.ok(narrowed.payload.registrations.some((row) => row.profileId === vendorRow.profileId));
+    const detail = await expectStatus(api(`/api/admin/registrations/${vendorRow.profileId}`, { token: context.tokens.admin }), 200, "registration details");
+    assert.equal(detail.payload.registration.profileId, vendorRow.profileId);
+    assert.ok(detail.payload.pharmacy);
+    await expectStatus(api(`/api/admin/registrations/${vendorRow.profileId}`), 401, "registration details require sign-in");
+    await expectStatus(api(`/api/admin/registrations/${vendorRow.profileId}`, { token: context.tokens.customer }), 403, "registration details are admin only");
+    await expectStatus(api("/api/admin/registrations/999999", { token: context.tokens.admin }), 404, "unknown registration");
+
     const stockCsv = await expectStatus(api(`/api/admin/reports/stock?${stockQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "stock CSV report");

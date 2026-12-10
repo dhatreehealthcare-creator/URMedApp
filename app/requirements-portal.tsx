@@ -38,7 +38,7 @@ import { NotificationPreferences } from "./notification-preferences";
 import { VendorPrescriptionDashboard } from "./vendor-prescription-dashboard";
 import { VendorDashboard } from "./vendor-dashboard";
 import { VendorCompliance } from "./vendor-compliance";
-import { AdminRegistrationList } from "./admin-registration-list";
+import { AdminRegistrationList, type RegistrationRole } from "./admin-registration-list";
 import { AdminStoreMap } from "./admin-store-map";
 import { AdminOperationalReports } from "./admin-operational-reports";
 import { RefillCenter } from "./refill-center";
@@ -183,8 +183,12 @@ function DatabaseArchitecture() {
 /** What an admin page was opened with: a header search term or a report filter. */
 type AdminView = { section: AdminSection; query?: string; filter?: string; visit: number };
 
-const adminTitles: Record<Exclude<AdminSection, "overview">, string> = {
-  registrations: "Registrations", vendor_approvals: "Vendor approvals", categories: "Product categories", stores: "Registered stores",
+type RegistrationSection = "registrations" | "vendor_registrations" | "customer_registrations";
+const isRegistrationSection = (section: AdminSection): section is RegistrationSection =>
+  section === "registrations" || section === "vendor_registrations" || section === "customer_registrations";
+
+const adminTitles: Record<Exclude<AdminSection, "overview" | RegistrationSection>, string> = {
+  vendor_approvals: "Vendor approvals", categories: "Product categories", stores: "Registered stores",
   accounts: "Store ledgers", cod_custody: "COD custody & remittance", razorpay_settlements: "Razorpay settlements & MDR",
   stock_reports: "Operational reports: stock", sales_reports: "Operational reports: sales", expense_reports: "Operational reports: expenses",
   delivery: "Home delivery", settings: "System & email", architecture: "Database & archive",
@@ -192,7 +196,6 @@ const adminTitles: Record<Exclude<AdminSection, "overview">, string> = {
 
 function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
   const { section, query, filter } = view;
-  if (section === "registrations") return <AdminRegistrationList initialQuery={query} />;
   if (section === "vendor_approvals") return <VendorCompliance />;
   if (section === "categories") return <ProductMaster role="admin" initialQuery={query} />;
   if (section === "stores") return <AdminStoreMap initialQuery={query} />;
@@ -213,10 +216,21 @@ function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; o
   // Each visit remounts the page, so a new search or filter is applied.
   const open = (section: AdminSection, extra: { query?: string; filter?: string } = {}) => setView((current) => ({ section, ...extra, visit: current.visit + 1 }));
   const search = (scope: AdminSearchScope, query: string) => open(scope, { query });
+  // Changing category stays on the page, so the other filters are kept.
+  // "All", delivery and admin accounts share one section; the filter remembers which.
+  const showRole = (role: RegistrationRole) => setView((current) => ({
+    ...current,
+    section: role === "vendor" ? "vendor_registrations" : role === "customer" ? "customer_registrations" : "registrations",
+    filter: role,
+  }));
+  const registrationRole: RegistrationRole = view.section === "vendor_registrations" ? "vendor" : view.section === "customer_registrations" ? "customer"
+    : view.filter === "delivery" || view.filter === "admin" ? view.filter : "all";
   return <AdminPortalShell active={view.section} onBack={onBack} onSearch={search} onSelect={(section) => open(section)} onSignOut={onSignOut} pending={pending} userName={userName}>
     {view.section === "overview"
       ? <AdminDashboard key={view.visit} onOpen={(section, filter) => open(section, { filter })} onPending={setPending} />
-      : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={view} /></div>}
+      : isRegistrationSection(view.section)
+        ? <AdminRegistrationList initialQuery={view.query} key={view.visit} onHome={() => open("overview")} onOpenStore={(name) => open("stores", { query: name })} onRoleChange={showRole} role={registrationRole} />
+        : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={{ ...view, section: view.section }} /></div>}
   </AdminPortalShell>;
 }
 

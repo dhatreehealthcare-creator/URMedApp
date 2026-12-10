@@ -44,3 +44,16 @@ Commit `f1c7fdf`, version `fd9a0f5b-c9de-42ce-ad79-74fa9dbc6404`. `/admin`, `/`,
 Chart periods (30 days: 30 points; this month: 11), the date selector, store search and Settings worked; no console errors. Found and fixed: amounts with ten-paise endings showed one decimal.
 
 This supersedes "Not tested: signed in as an administrator on staging" above.
+
+# Page 02 Registrations, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 558 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 30 files | 211 passed, 0 failed |
+| Registrations on PostgreSQL (`PG_ADMIN_REGISTRATIONS_TEST=1`) | 8 checks passed: access (401/403 for list, details and decisions), three views, search by name/business/email/phone, status/location/date filters alone and combined, pagination, details without bank data, approval needing both checks with audit, rejection needing a reason |
+| API integration on D1 against the production build | passed, including combined filters and details |
+| TypeScript, production build | passed |
+| Lint | 0 errors (32 existing warnings) |
+
+Headless Chrome with sample data: 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow, page or details panel. Tabs, every filter, combined filters, pagination, Reset, details, the actions menu, verify, reject-without-reason, Escape, empty and error states worked; no script errors.

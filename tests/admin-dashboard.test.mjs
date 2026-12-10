@@ -16,7 +16,8 @@ registerHooks({
   },
 });
 
-const { dashboardRangeStart, orderBadge, parseDashboardQuery, registrationBadge, shortLocation } = await import("../lib/admin-dashboard-metrics.ts");
+const { dashboardRangeStart, orderBadge, parseDashboardQuery } = await import("../lib/admin-dashboard-metrics.ts");
+const { shortLocation } = await import("../lib/admin-registrations.ts");
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 const query = (text, today = "2026-03-01") => parseDashboardQuery(new URLSearchParams(text), today);
 
@@ -42,15 +43,7 @@ test("only the town is shown from an address", () => {
   assert.equal(shortLocation(""), "");
 });
 
-test("registration and order statuses are described correctly", () => {
-  const vendor = { role: "vendor", accountStatus: "active", verificationStatus: "verified", registrationStatus: "submitted", approvalStatus: "pending", complianceStatus: "pending" };
-  assert.equal(registrationBadge(vendor).label, "Pending");
-  assert.equal(registrationBadge({ ...vendor, approvalStatus: "approved", complianceStatus: "verified" }).label, "Approved");
-  assert.equal(registrationBadge({ ...vendor, complianceStatus: "rejected" }).label, "Rejected");
-  assert.equal(registrationBadge({ ...vendor, registrationStatus: "draft" }).label, "Incomplete");
-  assert.equal(registrationBadge({ ...vendor, accountStatus: "suspended" }).label, "Suspended");
-  assert.equal(registrationBadge({ ...vendor, role: "customer" }).label, "Active");
-  assert.equal(registrationBadge({ ...vendor, role: "customer", verificationStatus: "phone_pending" }).label, "Unverified");
+test("order statuses are described correctly", () => {
   assert.equal(orderBadge("cancelled", "delivered").label, "Cancelled");
   assert.equal(orderBadge("completed", "delivered").label, "Delivered");
   assert.equal(orderBadge("completed", "ready_for_pickup").label, "Completed");

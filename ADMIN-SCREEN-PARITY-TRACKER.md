@@ -2,8 +2,9 @@
 
 | Page | Screen | Status |
 |---|---|---|
-| 01 | Admin Dashboard | Implemented 11 December 2026; awaiting owner review |
-| 02 onwards | Registrations, Product Categories, Stores, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 01 | Admin Dashboard | Implemented 11 December 2026; approved |
+| 02 | Registrations | Implemented 11 December 2026; awaiting owner review |
+| 03 onwards | Product Categories, Stores, Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -24,8 +25,9 @@
 
 | Function | Sidebar |
 |---|---|
-| Registration directory | Registrations → All registrations |
-| Licence, pharmacist and bank review | Registrations → Vendor approvals |
+| Registration directory | Registrations → All, Vendor, Customer Registrations |
+| Licence and pharmacist review | the details panel on Registrations, and Registrations → Vendor approvals |
+| Bank account review | Registrations → Vendor approvals |
 | Product master and approvals | Product Categories |
 | Store location map | Registered Stores |
 | Ledgers and expense entry | Store Ledgers → Ledgers & expense entry |
@@ -34,3 +36,17 @@
 | Delivery dispatch, delivery report | Home Delivery |
 | Compliance readiness, reminders, email outbox | Settings → System & email |
 | Database status, recovered-data archive | Settings → Database & archive |
+
+## Page 02 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, description | Matches | |
+| "Add Registration" button | Left out | administrators cannot create accounts (D7) |
+| All / Vendors / Customers tabs | Matches, live counts | |
+| Four summary cards | Matches | Approved, Pending and Rejected are labelled "Pharmacies"; the Customers view shows Active, Unverified, Suspended or Inactive (D8) |
+| Search, Type, Status, Location, date, Reset | Matches | Location is typed, not a list (D9); the date range is two fields |
+| Table | Matches | No selection checkboxes: there are no bulk actions (D10) |
+| View and more actions | Matches | The "more" menu appears for pharmacies only |
+| Pagination | Matches | 25 per page, the existing page size (the mockup shows 5) |
+| Sidebar | Expanded with three views | "Vendor approvals" stays as a fourth entry for bank review |

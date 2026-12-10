@@ -18,3 +18,17 @@
 | I1 | The Registrations page filters dates by UTC; the dashboard counts by Indian date. Registrations between midnight and 5:30 am fall on different days. |
 | I2 | The expense and delivery-assignment forms read the form after saving, which raises an error after a successful save. |
 | I3 | Pages other than the dashboard still have their earlier design. |
+
+## Page 02 decisions (current behaviour kept until decided)
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D7 | Should administrators be able to add a registration? | No such function exists, so there is no button |
+| D8 | Is it right that Approved / Pending / Rejected apply to pharmacies only? | Yes: customers are never approved or rejected |
+| D9 | Should Location be a dropdown? | Typed: accounts have only a free-text address, no city field. A dropdown needs a schema change |
+| D10 | Are bulk actions wanted? | None exist, so there are no checkboxes |
+
+## Page 02 notes
+
+- I1 is fixed: the registration date filter now uses Indian dates.
+- Not changed: a licence can be verified or rejected before the pharmacy has submitted its registration.

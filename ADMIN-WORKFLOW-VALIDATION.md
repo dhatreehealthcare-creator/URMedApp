@@ -40,3 +40,44 @@ API: `GET /api/admin/dashboard?range=7d|30d|month&date=YYYY-MM-DD` (administrato
 | Search (Ctrl+K) | Registrations, Stores, Products or Delivery orders, filtered by the term |
 | Bell | pending vendors, products and low stock |
 | Profile menu | Back to marketplace, Log out |
+
+# Page 02 Registrations
+
+APIs: `GET /api/admin/registrations` (extended with `state`, `location`, `tabs`, `summary`), new read-only `GET /api/admin/registrations/[id]`, and the unchanged `POST /api/admin/vendor-compliance` for decisions. All administrators only. No schema change.
+
+## Status of a registration (first rule that applies)
+
+| Status | Rule |
+|---|---|
+| Suspended | pharmacy suspended, or account suspended |
+| Inactive | account not active |
+| Rejected | pharmacy: approval or compliance rejected |
+| Approved | pharmacy: approval approved and compliance verified |
+| Pending | pharmacy: registration submitted |
+| Incomplete | pharmacy: registration not submitted |
+| Unverified | customer: email or phone not verified |
+| Active | everyone else |
+
+## Counting
+
+- One registration is one account. Delivery and administrator accounts are included in "All".
+- Tab counts are all accounts of that type, ignoring filters.
+- Summary cards follow the tab, search, location and date filters, but not the status filter.
+- Approved, Pending and Rejected count pharmacy accounts only; customers have no approval step. So the three do not add up to the total.
+- Registration dates are Indian calendar dates.
+- Location is the town at the end of the pharmacy address, or of the customer's default address. The filter matches anywhere in that address.
+
+## Actions
+
+| Action | Who | Rule (unchanged) |
+|---|---|---|
+| View details | any registration | read-only; no bank data |
+| Verify licence or pharmacist | pending records | approval happens only when a current licence and a pharmacist are both verified |
+| Reject | pending records | needs a reason of 5 characters or more |
+| Show in Registered Stores | pharmacies | navigation |
+
+A reviewed record cannot be reviewed again (409). Every decision writes an audit event, shown under Review history.
+
+## Not available anywhere in the application
+
+Creating a registration, suspending or reactivating an account, and bulk actions.

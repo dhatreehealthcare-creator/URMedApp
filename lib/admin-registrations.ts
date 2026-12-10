@@ -7,6 +7,39 @@ function isPostgres(database: D1Database | DbClient): database is DbClient {
 export const REGISTRATION_ROLES = ["all", "vendor", "customer", "delivery", "admin"] as const;
 export const REGISTRATION_STATUSES = ["all", "active", "inactive", "suspended"] as const;
 
+/**
+ * The one status shown for a registration. Approval applies only to pharmacies;
+ * customers have no approval step, only verification.
+ *   suspended   the account or its pharmacy is suspended
+ *   inactive    the account is switched off
+ *   rejected    pharmacy: approval or compliance was rejected
+ *   approved    pharmacy: approved and compliance verified
+ *   pending     pharmacy: submitted and waiting for review
+ *   incomplete  pharmacy: registration not submitted
+ *   unverified  customer: email or phone not yet verified
+ *   active      everyone else
+ */
+export const REGISTRATION_STATES = ["approved", "pending", "rejected", "incomplete", "active", "unverified", "suspended", "inactive"] as const;
+export type RegistrationState = typeof REGISTRATION_STATES[number];
+export const REGISTRATION_STATE_BADGES: Record<RegistrationState, { label: string; tone: string }> = {
+  approved: { label: "Approved", tone: "green" },
+  pending: { label: "Pending", tone: "amber" },
+  rejected: { label: "Rejected", tone: "red" },
+  incomplete: { label: "Incomplete", tone: "grey" },
+  active: { label: "Active", tone: "green" },
+  unverified: { label: "Unverified", tone: "amber" },
+  suspended: { label: "Suspended", tone: "red" },
+  inactive: { label: "Inactive", tone: "grey" },
+};
+
+/** The town or area at the end of a free-text address, without PIN code or country. */
+export function shortLocation(address: unknown) {
+  const parts = String(address ?? "").split(/[,\n]/)
+    .map((part) => part.replace(/\b\d{3}\s?\d{3}\b/g, "").replace(/[-–\s]+$/g, "").trim())
+    .filter((part) => part && !/^india$/i.test(part));
+  return parts.at(-1)?.slice(0, 40) ?? "";
+}
+
 export class AdminRegistrationFilterError extends Error {
   readonly status = 400;
 
@@ -59,18 +92,24 @@ type RegistrationRow = {
   registrationStatus: string;
   approvalStatus: string;
   complianceStatus: string;
+  state: RegistrationState;
+  address: string;
 };
 
-export async function listAdminRegistrations(database: D1Database | DbClient, url: URL) {
+export async function listAdminRegistrations(database: D1Database | DbClient, url: URL, only: { profileId?: number } = {}) {
   const role = enumFilter(url.searchParams.get("role"), REGISTRATION_ROLES, "all");
   const status = enumFilter(url.searchParams.get("status"), REGISTRATION_STATUSES, "all");
   const query = String(url.searchParams.get("q") ?? "").trim().slice(0, 100);
+  const state = enumFilter(url.searchParams.get("state"), ["all", ...REGISTRATION_STATES] as const, "all");
+  const location = String(url.searchParams.get("location") ?? "").trim().slice(0, 60);
+  const profileId = only.profileId ?? 0;
   const dateFrom = optionalDate(url.searchParams.get("dateFrom"));
   const dateTo = optionalDate(url.searchParams.get("dateTo"));
   if (dateFrom && dateTo && dateFrom > dateTo) throw new AdminRegistrationFilterError("Registration start date must not be after its end date");
   const page = integer(url.searchParams.get("page"), 1, 1, 100_000);
   const pageSize = integer(url.searchParams.get("pageSize"), 25, 5, 100);
   const search = searchPattern(query);
+  const place = searchPattern(location);
   const common = `WITH base AS (
       SELECT profile.id AS profileId,profile.role,profile.name,profile.email,profile.phone,
         profile.email_verified AS emailVerified,profile.phone_verified AS phoneVerified,
@@ -85,19 +124,39 @@ export async function listAdminRegistrations(database: D1Database | DbClient, ur
         base.registeredAt,base.vendorId,COALESCE(vendor.business_name,'') AS businessName,
         COALESCE(vendor.registration_status,'') AS registrationStatus,
         COALESCE(vendor.approval_status,'') AS approvalStatus,
-        COALESCE(vendor.compliance_status,'') AS complianceStatus
+        COALESCE(vendor.compliance_status,'') AS complianceStatus,
+        CASE WHEN base.role='vendor' THEN COALESCE(vendor.address,'')
+          ELSE COALESCE((SELECT home.address FROM customer_addresses home WHERE home.profile_id=base.profileId
+            ORDER BY home.is_default DESC,home.id DESC LIMIT 1),'') END AS address
       FROM base LEFT JOIN vendors vendor ON vendor.id=base.vendorId
-    ), filtered AS (
-      SELECT * FROM registrations WHERE (?='all' OR role=?) AND (?='all' OR accountStatus=?)
-        AND (?='' OR date(registeredAt)>=date(?)) AND (?='' OR date(registeredAt)<=date(?))
+    ), stated AS (
+      SELECT registrations.*, CASE
+          WHEN accountStatus='suspended' THEN 'suspended'
+          WHEN accountStatus<>'active' THEN 'inactive'
+          WHEN role='vendor' AND (approvalStatus='rejected' OR complianceStatus='rejected') THEN 'rejected'
+          WHEN role='vendor' AND approvalStatus='approved' AND complianceStatus='verified' THEN 'approved'
+          WHEN role='vendor' AND registrationStatus='submitted' THEN 'pending'
+          WHEN role='vendor' THEN 'incomplete'
+          WHEN role='customer' AND NOT (emailVerified AND phoneVerified) THEN 'unverified'
+          ELSE 'active' END AS state
+      FROM registrations
+    ), matched AS (
+      SELECT * FROM stated WHERE (?='all' OR role=?) AND (?='all' OR accountStatus=?)
+        AND (?='' OR date(registeredAt,'+330 minutes')>=date(?)) AND (?='' OR date(registeredAt,'+330 minutes')<=date(?))
         AND (?='' OR lower(name) LIKE ? ESCAPE '\\' OR lower(email) LIKE ? ESCAPE '\\'
           OR lower(phone) LIKE ? ESCAPE '\\' OR lower(businessName) LIKE ? ESCAPE '\\')
+        AND (?='' OR lower(address) LIKE ? ESCAPE '\\')
+        AND (?=0 OR profileId=?)
+    ), filtered AS (
+      SELECT * FROM matched WHERE (?='all' OR state=?)
     )`;
   const binds = [role, role, status, status, dateFrom, dateFrom, dateTo, dateTo,
-    query, search, search, search, search];
+    query, search, search, search, search, location, place, profileId, profileId, state, state];
   let rows: { results: RegistrationRow[] };
   let totalRow: { total: number } | null;
   let counts: Record<string, number> | null;
+  let stateRows: { state: string; total: number }[];
+  let roleRows: { role: string; total: number }[];
   if (isPostgres(database)) {
     const pgCommon = `WITH base AS (
       SELECT profile.id AS profile_id, profile.role, profile.name, profile.email, profile.phone,
@@ -113,26 +172,44 @@ export async function listAdminRegistrations(database: D1Database | DbClient, ur
         COALESCE(vendor.business_name, '') AS business_name,
         COALESCE(vendor.registration_status, '') AS registration_status,
         COALESCE(vendor.approval_status, '') AS approval_status,
-        COALESCE(vendor.compliance_status, '') AS compliance_status
+        COALESCE(vendor.compliance_status, '') AS compliance_status,
+        CASE WHEN base.role = 'vendor' THEN COALESCE(vendor.address, '')
+          ELSE COALESCE((SELECT home.address FROM customer_addresses home WHERE home.profile_id = base.profile_id
+            ORDER BY home.is_default DESC, home.id DESC LIMIT 1), '') END AS address
       FROM base LEFT JOIN vendors vendor ON vendor.id = base.vendor_id
-    ), filtered AS (
-      SELECT * FROM registrations WHERE ($1::text = 'all' OR role = $1)
+    ), stated AS (
+      SELECT registrations.*, CASE
+          WHEN account_status = 'suspended' THEN 'suspended'
+          WHEN account_status <> 'active' THEN 'inactive'
+          WHEN role = 'vendor' AND (approval_status = 'rejected' OR compliance_status = 'rejected') THEN 'rejected'
+          WHEN role = 'vendor' AND approval_status = 'approved' AND compliance_status = 'verified' THEN 'approved'
+          WHEN role = 'vendor' AND registration_status = 'submitted' THEN 'pending'
+          WHEN role = 'vendor' THEN 'incomplete'
+          WHEN role = 'customer' AND NOT (email_verified AND phone_verified) THEN 'unverified'
+          ELSE 'active' END AS state
+      FROM registrations
+    ), matched AS (
+      SELECT * FROM stated WHERE ($1::text = 'all' OR role = $1)
         AND ($2::text = 'all' OR account_status = $2)
-        AND ($3::text = '' OR (registered_at AT TIME ZONE 'UTC')::date >= NULLIF($3, '')::date)
-        AND ($4::text = '' OR (registered_at AT TIME ZONE 'UTC')::date <= NULLIF($4, '')::date)
+        AND ($3::text = '' OR (registered_at AT TIME ZONE 'Asia/Kolkata')::date >= NULLIF($3, '')::date)
+        AND ($4::text = '' OR (registered_at AT TIME ZONE 'Asia/Kolkata')::date <= NULLIF($4, '')::date)
         AND ($5::text = '' OR lower(name) LIKE $6 ESCAPE '\\'
           OR lower(email) LIKE $6 ESCAPE '\\' OR lower(phone) LIKE $6 ESCAPE '\\'
           OR lower(business_name) LIKE $6 ESCAPE '\\')
+        AND ($7::text = '' OR lower(address) LIKE $8 ESCAPE '\\')
+        AND ($9::bigint = 0 OR profile_id = $9)
+    ), filtered AS (
+      SELECT * FROM matched WHERE ($10::text = 'all' OR state = $10)
     )`;
-    const pgBinds = [role, status, dateFrom, dateTo, query, search];
+    const pgBinds = [role, status, dateFrom, dateTo, query, search, location, place, profileId, state];
     const pgRows = await database.query<RegistrationRow>(`${pgCommon}
       SELECT profile_id AS "profileId", role, name, email, phone,
         email_verified::integer AS "emailVerified", phone_verified::integer AS "phoneVerified",
         account_status AS "accountStatus", registered_at AS "registeredAt",
         vendor_id AS "vendorId", business_name AS "businessName",
         registration_status AS "registrationStatus", approval_status AS "approvalStatus",
-        compliance_status AS "complianceStatus"
-      FROM filtered ORDER BY registered_at DESC, profile_id DESC LIMIT $7 OFFSET $8`,
+        compliance_status AS "complianceStatus", state, address
+      FROM filtered ORDER BY registered_at DESC, profile_id DESC LIMIT $11 OFFSET $12`,
       [...pgBinds, pageSize, (page - 1) * pageSize]);
     rows = { results: pgRows.rows };
     counts = await database.queryOne<Record<string, number>>(`${pgCommon} SELECT COUNT(*)::integer AS total,
@@ -145,6 +222,9 @@ export async function listAdminRegistrations(database: D1Database | DbClient, ur
       COUNT(*) FILTER (WHERE account_status = 'suspended')::integer AS suspended
       FROM filtered`, pgBinds);
     totalRow = counts ? { total: counts.total } : null;
+    stateRows = (await database.query<{ state: string; total: number }>(`${pgCommon}
+      SELECT state, COUNT(*)::integer AS total FROM matched GROUP BY state`, pgBinds)).rows;
+    roleRows = (await database.query<{ role: string; total: number }>("SELECT role, COUNT(*)::integer AS total FROM account_profiles GROUP BY role")).rows;
   } else {
     [rows, totalRow, counts] = await Promise.all([
       database.prepare(`${common} SELECT * FROM filtered ORDER BY datetime(registeredAt) DESC,profileId DESC LIMIT ? OFFSET ?`)
@@ -160,13 +240,30 @@ export async function listAdminRegistrations(database: D1Database | DbClient, ur
       SUM(CASE WHEN accountStatus='suspended' THEN 1 ELSE 0 END) AS suspended
       FROM filtered`).bind(...binds).first<Record<string, number>>(),
     ]);
+    stateRows = (await database.prepare(`${common} SELECT state,COUNT(*) AS total FROM matched GROUP BY state`)
+      .bind(...binds).all<{ state: string; total: number }>()).results;
+    roleRows = (await database.prepare("SELECT role,COUNT(*) AS total FROM account_profiles GROUP BY role").all<{ role: string; total: number }>()).results;
   }
   const total = Number(totalRow?.total ?? 0);
   return {
     categoryDefinition: "Account category means the live account role: vendor, customer, delivery, or administrator. Product categories are governed separately.",
-    filters: { role, status, query, dateFrom, dateTo },
-    registrations: rows.results.map((row) => ({
+    filters: { role, status, state, location, query, dateFrom, dateTo },
+    // Each tab's size, whatever is being filtered.
+    tabs: {
+      all: roleRows.reduce((sum, row) => sum + Number(row.total), 0),
+      vendors: Number(roleRows.find((row) => row.role === "vendor")?.total ?? 0),
+      customers: Number(roleRows.find((row) => row.role === "customer")?.total ?? 0),
+    },
+    // Status breakdown of everything matching the other filters, so choosing a status does not zero the rest.
+    summary: {
+      total: stateRows.reduce((sum, row) => sum + Number(row.total), 0),
+      ...Object.fromEntries(REGISTRATION_STATES.map((key) => [key, Number(stateRows.find((row) => row.state === key)?.total ?? 0)])) as Record<RegistrationState, number>,
+    },
+    // The full address stays on the server; the list only needs the town.
+    registrations: rows.results.map(({ address, ...row }) => ({
       ...row,
+      ...REGISTRATION_STATE_BADGES[row.state],
+      location: shortLocation(address),
       verificationStatus: row.emailVerified && row.phoneVerified
         ? "verified"
         : row.emailVerified ? "phone_pending" : row.phoneVerified ? "email_pending" : "email_and_phone_pending",
