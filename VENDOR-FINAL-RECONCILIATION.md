@@ -6,9 +6,9 @@ Date: 10 December 2026. Baseline: `docs/urmed (1).docx`, Vendor Module.
 
 | # | Finding | Verdict | Outcome |
 |---|---|---|---|
-| 1 | Phone OTP, licence and address collected after email verification | Intentional, forced by security | **Decision needed** (D1) |
-| 2 | New products and manufacturers need administrator approval | Intentional (shared catalogue) | **Decision needed** (D2) |
-| 3 | Purchase price, sale price, batch number are per stock batch | Intentional; consistent with the purchase order table | **Decision needed** (D3), recommend keeping |
+| 1 | Phone OTP, licence and address collected after email verification | Intentional, forced by security | **Kept**, owner decision (D1) |
+| 2 | New products and manufacturers need administrator approval | Intentional (shared catalogue) | **Kept**, owner decision (D2) |
+| 3 | Purchase price, sale price, batch number are per stock batch | Intentional; consistent with the purchase order table | **Kept**, owner decision (D3) |
 | 4 | Dashboard and Inventory disagreed on out-of-stock | Defect | **Fixed** |
 | 5 | Other dashboard figures disagreed with their screens (found in this pass) | Defect | **Fixed** |
 
@@ -20,7 +20,7 @@ Date: 10 December 2026. Baseline: `docs/urmed (1).docx`, Vendor Module.
 - **Involved:** `/vendor/register` (`app/vendor-register.tsx`), `/vendor` onboarding (`app/vendor-setup.tsx`); identity provider `signUp` and phone-change OTP; `POST /api/documents` (signed-in pharmacy owner only); `POST /api/vendor/setup` action `registration` (requires `email_verified` and `phone_verified`); `vendors.address/latitude/longitude`, `vendor_licences.document_id`, `stored_documents`.
 - **Why:** the provider verifies a phone only for a signed-in user, and a licence upload needs an authenticated owner. Putting them first would need an upload endpoint open to anyone, or creating accounts from a phone number before the email exists. The address could be moved, but before sign-in it could only be held in the identity provider's user metadata, which travels inside every sign-in token; a private address should not go there.
 - **Recommended:** keep. If the one-page form is essential, it needs a separately designed pre-registration step (temporary quarantined uploads, rate limits, virus scanning first).
-- **Status:** decision needed. Not changed.
+- **Status:** owner decided on 10 December 2026 to keep the current behaviour.
 
 ## 2. Administrator approval for products and manufacturers
 
@@ -30,7 +30,7 @@ Date: 10 December 2026. Baseline: `docs/urmed (1).docx`, Vendor Module.
 - **Involved:** `POST/PATCH /api/vendor/products`, `PATCH /api/admin/products`, `products.governance_status`, `products.active`; `/api/vendor/manufacturers`, `/api/admin/manufacturers`, `manufacturer_change_requests`, `manufacturers`.
 - **Why:** the product and manufacturer lists are **shared by every pharmacy and by customers**. A direct edit by one pharmacy would change what all others sell, including the "prescription required" flag and GST rate. This is deliberate, not leftover code.
 - **Recommended:** keep approval. A middle option is to let a new product be usable by the submitting pharmacy only while pending; that is a new rule and needs design.
-- **Status:** decision needed. Not changed.
+- **Status:** owner decided on 10 December 2026 to keep the current behaviour.
 
 ## 3. Price and batch number per stock batch
 
@@ -40,7 +40,7 @@ Date: 10 December 2026. Baseline: `docs/urmed (1).docx`, Vendor Module.
 - **Involved:** `pharmacy_inventory.batch_number/purchase_price_paise/sale_price_paise/mrp_paise`, `purchase_order_items`, `POST /api/purchases`, `POST /api/inventory`.
 - **Why:** the same medicine has a different batch number and price on each delivery, and the product record is shared between pharmacies, so one price on the product would be wrong for everyone but the last to save it.
 - **Recommended:** keep. If a default price is wanted to pre-fill purchases, add it per pharmacy (new column or table).
-- **Status:** decision needed. Not changed.
+- **Status:** owner decided on 10 December 2026 to keep the current behaviour.
 
 ## 4 and 5. Dashboard figures (fixed)
 
@@ -110,7 +110,6 @@ Staging results are recorded at the end of this file.
 3. No schedule for daily reminders.
 4. Online payment not configured.
 5. PostgreSQL verified locally only; the migration to it has not happened.
-6. Decisions D1–D3 (`VENDOR-DECISIONS-AND-BLOCKERS.md`).
 
 ## Staging results (10 December 2026)
 

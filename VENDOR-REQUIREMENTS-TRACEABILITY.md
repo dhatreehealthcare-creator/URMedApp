@@ -50,4 +50,4 @@ Status: **Met** · **Met, differs** (works, but not exactly as written; see deci
 | Item | Result | Evidence |
 |---|---|---|
 | Dashboard out-of-stock, revenue, orders, prescriptions, low stock, recent orders | Fixed: same calculation as the linked screen | end-to-end test, "every dashboard figure equals the screen it links to" |
-| Registration order, administrator approval, per-batch prices | Unchanged, awaiting decisions D1–D3 | `VENDOR-FINAL-RECONCILIATION.md` |
+| Registration order, administrator approval, per-batch prices | Kept by owner decision D1–D3, 10 December 2026 | `VENDOR-FINAL-RECONCILIATION.md` |

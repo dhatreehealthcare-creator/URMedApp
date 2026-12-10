@@ -13,7 +13,7 @@ Decisions already made, and unresolved blockers requiring approval before implem
 | D3 | The document lists purchase price, sale price and batch number under Product Master. | Recorded per stock batch, since they differ between batches. |
 | D4 | The old analytics charts are not in the document. Remove them for good? | Hidden; Reports opens the sales reports. The data API is kept. |
 
-**Reconciliation recommendation (10 December 2026):** keep the current behaviour for D1, D2 and D3, for the reasons in `VENDOR-FINAL-RECONCILIATION.md`. None has been changed without a decision.
+**Decided by the owner, 10 December 2026:** D1, D2 and D3 stay as they are (reasons in `VENDOR-FINAL-RECONCILIATION.md`). No code change needed. D4 is still open.
 
 ### Blockers and open items
 
