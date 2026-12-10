@@ -16,3 +16,11 @@ test("receipt time is shown in Indian time", () => {
   assert.match(indiaDateTime("2026-12-10 04:29:23"), /10 Dec 2026.*09:59\s*am/i);
   assert.equal(indiaDateTime("not a date"), "not a date");
 });
+
+test("a plain date stays valid", () => {
+  assert.equal(parseStoredTime("2026-12-10").toISOString(), "2026-12-10T00:00:00.000Z");
+});
+
+test("a late-evening UTC order falls on the next day in India", () => {
+  assert.match(indiaDateTime("2026-12-07 18:51:13"), /08 Dec 2026.*12:21\s*am/i);
+});

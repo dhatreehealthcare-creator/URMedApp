@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Calendar, ChevronLeft, ChevronRight, ChevronDown, Download, FileText, Package, PlusSquare, RotateCcw, Search, Store } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { workflowStatusLabels } from "../lib/order-workflow";
+import { parseStoredTime } from "../lib/india-time";
 
 export type OrderRowKind = "online" | "offline";
 export type OrderListRow = {
@@ -31,8 +32,8 @@ const CHIPS: { key: string; label: string; count: string; tone: string }[] = [
 const ORDER_STATUSES = [["all", "All Status"], ["awaiting_payment", "Awaiting Payment"], ["placed", "Placed"], ["confirmed", "Confirmed"], ["accepted", "Accepted"], ["processing", "Processing"], ["completed", "Completed"], ["cancelled", "Cancelled"]] as const;
 
 const inr = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(paise / 100);
-const dateOf = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+const dateOf = (iso: string) => parseStoredTime(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+const timeOf = (iso: string) => parseStoredTime(iso).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 
 function statusOf(row: OrderListRow): { label: string; tone: string } {
   if (row.kind === "offline") return { label: "Completed", tone: "ok" };

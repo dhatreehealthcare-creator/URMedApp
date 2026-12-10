@@ -8,6 +8,7 @@ import {
 import { authenticatedFetch } from "./marketplace-client";
 import { workflowStatusLabels } from "../lib/order-workflow";
 import { downloadInvoice, printInvoice } from "./invoice-client";
+import { parseStoredTime } from "../lib/india-time";
 
 type Item = {
   id: number; productName: string; batchNumber: string; expiryDate: string | null; quantity: number; unitPricePaise: number;
@@ -36,7 +37,7 @@ type Tab = "details" | "prescription" | "activity";
 type Decision = "approved" | "clarification_required" | "rejected";
 
 const inr = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(paise / 100);
-const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
+const when = (iso: string | null | undefined) => (iso ? parseStoredTime(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) : "");
 const words = (value: string) => value.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const bytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -212,7 +213,7 @@ export function VendorOrderDetailScreen({ orderId, initialTab = "details", onBac
       (rx.reviewHistory ?? []).forEach((e) => rows.push({ key: `r${rx.id}-${e.id}`, at: e.reviewedAt, action: e.decisionLabel || words(e.decision), by: `${e.pharmacistName}${e.pharmacistRegNumber ? ` (${e.pharmacistRegNumber})` : ""}`, note: e.notes }));
     });
     (order?.trackingEvents ?? []).forEach((e) => rows.push({ key: `t${e.id}`, at: e.createdAt, action: deliveryLabel(e.status), by: e.actorName, note: e.note }));
-    return rows.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    return rows.sort((a, b) => parseStoredTime(a.at).getTime() - parseStoredTime(b.at).getTime());
   }, [rxList, order]);
 
   if (loading && !order) return <div aria-busy="true" className="vd-skeleton od-skeleton" />;
