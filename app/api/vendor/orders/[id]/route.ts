@@ -52,6 +52,8 @@ type OrderItemRow = {
   igstPaise: number;
   discountPaise: number;
   lineTotalPaise: number;
+  composition?: string;
+  prescriptionRequired?: boolean | number;
 };
 
 type TrackingEventRow = {
@@ -132,9 +134,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
                   item.gst_percent AS "gstPercent", item.hsn_code AS "hsnCode",
                   item.taxable_paise AS "taxablePaise", item.cgst_paise AS "cgstPaise",
                   item.sgst_paise AS "sgstPaise", item.igst_paise AS "igstPaise",
-                  item.discount_paise AS "discountPaise", item.line_total_paise AS "lineTotalPaise"
+                  item.discount_paise AS "discountPaise", item.line_total_paise AS "lineTotalPaise",
+                  product.composition AS "composition", product.prescription_required AS "prescriptionRequired"
                 FROM order_items item
                 JOIN orders scoped_order ON scoped_order.id = item.order_id
+                LEFT JOIN products product ON product.id = item.product_id
                 WHERE item.order_id = $1 AND scoped_order.vendor_id = $2
                 ORDER BY item.id
               `,
@@ -220,9 +224,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
             item.gst_percent AS gstPercent, item.hsn_code AS hsnCode,
             item.taxable_paise AS taxablePaise, item.cgst_paise AS cgstPaise,
             item.sgst_paise AS sgstPaise, item.igst_paise AS igstPaise,
-            item.discount_paise AS discountPaise, item.line_total_paise AS lineTotalPaise
+            item.discount_paise AS discountPaise, item.line_total_paise AS lineTotalPaise,
+            product.composition AS composition, product.prescription_required AS prescriptionRequired
           FROM order_items item
           JOIN orders scoped_order ON scoped_order.id = item.order_id
+          LEFT JOIN products product ON product.id = item.product_id
           WHERE item.order_id = ? AND scoped_order.vendor_id = ?
           ORDER BY item.id
         `).bind(orderId, vendorId).all<OrderItemRow>(),

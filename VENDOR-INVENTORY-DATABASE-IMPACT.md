@@ -1,0 +1,2 @@
+# Inventory Database Impact (Screen 04)
+No schema change, no migration. Reads `pharmacy_inventory`, `products`, `manufacturers`, `categories`. Possible future index for large catalogues: `pharmacy_inventory (vendor_id, active, expiry_date)`; existing `(vendor_id, branch_id, product_id, batch_number)` unique index remains. Historical purchase prices are never touched. Reserved quantities are respected (available = quantity − reserved).

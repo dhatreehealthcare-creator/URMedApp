@@ -217,7 +217,7 @@ async function payload<T>(response: Response): Promise<T> {
   return result;
 }
 
-export function VendorOrderQueue() {
+export function VendorOrderQueue({ initialSelectedId = null, initialDetailTab = "details", onBack }: { initialSelectedId?: number | null; initialDetailTab?: "details" | "prescription"; onBack?: () => void } = {}) {
   const [queue, setQueue] = useState<QueueResponse>(initialQueue);
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
@@ -228,7 +228,7 @@ export function VendorOrderQueue() {
   const [page, setPage] = useState(1);
   const [pageSize] = useState(20);
   const [refreshVersion, setRefreshVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialSelectedId);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -238,7 +238,7 @@ export function VendorOrderQueue() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
-  const [detailTab, setDetailTab] = useState<"details" | "prescription" | "activity">("details");
+  const [detailTab, setDetailTab] = useState<"details" | "prescription" | "activity">(initialDetailTab);
 
   const loadDetail = useCallback(async (orderId: number, signal?: AbortSignal) => {
     setDetailLoading(true);
@@ -431,6 +431,7 @@ export function VendorOrderQueue() {
   ];
 
   return <div className={styles.stack}>
+    {onBack && <button className={styles.refresh} onClick={onBack} type="button">← Back to Orders</button>}
     <section className={styles.panel}>
       <div className={styles.heading}>
         <div><span className={styles.kicker}>LIVE ONLINE ORDERS</span><h2>Order queue</h2><p>Search, prioritize and process only the orders assigned to this pharmacy.</p></div>

@@ -145,6 +145,10 @@ export function VendorPortalShell({
           </div>}
         </div>)}
       </nav>
+      {inventoryKeys.includes(active) && <nav aria-label="Inventory navigation" className="vs-subnav">
+        {([["products", "Product Master", <Pill key="p" size={ICON} />], ["inventory", "Stock Entry", <Boxes key="i" size={ICON} />], ["purchase", "Purchase Orders", <PackagePlus key="o" size={ICON} />], ["masters", "Suppliers", <Building2 key="s" size={ICON} />], ["manufacturers", "Manufacturers", <Factory key="m" size={ICON} />]] as [VendorNavKey, string, ReactNode][]).map(([key, label, icon]) =>
+          <button aria-current={active === key ? "page" : undefined} className={active === key ? "active" : ""} key={key} onClick={() => choose(key)} type="button">{icon}<span>{label}</span></button>)}
+      </nav>}
     </header>
 
     <main className="vs-main">{children}</main>
