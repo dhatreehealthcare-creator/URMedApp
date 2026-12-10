@@ -18,6 +18,7 @@ import {
   vendorProductSource,
 } from "../../../../lib/product-master";
 import { requireVendorPermission } from "../../../../lib/vendor-access";
+import { loadStrengthUnits, loadVendorStockSummary } from "../../../../lib/vendor-product-stock";
 
 function duplicateBindings(input: ReturnType<typeof parseStructuredProductInput>) {
   return [
@@ -32,9 +33,16 @@ function duplicateBindings(input: ReturnType<typeof parseStructuredProductInput>
 export async function GET(request: Request) {
   try {
     const { vendorId } = await requireVendorPermission(request, "product.submit");
-    const data = await withDomainDb((conn) =>
-      listProductMaster(conn, parseProductMasterQuery(new URL(request.url)), { role: "vendor", vendorId }),
-    );
+    const url = new URL(request.url);
+    const data = await withDomainDb(async (conn) => {
+      const list = await listProductMaster(conn, parseProductMasterQuery(url), { role: "vendor", vendorId });
+      const ids = (list.products as Array<{ id: number | string }>).map((product) => Number(product.id));
+      const [vendorStock, strengthUnits] = await Promise.all([
+        loadVendorStockSummary(conn, vendorId, ids),
+        url.searchParams.get("units") === "1" ? loadStrengthUnits(conn) : Promise.resolve(undefined),
+      ]);
+      return { ...list, vendorStock, ...(strengthUnits ? { strengthUnits } : {}) };
+    });
     return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return errorResponse(error);

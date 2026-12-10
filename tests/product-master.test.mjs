@@ -214,7 +214,12 @@ test("vendor and admin product routes enforce governance, ownership, conflicts, 
 test("live product UI replaces the local-state prototype and uses authenticated APIs", () => {
   const portal = read("../app/requirements-portal.tsx");
   const component = read("../app/product-master.tsx");
-  assert.match(portal, /<ProductMaster role="vendor"/);
+  // Vendors use the redesigned Product Master screen; it calls the same authenticated, governed API.
+  const vendorScreen = read("../app/vendor-product-master-screen.tsx");
+  assert.match(portal, /<VendorProductMasterScreen /);
+  assert.match(vendorScreen, /authenticatedFetch\("\/api\/vendor\/products", \{ method: product \? "PATCH" : "POST"/);
+  assert.match(vendorScreen, /action: "withdraw"/);
+  assert.match(vendorScreen, /pending until an administrator approves it/);
   assert.match(portal, /<ProductMaster role="admin"/);
   assert.doesNotMatch(portal, /function ProductMaster\(/);
   assert.doesNotMatch(portal, /Paracip 650 Tablet|Calpol 650 Tablet|P-650 Tablet/);

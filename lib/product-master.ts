@@ -28,6 +28,9 @@ export type ProductMasterQuery = {
   query: string;
   status: ProductGovernanceStatus;
   manufacturerQuery: string;
+  /** Optional exact filters; omitted when not requested. */
+  dosageFormId?: number;
+  manufacturerId?: number;
   page: number;
   pageSize: number;
 };
@@ -70,7 +73,15 @@ function oneOf<const Values extends readonly string[]>(value: string | null, val
 
 export function parseProductMasterQuery(input: URL | URLSearchParams): ProductMasterQuery {
   const parameters = input instanceof URL ? input.searchParams : input;
+  const optionalId = (value: string | null) => {
+    const parsed = Number(value);
+    return value && Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+  };
+  const dosageFormId = optionalId(parameters.get("dosageFormId"));
+  const manufacturerId = optionalId(parameters.get("manufacturerId"));
   return {
+    ...(dosageFormId ? { dosageFormId } : {}),
+    ...(manufacturerId ? { manufacturerId } : {}),
     query: cleanText(parameters.get("q"), 120),
     status: oneOf(parameters.get("status"), productGovernanceStatuses, "all"),
     manufacturerQuery: normalizeName(parameters.get("manufacturerQ") ?? "").slice(0, 100),
@@ -409,6 +420,8 @@ async function listPgProductMaster(
       const pStatus = pushParam(filters.status);
       wherePredicates.push(`p.governance_status = ${pStatus}`);
     }
+    if (filters.dosageFormId) wherePredicates.push(`p.dosage_form_id = ${pushParam(filters.dosageFormId)}`);
+    if (filters.manufacturerId) wherePredicates.push(`p.manufacturer_id = ${pushParam(filters.manufacturerId)}`);
     if (filters.query) {
       const pPat = pushParam(`%${escapeProductSqlLike(normalizeName(filters.query))}%`);
       wherePredicates.push(`(
@@ -551,6 +564,14 @@ export async function listProductMaster(
   if (filters.status !== "all") {
     predicates.push("p.governance_status = ?");
     bindings.push(filters.status);
+  }
+  if (filters.dosageFormId) {
+    predicates.push("p.dosage_form_id = ?");
+    bindings.push(filters.dosageFormId);
+  }
+  if (filters.manufacturerId) {
+    predicates.push("p.manufacturer_id = ?");
+    bindings.push(filters.manufacturerId);
   }
   if (filters.query) {
     const pattern = `%${escapeProductSqlLike(normalizeName(filters.query))}%`;
