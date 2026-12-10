@@ -28,3 +28,19 @@ Signed in as an administrator on staging. PostgreSQL is tested locally only.
 ## Staging (11 December 2026)
 
 Commit `f1c7fdf`, version `fd9a0f5b-c9de-42ce-ad79-74fa9dbc6404`. `/admin`, `/`, `/vendor`, `/customer` load; `/api/admin/dashboard` refuses signed-out requests (401). The signed-in dashboard has **not** yet been checked there: it needs an administrator to sign in.
+
+## Staging, signed in as administrator (11 December 2026)
+
+| Figure | Dashboard | Source page |
+|---|---|---|
+| Total Registrations | 6 | 6 |
+| Registered Stores | 2 | 2 |
+| Total Stock Units / available | 825 / 825 | 825 / 825 |
+| Sales on 10 December | ₹27 | ₹27 (Sales Reports) |
+| Home Delivery Orders | 12 | 12 |
+| Low Stock Alerts | 1 | 1 |
+| New Product Approvals | 3 | 3 pending |
+
+Chart periods (30 days: 30 points; this month: 11), the date selector, store search and Settings worked; no console errors. Found and fixed: amounts with ten-paise endings showed one decimal.
+
+This supersedes "Not tested: signed in as an administrator on staging" above.

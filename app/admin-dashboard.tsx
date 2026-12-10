@@ -15,7 +15,8 @@ import styles from "./admin-portal.module.css";
 const RANGES: { key: DashboardRange; label: string }[] = [{ key: "7d", label: "7 Days" }, { key: "30d", label: "30 Days" }, { key: "month", label: "This Month" }];
 
 const count = (value: number) => value.toLocaleString("en-IN");
-const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+// Whole rupees are shown without paise; otherwise always two digits (₹97.20).
+const rupees = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const dayLabel = (day: string, withYear = false) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" });
 
 function axisLabel(paise: number) {
