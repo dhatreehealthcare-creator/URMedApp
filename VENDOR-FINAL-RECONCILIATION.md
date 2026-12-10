@@ -111,3 +111,19 @@ Staging results are recorded at the end of this file.
 4. Online payment not configured.
 5. PostgreSQL verified locally only; the migration to it has not happened.
 6. Decisions D1–D3 (`VENDOR-DECISIONS-AND-BLOCKERS.md`).
+
+## Staging results (10 December 2026)
+
+Commit `b7419f0`, version `ea15724f-15bb-49dd-b99e-9c26479580d9`, https://staging.medby.in.
+
+| Check | Result |
+|---|---|
+| Dashboard vs Inventory (11 items, 7 in stock, 4 low, 1 product out) | match |
+| Dashboard vs Prescriptions (2 waiting) | match |
+| Dashboard revenue vs Sales Reports | match: ₹18 before, ₹27 after the test sale |
+| Counter sale, one DEMO Cetirizine, customer "TEST Reconciliation", ₹9 cash (`POS-20261210-1A410F68BA`) | completed; appears in Recent Orders and reports |
+| Profile, Bank Details, Registration Status, Suppliers, Manufacturers, Product Master, Purchase Orders, Stock Alerts, Orders | load with live data |
+| Vendor APIs without sign-in (11 checked) | all refused (401) |
+| Server log (66 requests) | 0 exceptions; only the deliberate signed-out calls, the tab icon, and a sample prescription with no stored file |
+
+Not run on staging: new registration and verification (needs a real phone and inbox), administrator approval, a customer order (needs a customer sign-in), creating products, suppliers or purchase orders, saving bank details. These are covered by the PostgreSQL end-to-end test.
