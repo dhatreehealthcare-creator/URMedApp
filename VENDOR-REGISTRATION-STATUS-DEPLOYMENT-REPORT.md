@@ -14,3 +14,7 @@
 ## Not checked on staging
 
 Pending, rejected and suspended states (covered by PostgreSQL tests and sample data), since the staging pharmacy is approved.
+
+## Bank details before approval
+
+Commit `7f543e3`, version `8a720dcd-0fed-466a-8aa3-f4e818a08d9d`. On staging the "Add bank details" form opens; nothing was submitted. The staging pharmacy is already approved, so the before-approval path is verified by the PostgreSQL test only.
