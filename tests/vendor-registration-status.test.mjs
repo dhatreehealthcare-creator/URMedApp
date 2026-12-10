@@ -51,9 +51,11 @@ test("dedicated registration status and verification-return pages are routed", (
   assert.match(returnPage, /redirect\(problem \? "\/vendor\/verification-return\/problem" : "\/vendor\/verification-return"\)/);
   assert.match(problemPage, /<VendorVerificationReturn initialProblem \/>/);
   assert.match(statusUi, /\/api\/vendor\/registration\/status/);
-  assert.match(statusUi, /DRUG LICENCE/);
-  assert.match(statusUi, /PHARMACIST/);
-  assert.match(statusUi, /ADMINISTRATOR REVIEW/);
+  const tracker = read("../lib/vendor-compliance-tracker.ts");
+  assert.match(tracker, /Licence Verification/);
+  assert.match(tracker, /Pharmacist Verification/);
+  assert.match(tracker, /Admin Approval/);
+  assert.match(statusUi, /Documents &amp; Verifications/);
   assert.match(returnUi, /window\.history\.replaceState/);
   assert.match(returnUi, /Sign in with vendor email/);
 });

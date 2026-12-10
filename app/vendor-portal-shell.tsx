@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  Bell, Boxes, ChevronDown, FileText, Home, KeyRound, Landmark, LayoutGrid, LogOut, MapPin, Menu, PackagePlus,
+  BadgeCheck, Bell, Boxes, ChevronDown, FileText, Home, KeyRound, Landmark, LayoutGrid, LogOut, MapPin, Menu, PackagePlus,
   Pill, Receipt, Search, ShieldCheck, ShoppingBag, Store, UserRound, X, Building2, Factory,
 } from "lucide-react";
 import { BrandLogo } from "./brand-logo";
 
 export type VendorNavKey =
   | "overview" | "orders" | "prescriptions" | "sales" | "inventory" | "purchase" | "products" | "masters"
-  | "manufacturers" | "reports" | "alerts" | "profile" | "registration" | "branches" | "bankDetails" | "changePassword";
+  | "manufacturers" | "reports" | "alerts" | "profile" | "registration" | "branches" | "bankDetails" | "changePassword" | "registrationStatus";
 
 export type VendorShellMeta = { businessName?: string; address?: string; unreadNotifications?: number; pendingPrescriptions?: number };
 
@@ -66,6 +66,7 @@ export function VendorPortalShell({
       { key: "alerts", label: "Stock Alerts", icon: <Bell size={ICON} /> },
     ] },
     { key: "reports", label: "Reports", icon: <FileText size={ICON} /> },
+    { key: "registrationStatus", label: "Registration Status", icon: <BadgeCheck size={ICON} /> },
   ];
   const inventoryKeys: VendorNavKey[] = ["inventory", "products", "purchase", "masters", "manufacturers", "branches", "alerts"];
   const isActive = (item: NavItem) => item.children ? inventoryKeys.includes(active) : active === item.key;
@@ -85,6 +86,7 @@ export function VendorPortalShell({
     { key: "registration", label: "Pharmacy Details", icon: <Building2 size={20} /> },
     { key: "bankDetails", label: "Bank Details", icon: <Landmark size={20} /> },
     { key: "changePassword", label: "Change Password", icon: <KeyRound size={20} /> },
+    { key: "registrationStatus", label: "Registration Status", icon: <BadgeCheck size={20} /> },
   ];
 
   const storeBlock = <div className="vs-store">
@@ -118,6 +120,7 @@ export function VendorPortalShell({
               <button onClick={() => choose("registration")} role="menuitem" type="button"><Building2 size={ICON} /> Pharmacy Details</button>
               <button onClick={() => choose("bankDetails")} role="menuitem" type="button"><Landmark size={ICON} /> Bank Details</button>
               <button onClick={() => choose("changePassword")} role="menuitem" type="button"><KeyRound size={ICON} /> Change Password</button>
+              <button onClick={() => choose("registrationStatus")} role="menuitem" type="button"><BadgeCheck size={ICON} /> Registration Status</button>
               {onSignOut && <button className="danger" onClick={onSignOut} role="menuitem" type="button"><LogOut size={ICON} /> Log out</button>}
             </div>}
           </div>
