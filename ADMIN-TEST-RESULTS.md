@@ -74,3 +74,7 @@ Commit `7146d2a`, version `4f037ef0-55a0-40b0-a633-eee321336668`. 6 registration
 | Lint | 0 errors (31 existing warnings) |
 
 Headless Chrome with sample data: 1586, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow, page or dialog. Add, empty and duplicate errors, edit with the name filled in, cancel and confirm deactivation, activate, search, status filter, Reset, Escape, breadcrumb, Product Master, empty and error states worked; no script errors.
+
+## Staging, signed in as administrator (Page 03)
+
+Commit `50c3c88`, version `aebb6553-ca6f-4039-9b7a-471b76a5168e`. The eight stored categories load, all active; search, status filter (empty result), Reset, the edit dialog (name filled in), the deactivation confirmation (6 products use Tablet) and Product Master work, with no horizontal overflow. Nothing was saved on staging: add, rename and deactivate are **not** exercised there.
