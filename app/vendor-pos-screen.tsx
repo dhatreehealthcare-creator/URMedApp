@@ -21,7 +21,7 @@ type Pagination = { page: number; pageSize: number; total: number; totalPages: n
 type CartLine = Product & { quantity: number };
 type Customer = { id: number; name: string; email: string; phone: string };
 type Branch = { id: number; name: string; branchCode: string };
-type ReceiptDetail = {
+export type ReceiptDetail = {
   id: number; saleNumber: string; invoiceId: number; invoiceNumber: string; customerName: string; customerPhone: string;
   paymentMode: string; grossPaise: number; discountPaise: number; subtotalPaise: number; taxPaise: number; cgstPaise: number;
   sgstPaise: number; igstPaise: number; totalPaise: number; createdAt: string;
@@ -63,7 +63,7 @@ function Confirm({ title, children, confirmLabel, busy, onCancel, onConfirm }: {
   </div>;
 }
 
-function ReceiptDialog({ receipt, fresh, onClose }: { receipt: ReceiptDetail; fresh: boolean; onClose: () => void }) {
+export function ReceiptDialog({ receipt, fresh, onClose }: { receipt: ReceiptDetail; fresh: boolean; onClose: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const invoice = async (kind: "pdf" | "print") => {
