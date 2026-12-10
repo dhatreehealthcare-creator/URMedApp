@@ -1001,7 +1001,7 @@ export function VendorPurchaseUpload({
                 const needsExplicitConfirm = Boolean(line.catalogMatches.length > 0 && !line.confirmedMatch);
                 return (
                   <tr className={issues.length > 0 ? "ocr-row-flagged" : ""} key={line.key}>
-                    <td>
+                    <td data-label="Medicine & catalogue match">
                       <input
                         aria-label="Medicine name or query"
                         onChange={(e) => {
@@ -1058,7 +1058,7 @@ export function VendorPurchaseUpload({
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Batch & expiry">
                       <div className="cell-stack">
                         <input
                           aria-label="Batch number"
@@ -1076,7 +1076,7 @@ export function VendorPurchaseUpload({
                         />
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Ordered packs × units">
                       <div className="cell-stack">
                         <div className="inline-pair">
                           <input
@@ -1098,7 +1098,7 @@ export function VendorPurchaseUpload({
                         <span className="pack-math-pill">{lineCalc.orderedUnits} units ({line.packLabel})</span>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Received / free units">
                       <div className="cell-stack">
                         <input
                           aria-label="Physical units received"
@@ -1119,7 +1119,7 @@ export function VendorPurchaseUpload({
                         />
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Purchase rate / sale price (₹)">
                       <div className="cell-stack">
                         <input
                           aria-label="Purchase rate per unit"
@@ -1143,7 +1143,7 @@ export function VendorPurchaseUpload({
                         />
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Discount (₹) / GST">
                       <div className="cell-stack">
                         <input
                           aria-label="Line discount rupees"
@@ -1159,11 +1159,11 @@ export function VendorPurchaseUpload({
                         </select>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Line total">
                       <strong>{formatRupees(lineCalc.lineTotalPaise)}</strong>
                       <small>Tax {formatRupees(lineCalc.taxPaise)}</small>
                     </td>
-                    <td>
+                    <td className="po-line-remove">
                       <button
                         aria-label="Remove invoice line"
                         disabled={lines.length === 1}

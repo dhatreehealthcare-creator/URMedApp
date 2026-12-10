@@ -19,7 +19,7 @@ type Branch = { id: number; name: string; branchCode: string };
 const inr = (paise: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(paise / 100);
 const dmy = (iso: string) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
 const STATUS: Record<string, { label: string; tone: string }> = {
-  draft: { label: "Draft", tone: "info" }, approved: { label: "Approved", tone: "rx" }, partially_received: { label: "Partially Received", tone: "warn" },
+  draft: { label: "Draft", tone: "info" }, submitted: { label: "Submitted", tone: "warn" }, approved: { label: "Approved", tone: "rx" }, partially_received: { label: "Partially Received", tone: "warn" },
   received: { label: "Received", tone: "ok" }, cancelled: { label: "Cancelled", tone: "bad" },
 };
 const TABS: [string, string, string][] = [["all", "All", "All"], ["draft", "Draft", "Draft"], ["partially_received", "Partially Received", "Partial"], ["received", "Received", "Received"]];

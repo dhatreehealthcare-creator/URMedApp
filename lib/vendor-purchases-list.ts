@@ -1,6 +1,6 @@
 import { escapeLike, validIsoDate } from "./vendor-orders-list.ts";
 
-export const purchaseTabs = ["all", "draft", "approved", "partially_received", "received", "cancelled"] as const;
+export const purchaseTabs = ["all", "draft", "submitted", "approved", "partially_received", "received", "cancelled"] as const;
 export type PurchaseTab = typeof purchaseTabs[number];
 
 export type PurchaseListQuery = { status: PurchaseTab; query: string; from: string; to: string; page: number; pageSize: number };
@@ -27,8 +27,11 @@ export function parsePurchaseListQuery(input: URL | URLSearchParams): PurchaseLi
   };
 }
 
-/** Stored legacy values map to the current lifecycle, matching the existing purchases API. */
-export const purchaseStatusSql = "CASE WHEN po.status = 'posted' THEN 'received' WHEN po.status = 'posting' THEN 'draft' ELSE po.status END";
+/**
+ * Stored legacy values map to the current lifecycle, matching the existing purchases API. A draft that
+ * has been sent for approval (intake_stage = submitted) is reported as "submitted".
+ */
+export const purchaseStatusSql = "CASE WHEN po.status = 'posted' THEN 'received' WHEN po.status = 'draft' AND po.intake_stage = 'submitted' THEN 'submitted' WHEN po.status = 'posting' THEN 'draft' ELSE po.status END";
 
 export const purchaseFrom = `FROM purchase_orders po
   JOIN suppliers s ON s.id = po.supplier_id

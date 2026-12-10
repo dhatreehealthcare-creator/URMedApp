@@ -40,7 +40,7 @@ export async function GET(request: Request) {
       return { rows, grouped };
     });
 
-    const counts: Record<string, number> = { all: 0, draft: 0, approved: 0, partially_received: 0, received: 0, cancelled: 0 };
+    const counts: Record<string, number> = { all: 0, draft: 0, submitted: 0, approved: 0, partially_received: 0, received: 0, cancelled: 0 };
     for (const row of result.grouped) {
       counts[String(row.status)] = Number(row.count);
       counts.all += Number(row.count);

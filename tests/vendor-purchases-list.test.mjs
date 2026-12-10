@@ -10,9 +10,9 @@ function database() {
   db.exec(`
     CREATE TABLE suppliers (id INTEGER PRIMARY KEY, business_name TEXT);
     CREATE TABLE vendor_branches (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY, vendor_id INTEGER, supplier_id INTEGER, branch_id INTEGER, purchase_number TEXT, invoice_number TEXT, invoice_date TEXT, status TEXT);
+    CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY, vendor_id INTEGER, supplier_id INTEGER, branch_id INTEGER, purchase_number TEXT, invoice_number TEXT, invoice_date TEXT, status TEXT, intake_stage TEXT NOT NULL DEFAULT 'draft');
     INSERT INTO suppliers VALUES (1, 'MedPlus Distributors'), (2, 'Other Supplier');
-    INSERT INTO purchase_orders VALUES
+    INSERT INTO purchase_orders (id, vendor_id, supplier_id, branch_id, purchase_number, invoice_number, invoice_date, status) VALUES
       (1, 7, 1, NULL, 'PO-0001', 'INV-100', '2026-12-01', 'draft'),
       (2, 7, 1, NULL, 'PO-0002', 'INV_200', '2026-12-05', 'posted'),
       (3, 7, 2, NULL, 'PO-0003', 'INV-300', '2026-12-08', 'partially_received'),
@@ -46,6 +46,14 @@ test("status and date filters combine; legacy posted counts as received", () => 
   assert.deepEqual(ids(db, "from=2026-12-02&to=2026-12-05"), [2]);
   const row = db.prepare(`SELECT ${purchaseStatusSql} AS status FROM purchase_orders po WHERE po.id = 2`).get();
   assert.equal(row.status, "received");
+});
+
+test("a draft sent for approval is listed as submitted, not as a draft", () => {
+  const db = database();
+  db.exec("UPDATE purchase_orders SET intake_stage = 'submitted' WHERE id = 1");
+  assert.deepEqual(ids(db, "status=submitted"), [1]);
+  assert.deepEqual(ids(db, "status=draft"), []);
+  assert.deepEqual(ids(db, ""), [1, 2, 3]);
 });
 
 test("query parsing is bounded and postgres placeholders are sequential", () => {
