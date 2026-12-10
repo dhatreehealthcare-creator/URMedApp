@@ -3366,4 +3366,5 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .vp-wrap .vp-phone input { flex: 1 1 0; width: 0; }
 .vp-wrap { grid-template-columns: minmax(0, 1fr); }
 .vp-wrap > *, .vp-wrap .vo-head > * { min-width: 0; }
-.vp-wrap .vp-branch select { width: 0; flex: 1 1 150px; text-overflow: ellipsis; }
+.vp-wrap .vp-branch select { width: auto; flex: 0 1 auto; text-overflow: ellipsis; }
+@media (max-width: 720px) { .vp-wrap .vp-branch select { width: 0; flex: 1 1 0; } }
