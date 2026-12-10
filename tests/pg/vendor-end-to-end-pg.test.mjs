@@ -33,6 +33,7 @@ const suppliersRoute = await route("vendor/suppliers");
 const purchasesRoute = await route("purchases");
 const dashboardRoute = await route("vendor/dashboard");
 const alertsRoute = await route("vendor/stock-alerts");
+const inventoryRoute = await route("vendor/inventory/list");
 const posRoute = await route("vendor/pos/sales");
 const ordersRoute = await route("orders");
 const trackingRoute = await route("orders/[id]/tracking");
@@ -221,6 +222,15 @@ test("one pharmacy from registration to sales reports, on PostgreSQL", {
     assert.equal(zero.summary.zeroStockProducts, 1);
     const dashboard = await ok(get(dashboardRoute, "/api/vendor/dashboard"), "dashboard");
     assert.equal(Number(dashboard.kpis.zeroStock), 1, "dashboard agrees with Stock Alerts");
+    const inventoryZero = await ok(get(inventoryRoute, "/api/vendor/inventory/list?tab=zero"), "inventory zero stock");
+    assert.deepEqual([inventoryZero.kpis.zero, inventoryZero.tabCounts.zero, inventoryZero.zeroProducts.length], [1, 1, 1], "Inventory agrees too");
+    assert.equal(inventoryZero.zeroProducts[0].productId, productIds[1]);
+    const matching = await ok(get(inventoryRoute, "/api/vendor/inventory/list?tab=zero&q=sampacet"), "search");
+    assert.deepEqual([matching.tabCounts.zero, matching.kpis.zero], [0, 1], "search narrows the tab, not the total");
+    const csv = await (await get(inventoryRoute, "/api/vendor/inventory/list?tab=zero&format=csv")).text();
+    assert.equal(csv.trim().split("\n").length, 2);
+    const current = await ok(get(inventoryRoute, "/api/vendor/inventory/list?tab=current"), "current stock");
+    assert.deepEqual([current.rows.length, current.zeroProducts.length], [1, 0]);
   });
 
   let orderId = 0;

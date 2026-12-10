@@ -11,8 +11,9 @@ type Row = {
   stockValuePaise: number; manufacturer: string; category: string; quarantineStatus: string; expiryStatus: string; status: "in_stock" | "low_stock" | "zero_stock";
 };
 type Counts = { total: number; inStock: number; low: number; zero: number; current: number; nearExpiry: number };
+type ZeroProduct = { productId: number; branchId: number; name: string; tradeName: string; manufacturer: string; branch: string; lastStockAt: string | null };
 type Payload = {
-  rows: Row[]; tabCounts: Counts; kpis: Counts; facets: { manufacturers: { id: number; name: string }[]; categories: { id: number; name: string }[] } | null;
+  rows: Row[]; zeroProducts: ZeroProduct[]; tabCounts: Counts; kpis: Counts; facets: { manufacturers: { id: number; name: string }[]; categories: { id: number; name: string }[] } | null;
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 };
 type Tab = "current" | "low" | "expiry" | "zero";
@@ -193,11 +194,15 @@ export function VendorInventoryScreen({ onOpenProductMaster }: { onOpenProductMa
 
   const k = data?.kpis; const t = data?.tabCounts; const rows = data?.rows ?? []; const pg = data?.pagination;
   const pct = (n: number) => (k && k.total ? ` (${((n / k.total) * 100).toFixed(1)}%)` : "");
+  // Zero Stock counts products with nothing sellable; the other figures count stock batches.
+  const zeroTab = tab === "zero";
+  const zeroProducts = data?.zeroProducts ?? [];
+  const shown = zeroTab ? zeroProducts.length : rows.length;
   const kpiCards: { label: string; value: number | undefined; sub: string; icon: ReactNode; tone: string; to: Tab | null }[] = [
     { label: "Total Stock Items", value: k?.total, sub: "", icon: <Layers size={26} />, tone: "mint", to: null },
     { label: "In Stock", value: k?.inStock, sub: k ? pct(k.inStock) : "", icon: <CheckCircle2 size={26} />, tone: "mint", to: "current" },
     { label: "Low Stock", value: k?.low, sub: k ? pct(k.low) : "", icon: <AlertTriangle size={26} />, tone: "amber", to: "low" },
-    { label: "Zero Stock", value: k?.zero, sub: k ? pct(k.zero) : "", icon: <XCircle size={26} />, tone: "red", to: "zero" },
+    { label: "Zero Stock", value: k?.zero, sub: k ? (k.zero === 1 ? " product" : " products") : "", icon: <XCircle size={26} />, tone: "red", to: "zero" },
   ];
   const tabs: [Tab, string, number | undefined, ReactNode][] = [["current", "Current Stock", t?.current, <Boxes key="c" size={18} />], ["low", "Low Stock", t?.low, <AlertTriangle key="l" size={18} />], ["expiry", "Near Expiry", t?.nearExpiry, <Calendar key="e" size={18} />], ["zero", "Zero Stock", t?.zero, <Clock key="z" size={18} />]];
 
@@ -214,16 +219,21 @@ export function VendorInventoryScreen({ onOpenProductMaster }: { onOpenProductMa
       <div className="vo-tabs iv-tabs" role="tablist">{tabs.map(([key, label, count, icon]) => <button aria-selected={tab === key} className={tab === key ? "active" : ""} key={key} onClick={() => change(() => setTab(key))} role="tab" type="button">{icon}<span><span className="long">{label}</span><span className="short">{label.replace(" Stock", "")}</span>{count !== undefined ? ` (${count.toLocaleString("en-IN")})` : ""}</span></button>)}</div>
       <div className="iv-filters">
         <label className="vo-search"><Search size={18} /><input aria-label="Search stock" onChange={(e) => onSearch(e.target.value)} placeholder="Search product / drug name..." type="search" value={qInput} /></label>
-        <label className="vo-search iv-batch"><input aria-label="Batch number" onChange={(e) => change(() => setBatch(e.target.value))} placeholder="Batch No." type="search" value={batch} /></label>
+        {!zeroTab && <><label className="vo-search iv-batch"><input aria-label="Batch number" onChange={(e) => change(() => setBatch(e.target.value))} placeholder="Batch No." type="search" value={batch} /></label>
         <label className="vo-select"><select aria-label="Manufacturer" onChange={(e) => change(() => setManufacturerId(e.target.value))} value={manufacturerId}><option value="">Manufacturer</option>{facets?.manufacturers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select><ChevronDown size={16} /></label>
-        <label className="vo-select"><select aria-label="Category" onChange={(e) => change(() => setCategoryId(e.target.value))} value={categoryId}><option value="">Category</option>{facets?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={16} /></label>
+        <label className="vo-select"><select aria-label="Category" onChange={(e) => change(() => setCategoryId(e.target.value))} value={categoryId}><option value="">Category</option>{facets?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select><ChevronDown size={16} /></label></>}
         <button className="vo-btn ghost" disabled={!dirty} onClick={reset} type="button"><RotateCcw size={16} /> Reset</button>
       </div>
 
       {error ? <div className="vd-state error" role="alert"><AlertTriangle size={16} />{error === "denied" ? "You do not have permission to view inventory for this pharmacy." : "Could not load inventory. Check your connection and try again."}{error === "failed" && <button onClick={() => setVersion((v) => v + 1)} type="button">Retry</button>}</div>
         : loading && !data ? <div aria-busy="true" className="vd-skeleton vo-skeleton" />
-          : !rows.length ? <div className="vd-state vo-empty"><Pill size={22} /><div><strong>{k && !k.total ? "No stock added yet." : "No stock found."}</strong><br />{k && !k.total ? "Use Stock Entry to add your first batch." : "Try changing your search, tab or filters."}</div></div>
+          : !shown ? <div className="vd-state vo-empty"><Pill size={22} /><div><strong>{zeroTab ? (q ? "No matching product is out of stock." : "No product is out of stock.") : k && !k.total ? "No stock added yet." : "No stock found."}</strong><br />{zeroTab ? "Products appear here when nothing is left to sell." : k && !k.total ? "Use Stock Entry to add your first batch." : "Try changing your search, tab or filters."}</div></div>
             : <>
+              {zeroTab ? <ul className="iv-zero-list">{zeroProducts.map((p) => <li key={`${p.productId}-${p.branchId}`}>
+                <span className="vo-card-icon"><Pill size={22} /></span>
+                <span className="iv-zero-body"><strong>{p.name}</strong><small>{[p.manufacturer, p.branch, p.lastStockAt ? `Last stock movement ${dmy(p.lastStockAt.slice(0, 10))}` : ""].filter(Boolean).join(" · ")}</small></span>
+                <span className="vo-pill bad">Zero Stock</span>
+                <button className="vo-view" onClick={() => setEntryOpen(true)} type="button"><Plus size={16} /> Stock Entry</button></li>)}</ul> : <>
               <div aria-busy={loading} className={`vo-table-wrap ${loading ? "loading" : ""}`}><table className="vo-table iv-table">
                 <thead><tr><th>Product</th><th>Batch No.</th><th>Expiry Date</th><th>Mfg. Date</th><th>Dosage</th><th className="num">Available Qty</th><th className="num">Purchase Price (₹)</th><th className="num">Sale Price (₹)</th><th className="num">Stock Value (₹)</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>{rows.map((r) => { const st = STATUS[r.status]; return <tr key={r.id}>
@@ -238,8 +248,9 @@ export function VendorInventoryScreen({ onOpenProductMaster }: { onOpenProductMa
                 <span className="vo-card-icon"><Pill size={22} /></span><span className="vo-card-body">
                   <span className="vo-card-top"><strong>{r.productName}</strong><span className={`vo-pill small ${st.tone}`}>{st.label}</span></span>
                   <small>Batch: {r.batchNumber} · Exp: {dmy(r.expiryDate)}</small><small>Qty: <b>{r.availableQuantity}</b> · {inr(r.salePricePaise)}</small></span><ChevronRight className="vo-card-go" size={20} /></button></li>; })}</ul>
+              </>}
 
-              {pg && <div className="vo-pager"><span>Showing {pg.total ? (pg.page - 1) * pg.pageSize + 1 : 0}–{Math.min(pg.total, pg.page * pg.pageSize)} of {pg.total.toLocaleString("en-IN")} items</span>
+              {pg && <div className="vo-pager"><span>Showing {pg.total ? (pg.page - 1) * pg.pageSize + 1 : 0}–{Math.min(pg.total, pg.page * pg.pageSize)} of {pg.total.toLocaleString("en-IN")} {zeroTab ? "products" : "items"}</span>
                 {pg.totalPages > 1 && <nav aria-label="Pagination"><button aria-label="Previous page" disabled={pg.page <= 1} onClick={() => setPage(pg.page - 1)} type="button"><ChevronLeft size={18} /></button>
                   {pagesOf(pg.page, pg.totalPages).map((n, i) => n === "…" ? <span className="gap" key={`g${i}`}>…</span> : <button aria-current={n === pg.page ? "page" : undefined} className={n === pg.page ? "active" : ""} key={n} onClick={() => setPage(n)} type="button">{n}</button>)}
                   <button aria-label="Next page" disabled={pg.page >= pg.totalPages} onClick={() => setPage(pg.page + 1)} type="button"><ChevronRight size={18} /></button></nav>}</div>}

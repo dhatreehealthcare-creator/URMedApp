@@ -1,14 +1,18 @@
 import type { DbClient } from "../../../../../db/client";
 import { withDomainDb } from "../../../../../db/runtime";
 import { errorResponse } from "../../../../../lib/auth-server";
+import { istDateString } from "../../../../../lib/date-controls";
 import { requireVendorPermission } from "../../../../../lib/vendor-access";
 import { resolveVendorBranchContext } from "../../../../../lib/vendor-branches";
 import { buildInventoryWhere, inventoryCountsSql, inventoryExpressions, inventoryFrom, parseInventoryListQuery } from "../../../../../lib/vendor-inventory-list";
+import { loadStockSummary, loadZeroStock } from "../../../../../lib/vendor-stock-alerts";
 
 /**
  * Read-only inventory listing for the vendor Inventory screen. One row per stock batch
  * (`pharmacy_inventory`), scoped to the authenticated vendor (and the staff member's branch),
  * with server-side tabs, search, filters, pagination, KPI counts and CSV export.
+ * Zero Stock is the exception: it lists products with nothing sellable, by the same
+ * rule as the Dashboard and Stock Alerts.
  * Stock changes continue to go through the existing `POST /api/inventory` service.
  */
 
@@ -69,10 +73,18 @@ export async function GET(request: Request) {
         ]);
         facets = { manufacturers, categories };
       }
-      return { rows, tabCounts: tabCounts[0] ?? {}, kpiCounts: kpiCounts[0] ?? {}, facets };
+      const fallback = branch.branches.find((item) => item.isDefault) ?? branch.branches[0];
+      const scope = { vendorId, branchId, defaultBranchId: fallback?.id ?? branch.activeBranchId };
+      const today = istDateString();
+      const [zeroSummary, zeroList] = await Promise.all([
+        loadStockSummary(conn, scope, today),
+        loadZeroStock(conn, scope, today, { period: "3m", search: q.query, batch: "", page: exporting ? 1 : q.page, pageSize: limit }),
+      ]);
+      return { rows, tabCounts: tabCounts[0] ?? {}, kpiCounts: kpiCounts[0] ?? {}, facets, zeroTotal: zeroSummary.zeroStockProducts, zeroList };
     });
 
-    const rows = result.rows.map((r) => ({
+    const zeroTab = q.tab === "zero";
+    const rows = (zeroTab ? [] : result.rows).map((r) => ({
       id: num(r.id), productName: String(r.product_name ?? ""), tradeName: String(r.trade_name ?? ""), batchNumber: String(r.batch_number ?? ""),
       expiryDate: r.expiry_date ? String(r.expiry_date).slice(0, 10) : null, manufacturingDate: r.manufacturing_date ? String(r.manufacturing_date).slice(0, 10) : null,
       dosage: String(r.dosage ?? ""), quantity: num(r.quantity), reservedQuantity: num(r.reserved_quantity), availableQuantity: num(r.available_quantity),
@@ -82,6 +94,11 @@ export async function GET(request: Request) {
       status: num(r.available_quantity) === 0 ? "zero_stock" : num(r.available_quantity) <= num(r.reorder_level) ? "low_stock" : "in_stock",
     }));
 
+    if (q.format === "csv" && zeroTab) {
+      const lines = ["Product,Trade Name,Manufacturer,Branch,Last Stock Movement"].concat(result.zeroList.rows.map((r) => [r.name, r.tradeName, r.manufacturer, r.branch, r.lastStockAt ?? ""].map(csvCell).join(",")));
+      return new Response(`\uFEFF${lines.join("\r\n")}\r\n`, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="medby-zero-stock.csv"', "Cache-Control": "private, no-store" } });
+    }
+
     if (q.format === "csv") {
       const header = ["Product", "Manufacturer", "Category", "Batch No.", "Expiry Date", "Mfg. Date", "Dosage", "Available Qty", "Reserved Qty", "Purchase Price (INR)", "Sale Price (INR)", "Stock Value (INR)", "Status"];
       const lines = [header.join(",")].concat(rows.map((r) => [r.productName, r.manufacturer, r.category, r.batchNumber, r.expiryDate ?? "", r.manufacturingDate ?? "", r.dosage,
@@ -90,10 +107,10 @@ export async function GET(request: Request) {
     }
 
     const counts = (c: Raw) => ({ total: num(c.total), inStock: num(c.in_stock), low: num(c.low), zero: num(c.zero), current: num(c.current), nearExpiry: num(c.near_expiry) });
-    const tab = counts(result.tabCounts);
-    const total = q.tab === "current" ? tab.current : q.tab === "low" ? tab.low : q.tab === "zero" ? tab.zero : tab.nearExpiry;
+    const tab = { ...counts(result.tabCounts), zero: result.zeroList.pagination.total };
+    const total = q.tab === "current" ? tab.current : q.tab === "low" ? tab.low : zeroTab ? tab.zero : tab.nearExpiry;
     return Response.json({
-      rows, tabCounts: tab, kpis: counts(result.kpiCounts), facets: result.facets,
+      rows, zeroProducts: zeroTab ? result.zeroList.rows : [], tabCounts: tab, kpis: { ...counts(result.kpiCounts), zero: result.zeroTotal }, facets: result.facets,
       pagination: { page: q.page, pageSize: q.pageSize, total, totalPages: Math.max(1, Math.ceil(total / q.pageSize)) },
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
