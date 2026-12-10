@@ -141,7 +141,7 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
   const goSearch = (q: string) => router.push(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/search");
   const add = (item: CatalogItemDto) => {
     const count = addCatalogOfferToCart(item, 1);
-    if (count === null) { router.push(`/customer?section=orders`); return; }
+    if (count === null) { router.push("/search"); return; }
     setCartCount(count); setAddedId(item.inventoryId ?? 0); setToast(`${item.name} added to cart`);
     window.setTimeout(() => { setAddedId((c) => (c === item.inventoryId ? 0 : c)); setToast(""); }, 1800);
   };

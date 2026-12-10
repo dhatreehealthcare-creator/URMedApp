@@ -279,8 +279,9 @@ test("Group 4 cart quantity validation, multi-pharmacy grouping, live stock reco
   // Check Group 4 UI contracts preserve key UX behaviors & security boundaries
   const homeSource = readFileSync("app/page.tsx", "utf8");
   const detailSource = readFileSync("app/medicine-detail-client.tsx", "utf8");
-  const cartSource = readFileSync("app/live-marketplace.tsx", "utf8");
-  const rxSource = readFileSync("app/prescription-center.tsx", "utf8");
+  const cartSource = readFileSync("app/customer-cart-client.tsx", "utf8");
+  const reviewSource = readFileSync("app/review-client.tsx", "utf8");
+  const rxSource = readFileSync("app/prescription-status-client.tsx", "utf8");
   const ordersApi = readFileSync("app/api/orders/route.ts", "utf8");
   assert.match(homeSource, /serviceableOnly/);
   // The cart now sits in the shared header; the home page feeds it the live count.
@@ -289,7 +290,7 @@ test("Group 4 cart quantity validation, multi-pharmacy grouping, live stock reco
   assert.match(detailSource, /verifiedEmptyMessage/);
   assert.match(detailSource, /needsClinicalReview/);
   assert.match(cartSource, /reconcileCustomerCartWithOffers/);
-  assert.match(cartSource, /idempotencyKey/);
+  assert.match(reviewSource, /idempotencyKey/);
   assert.match(rxSource, /clarification_required/);
   assert.match(rxSource, /Replace file/);
   assert.match(ordersApi, /orders_customer_idempotency_uidx/);

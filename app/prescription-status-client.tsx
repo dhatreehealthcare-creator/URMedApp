@@ -319,7 +319,7 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
                 <div className="rs-actions">
                   <button className="ct-btn" onClick={() => void viewFiles(current)} type="button"><Eye size={17} /> View Files</button>
                   <button className="ct-btn" onClick={() => void download(current)} type="button"><Download size={17} /> Download</button>
-                  {current.canReplaceBeforeReview && <Link className="ct-btn" href={`/prescription-upload?vendorId=${current.vendorId}`}>{current.status === "clarification_required" ? "Replace with clearer copy" : "Replace file"}</Link>}
+                  {current.canReplaceBeforeReview && <Link className="ct-btn" href={`/prescription-upload?vendorId=${current.vendorId}&replace=${current.id}`}>{current.status === "clarification_required" ? "Replace with clearer copy" : "Replace file"}</Link>}
                   {current.status === "rejected" && <Link className="ct-btn primary" href={`/prescription-upload?vendorId=${current.vendorId}`}>Upload a new prescription</Link>}
                 </div>
                 {current.status === "approved" && (current.items?.length ?? 0) > 0 && (
@@ -357,7 +357,7 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
                 <p>Have a question about your prescription? The pharmacist reviewing it ({current.businessName}) may contact you if anything needs clarification. Quote <b>{current.prescriptionNumber}</b> in any conversation about it.</p>
               </section>
               <Link className="ct-btn rs-back" href="/cart"><ArrowLeft size={18} /> Back to Cart</Link>
-              <Link className="ct-btn primary rs-continue" href={current.status === "approved" ? "/customer?section=orders" : "/"}>{current.status === "approved" ? "Continue to Checkout" : "Continue Shopping"} <ArrowRight size={18} /></Link>
+              <Link className="ct-btn primary rs-continue" href={current.status === "approved" ? "/cart" : "/"}>{current.status === "approved" ? "Continue to Checkout" : "Continue Shopping"} <ArrowRight size={18} /></Link>
             </aside>
           </div>
         )}

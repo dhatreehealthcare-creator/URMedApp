@@ -1,3 +1,23 @@
+# Customer test results: module audit, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 546 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 28 files | 194 passed, 0 failed |
+| Customer end-to-end journey (`PG_CUSTOMER_E2E_TEST=1`) | 12/12 steps |
+| API integration against the production build | passed |
+| TypeScript, production build | passed |
+| Lint | 0 errors (39 warnings) |
+| Layout, 14 pages at 6 widths | no problems |
+
+Failures during the audit were outdated assertions about the removed old shop and prescription panel (now pointed at the new pages), and two faults in the new journey test itself.
+
+Not tested: real email, SMS, online payment.
+
+---
+
+# Earlier results
+
 # Customer test results
 
 ## Screen 02 (2026-12-09)

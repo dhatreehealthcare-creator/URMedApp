@@ -8,6 +8,7 @@ import { customerVerificationReturnUrl, getCustomerOnboardingStatus } from "../l
 import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
 import { inspectEmailVerificationReturn } from "../lib/vendor-verification-return";
 import { AccountAccessPage } from "./account-access";
+import { accountAccessPaths } from "../lib/account-access";
 import { clearTestAccessToken, getAuthClient, getRuntimeConfig, getTestAccessToken, setTestAccessToken, type RuntimeConfig } from "./marketplace-client";
 
 const roleLabels: Record<WorkspaceRole, string> = {
@@ -267,7 +268,8 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
       if (!email.trim()) throw new Error("Enter your account email first, then request a reset link");
       const client = await getAuthClient();
       if (!client) throw new Error("Authentication keys are not connected yet");
-      const redirectTo = role === "customer" ? customerVerificationReturnUrl(window.location.origin) : window.location.origin;
+      // The link must open the page that can set a new password.
+      const redirectTo = role === "customer" || role === "vendor" ? new URL(accountAccessPaths(role).resetPassword, window.location.origin).toString() : window.location.origin;
       const { error: resetError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo });
       if (resetError) throw resetError;
       setMessage("If an account exists for that email, a password reset link has been sent.");

@@ -8,7 +8,6 @@ import { getAuthClient } from "../marketplace-client";
 import {
   STOREFRONT_CATEGORY_QUERIES,
   medicineDetailUrl,
-  storefrontAddToCartUrl,
 } from "../../lib/storefront-navigation";
 import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPincode } from "../../lib/customer-cart";
 import { addCatalogOfferToCart } from "../../lib/storefront-cart-actions";
@@ -230,7 +229,7 @@ export default function SearchResultsPage() {
 
   const handleAdd = (product: CatalogItemDto) => {
     const count = addCatalogOfferToCart(product, 1);
-    if (count === null) { router.push(storefrontAddToCartUrl(product.inventoryId ?? 0)); return; }
+    if (count === null) { router.push(medicineDetailUrl(product.id)); return; }
     setCartCount(count);
     setAdded(product.id);
     setToast(`${product.name} added to cart`);

@@ -3827,3 +3827,14 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .iv-zero-body { flex: 1; min-width: 160px; display: grid; gap: 2px; }
 .iv-zero-body strong { font-size: 14px; }
 .iv-zero-body small { font-size: 12px; color: #627D98; }
+
+.rd-off { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 14px; border: 1px solid #F0D58C; border-radius: 12px; background: #FFF8E6; color: #6B4700; }
+.rd-off > span { flex: 1; min-width: 200px; display: grid; gap: 2px; }
+.rd-off strong { font-size: 14px; }
+.rd-off small { font-size: 12px; line-height: 1.45; }
+.rd-off .rd-error { color: #9B1C1C; }
+.rd-off button { min-height: 42px; }
+.rd-on { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13px; color: #05603F; }
+.rd-off, .rd-on { margin-left: 16px; margin-right: 16px; }
+.portal-panel:has(> .rd-off, > .rd-on) > .portal-panel-heading > div { flex: 0 0 auto; }
+.portal-panel:has(> .rd-off, > .rd-on) > .portal-split { padding: 0 16px 16px; }

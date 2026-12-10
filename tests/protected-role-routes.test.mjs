@@ -65,7 +65,7 @@ test("the production role switch and duplicate delivery login are removed", () =
   // The only sign-in form inside the portal is the customer guest's account tab; guests cannot open other private tabs.
   assert.deepEqual(portal.match(/<AuthPanel[^>]*>/g), ['<AuthPanel onProfileChange={onProfileChange} role="customer" />']);
   assert.match(portal, /if \(guestMode\) \{\s*return <div[^>]*><AuthPanel/);
-  assert.match(portal, /guestMode && customerSection !== "account" && customerSection !== "orders"/);
+  assert.match(portal, /guestMode && customerSection !== "account"/);
   assert.doesNotMatch(portal, /NEW CUSTOMER|CUSTOMER LOGIN/);
   assert.doesNotMatch(styles, /\.role-switch/);
   assert.doesNotMatch(delivery, /setTestAccessToken|clearTestAccessToken|Sign in as test rider/);

@@ -68,15 +68,13 @@ test("checkout identity and address are resolved server-side from owned live rec
   assert.doesNotMatch(route, /String\(body\.deliveryAddress/);
 });
 
-test("customer checkout presents saved map addresses and readonly verified identity", () => {
-  const marketplace = read("../app/live-marketplace.tsx");
+test("customer checkout uses saved map addresses and never a typed identity", () => {
+  const checkout = read("../app/checkout-delivery-client.tsx");
+  const review = read("../app/review-client.tsx");
   const addressBook = read("../app/customer-address-book.tsx");
-  assert.match(marketplace, /<CustomerAddressBook onIdentity=/);
-  assert.match(marketplace, /Verified customer name/);
-  assert.match(marketplace, /Verified mobile number/);
-  assert.match(marketplace, /readOnly value=\{customerPhone\}/);
-  assert.match(marketplace, /customerAddressId/);
-  assert.doesNotMatch(marketplace, /setCustomerPhone\(event\.target/);
+  assert.match(checkout, /\/api\/customer\/addresses/);
+  assert.match(review, /customerAddressId/);
+  assert.doesNotMatch(review, /customerPhone:|customerName:/);
   assert.match(addressBook, /Make default/);
   assert.match(addressBook, /Update address/);
   assert.match(addressBook, /<GeoLocationPicker/);

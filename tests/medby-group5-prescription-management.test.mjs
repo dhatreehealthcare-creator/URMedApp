@@ -534,7 +534,8 @@ test("Group 5 order hold enforcement & D1 rejection releases online reservations
 test("Group 5 UI & API contracts expose Pharmacist Review Dashboard, audit timeline & safe download headers", () => {
   const dashboard = readFileSync("app/vendor-prescription-dashboard.tsx", "utf8");
   const portal = readFileSync("app/requirements-portal.tsx", "utf8");
-  const rxCenter = readFileSync("app/prescription-center.tsx", "utf8");
+  const rxUpload = readFileSync("app/prescription-upload-client.tsx", "utf8");
+  const rxStatus = readFileSync("app/prescription-status-client.tsx", "utf8");
   const docGet = readFileSync("app/api/documents/[id]/route.ts", "utf8");
 
   assert.match(portal, /VendorPrescriptionDashboard/);
@@ -545,8 +546,8 @@ test("Group 5 UI & API contracts expose Pharmacist Review Dashboard, audit timel
   assert.match(dashboard, /Clearer Copy Required/);
   assert.match(dashboard, /Reject & Cancel Hold/);
   assert.match(dashboard, /Audit & clinical review history/);
-  assert.match(rxCenter, /Withdraw/);
-  assert.match(rxCenter, /Review & audit history/);
+  assert.match(rxUpload, /method: "DELETE"/);
+  assert.match(rxStatus, /history/i);
   assert.match(docGet, /Cache-Control": "private, no-store"/);
   assert.match(docGet, /X-Content-Type-Options": "nosniff"/);
   assert.match(docGet, /Content-Security-Policy": "default-src 'none'; sandbox"/);

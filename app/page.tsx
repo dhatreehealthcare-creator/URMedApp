@@ -9,7 +9,6 @@ import { getAuthClient } from "./marketplace-client";
 import {
   STOREFRONT_CATEGORY_QUERIES,
   medicineDetailUrl,
-  storefrontAddToCartUrl,
 } from "../lib/storefront-navigation";
 import {
   addCustomerCartLine,
@@ -353,7 +352,8 @@ export default function Home() {
 
   const handleAddToCart = (product: StorefrontProduct) => {
     if (!product.inventoryId || !product.vendorId || product.salePricePaise === null) {
-      router.push(storefrontAddToCartUrl(product.inventoryId ?? 0));
+      // No live offer to add: show the medicine, with its availability.
+      router.push(medicineDetailUrl(product.productId, activePincode));
       return;
     }
     const nextCart = addCustomerCartLine(
@@ -451,7 +451,7 @@ export default function Home() {
           </div>
           <p>
             Delivery eligibility &amp; pharmacy branch serviceability check against active PIN mappings.{" "}
-            <Link className="pin-popover-link" href="/customer?section=orders">Open saved addresses &amp; checkout</Link>
+            <Link className="pin-popover-link" href="/customer?section=addresses">Open saved addresses</Link>
           </p>
         </div>
       )}

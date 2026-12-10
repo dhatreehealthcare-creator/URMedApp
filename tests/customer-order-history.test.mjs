@@ -59,7 +59,7 @@ test("customer cancellation reuses controlled reservation and committed-stock re
 test("history UI supports search, filters, detail, timeline, safe cancellation, and checkout handoff", () => {
   const history = read("../app/customer-order-history.tsx");
   const portal = read("../app/requirements-portal.tsx");
-  const checkout = read("../app/live-marketplace.tsx");
+  const reorder = read("../lib/storefront-cart-actions.ts");
   assert.match(history, /Search orders or medicines/);
   assert.match(history, /Page \{history\.pagination\.page\}/);
   assert.match(history, /Delivery timeline/);
@@ -70,12 +70,10 @@ test("history UI supports search, filters, detail, timeline, safe cancellation, 
   assert.match(history, /downloadInvoice\(endpoint\)/);
   assert.match(history, /printInvoice\(endpoint\)/);
   assert.match(portal, /<CustomerOrderHistory onReorder=/);
-  assert.match(portal, /setCustomerSection\("orders"\)/);
-  assert.match(checkout, /useState\(reorderRequest\?\.inventoryId \?\? 0\)/);
-  assert.match(checkout, /const \[prescriptionByVendor, setPrescriptionByVendor\] = useState<Record<number, number>>\(\{\}\)/);
+  assert.match(portal, /reorderIntoCart\(request\)/);
+  assert.match(reorder, /offers\.find\(\(item\) => item\.id === request\.inventoryId\)/);
   const reorderContract = read("../lib/customer-order-history.ts").match(/export type CustomerReorderRequest = \{[\s\S]*?\n\};/)?.[0] ?? "";
   assert.doesNotMatch(reorderContract, /prescriptionId/);
-  assert.match(checkout, /Review current price, stock, delivery, address/);
   assert.doesNotMatch(history, /authenticatedFetch\("\/api\/orders", \{ method: "POST"/);
 });
 

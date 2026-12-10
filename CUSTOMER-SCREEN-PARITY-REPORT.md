@@ -1,3 +1,13 @@
+# Customer screen check: module audit, 11 December 2026
+
+No approved screen was redesigned. Changes visible to customers: the account links now open the right section, the old in-account shop is gone, and Pill Reminders shows whether notifications are on.
+
+All pages load without layout problems at six widths (`CUSTOMER-RESPONSIVE-VALIDATION.md`). The pages were **not** re-compared pixel by pixel with the mockups in this audit; the earlier comparison below still applies.
+
+---
+
+# Earlier report
+
 # CUSTOMER-SCREEN-PARITY-REPORT.md
 
 Gap audit comparing the three new customer mockup boards (shopping/registration board, 17-panel journey board, detail-screens board) against the ACTUAL current implementation. This supersedes nothing from the prior `MEDBY-UI-*` retokening pass (see `MEDBY-UI-SESSION-HANDOFF.md`) — that pass applied color/spacing tokens to the existing structure but did not build the step-indicator registration/OTP/checkout flows or the account sidebar shown in these new mockups. No code has been changed in this pass.

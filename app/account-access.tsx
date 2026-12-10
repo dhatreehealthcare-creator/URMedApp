@@ -122,11 +122,10 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
       if (result.error || !result.data.session) {
         if (isConnectionFailure(result.error)) throw new Error(CONNECTION_FAILURE);
         if (/email not confirmed/i.test(result.error?.message ?? "")) {
-          // An unverified vendor gets a fresh link straight away. A provider
+          // An unverified account gets a fresh link straight away. A provider
           // rate limit is not fatal: the pending screen offers resend again.
-          if (role === "vendor") {
-            await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: vendorVerificationReturnUrl(window.location.origin) } }).catch(() => {});
-          }
+          const emailRedirectTo = role === "vendor" ? vendorVerificationReturnUrl(window.location.origin) : customerVerificationReturnUrl(window.location.origin);
+          await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo } }).catch(() => {});
           sessionStorage.setItem(`urmed_pending_verification_${role}`, email.trim().toLowerCase());
           window.location.assign(paths.verificationPending);
           return;

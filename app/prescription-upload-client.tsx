@@ -157,6 +157,23 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
     }
   }, []);
 
+  // "Replace with clearer copy" on the status page arrives as ?replace=<id>.
+  const replaceHandled = useRef(false);
+  const replacingVendor = useRef(0);
+  useEffect(() => {
+    if (replaceHandled.current || !records.length) return;
+    replaceHandled.current = true;
+    const id = Number(new URLSearchParams(window.location.search).get("replace"));
+    const target = records.find((record) => record.id === id && record.canReplaceBeforeReview);
+    if (!target) return;
+    replacingVendor.current = target.vendorId;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setReplacement(target); setVendorId(target.vendorId);
+    setDetails({ patientName: target.patientName, patientAddress: target.patientAddress, prescriberName: target.prescriberName, prescriberAddress: target.prescriberAddress, prescribedOn: target.prescribedOn?.slice(0, 10) ?? "", serialNumber: target.serialNumber ?? "" });
+    setNotice(`Choose the new copy to replace ${target.prescriptionNumber}.`);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [records]);
+
   // Pharmacy options: cart prescription lines first (that is the cart context), else live pharmacies.
   useEffect(() => {
     if (!ready || !signedIn) return;
@@ -179,7 +196,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
       }
       setVendors(list);
       setVendorId((current) => {
-        if (current && list.some((v) => v.vendorId === current)) return current;
+        if (current && (current === replacingVendor.current || list.some((v) => v.vendorId === current))) return current;
         if (list.length === 1) return list[0].vendorId;
         return initialVendorId && list.some((v) => v.vendorId === initialVendorId) ? initialVendorId : 0;
       });

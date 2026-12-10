@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { SiteHeader } from "./site-header";
 import { getAuthClient } from "./marketplace-client";
-import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl, storefrontAddToCartUrl } from "../lib/storefront-navigation";
+import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl } from "../lib/storefront-navigation";
 import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPincode } from "../lib/customer-cart";
 import { addCatalogOfferToCart } from "../lib/storefront-cart-actions";
 import type { CatalogAlternativeEntry, CatalogClinicalInfo, CatalogItemDto, CatalogSimilarNonEquivalentEntry } from "../lib/customer-catalog";
@@ -155,7 +155,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
 
   const addLine = useCallback((item: CatalogItemDto, quantity: number): boolean => {
     const count = addCatalogOfferToCart(item, quantity);
-    if (count === null) { router.push(storefrontAddToCartUrl(item.inventoryId ?? 0)); return false; }
+    if (count === null) { router.push("/search"); return false; }
     setCartCount(count);
     return true;
   }, [router]);

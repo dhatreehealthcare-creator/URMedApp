@@ -240,9 +240,10 @@ test("Scenario 1 & 2: exact brand ranking, composition search, suggestions, PIN 
   assert.equal(uniqueDetail.emptyMessage, "No verified alternatives found.");
 });
 
-test("Prescription workflow supports webcam capture, inline preview, pre-review replace, friendly status labels, and structured confirmed medicines", () => {
+test("Prescription workflow supports camera capture, inline preview, pre-review replace, friendly status labels, and structured confirmed medicines", () => {
   const rxRoute = readFileSync("app/api/prescriptions/route.ts", "utf8");
-  const rxUi = readFileSync("app/prescription-center.tsx", "utf8");
+  const rxUi = readFileSync("app/prescription-upload-client.tsx", "utf8");
+  const rxStatus = readFileSync("app/prescription-status-client.tsx", "utf8");
   const docRoute = readFileSync("app/api/documents/route.ts", "utf8");
 
   assert.match(rxRoute, /status IN \('uploaded', 'clarification_required'\)/);
@@ -251,9 +252,10 @@ test("Prescription workflow supports webcam capture, inline preview, pre-review 
   assert.match(rxRoute, /Reviewed/);
   assert.match(rxRoute, /attachPrescriptionItems/);
 
-  assert.match(rxUi, /getUserMedia/);
   assert.match(rxUi, /capture="environment"/);
-  assert.match(rxUi, /Replace before review/);
-  assert.match(rxUi, /Pharmacist confirmed medicines/);
+  assert.match(rxUi, /Replace with clearer copy/);
+  assert.match(rxStatus, /&replace=\$\{current\.id\}/);
+  assert.match(rxUi, /get\("replace"\)/);
+  assert.match(rxStatus, /Medicines confirmed by the pharmacist/);
   assert.match(docRoute, /"purchase_order_document"/);
 });

@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  parseCustomerPortalIntent,
+  customerAccountIntent,
   STOREFRONT_CATEGORY_QUERIES,
   STOREFRONT_POPULAR_SEARCHES,
-  storefrontAddToCartUrl,
 } from "../lib/storefront-navigation.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -66,38 +65,23 @@ test("pill reminder management supports owner-scoped edit and delete with valida
   assert.match(safetyUi, /editingReminder/);
 });
 
-test("storefront controls build valid customer handoff URLs and wire homepage interactions cleanly", () => {
-  assert.equal(storefrontAddToCartUrl(42), "/customer?section=orders&addInventoryId=42");
-  assert.equal(storefrontAddToCartUrl(0), "/customer?section=orders");
-  assert.equal(storefrontAddToCartUrl(-5), "/customer?section=orders");
-
-  assert.deepEqual(parseCustomerPortalIntent("?section=orders&addInventoryId=42"), {
-    openOrders: true,
-    addInventoryId: 42,
-  });
-  assert.deepEqual(parseCustomerPortalIntent("?section=orders"), {
-    openOrders: true,
-    addInventoryId: null,
-  });
-  assert.deepEqual(parseCustomerPortalIntent("?addInventoryId=notanumber"), {
-    openOrders: false,
-    addInventoryId: null,
-  });
+test("every account link opens its section, and old shopping links are redirected", () => {
+  for (const section of ["history", "addresses", "reminders", "changePassword"]) {
+    assert.deepEqual(customerAccountIntent(`?section=${section}`), { section, redirect: null });
+  }
+  assert.deepEqual(customerAccountIntent(""), { section: null, redirect: null });
+  assert.deepEqual(customerAccountIntent("?section=nonsense"), { section: null, redirect: null });
+  assert.deepEqual(customerAccountIntent("?section=orders"), { section: null, redirect: "/cart" });
+  assert.deepEqual(customerAccountIntent("?section=orders&addInventoryId=42"), { section: null, redirect: "/cart" });
+  assert.deepEqual(customerAccountIntent("?section=prescriptions"), { section: null, redirect: "/prescription-status" });
   assert.deepEqual([...STOREFRONT_POPULAR_SEARCHES], ["Paracetamol", "Diabetes care", "BP monitors"]);
   assert.equal(STOREFRONT_CATEGORY_QUERIES.Medicines, "");
 
   const home = read("../app/page.tsx");
-  const portal = read("../app/requirements-portal.tsx");
-  const marketplace = read("../app/live-marketplace.tsx");
-
   assert.match(home, /onDeliveryClick=\{\(\) => setLocationOpen/);
   assert.match(read("../app/site-header.tsx"), /onClick=\{onDeliveryClick\}/);
   assert.match(home, /selectMedicineSearch/);
-  // Add to cart saves straight to the stored cart; incomplete offers are handed to the customer portal.
-  assert.match(home, /router\.push\(storefrontAddToCartUrl\(product\.inventoryId \?\? 0\)\)/);
   assert.match(home, /addCustomerCartLine\(\s*loadStoredCustomerCart\(\)/);
   assert.match(home, /saveStoredCustomerCart\(nextCart\)/);
-  assert.match(portal, /parseCustomerPortalIntent/);
-  assert.match(portal, /initialAddInventoryId/);
-  assert.match(marketplace, /initialAddInventoryId/);
+  assert.match(read("../app/requirements-portal.tsx"), /customerAccountIntent\(/);
 });

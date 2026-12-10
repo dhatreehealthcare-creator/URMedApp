@@ -13,7 +13,7 @@ test("production surfaces avoid hard-coded location, counts, financial claims, a
   assert.doesNotMatch(home, /100,041 recovered medicines/);
   // No location is assumed: the visitor enters a PIN or uses a saved address.
   assert.match(home, /deliveryLabel=\{activePincode \? `PIN \$\{activePincode\}` : undefined\}/);
-  assert.match(home, /Open saved addresses &amp; checkout/);
+  assert.match(home, /Open saved addresses/);
   assert.doesNotMatch(architecture, /products: 100041/);
   assert.doesNotMatch(architecture, /verifiedCustomers: 3/);
   assert.match(architecture, /SELECT COUNT\(\*\) FROM products/);

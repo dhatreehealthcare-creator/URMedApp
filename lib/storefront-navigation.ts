@@ -15,27 +15,19 @@ export const STOREFRONT_CATEGORY_QUERIES: Record<string, string> = {
   "Hospital Essentials": "surgical",
 };
 
-export function storefrontAddToCartUrl(inventoryId: number): string {
-  if (!Number.isInteger(inventoryId) || inventoryId < 1) return "/customer?section=orders";
-  return `/customer?section=orders&addInventoryId=${inventoryId}`;
-}
+export const CUSTOMER_ACCOUNT_SECTIONS = ["account", "history", "addresses", "reminders", "changePassword"] as const;
+export type CustomerAccountSection = typeof CUSTOMER_ACCOUNT_SECTIONS[number];
 
-export type CustomerPortalIntent = {
-  openOrders: boolean;
-  addInventoryId: number | null;
-};
-
-export function parseCustomerPortalIntent(search: string): CustomerPortalIntent {
+/**
+ * What `/customer?...` should show. Shopping and prescriptions have their own
+ * pages, so old links to them are redirected.
+ */
+export function customerAccountIntent(search: string): { section: CustomerAccountSection | null; redirect: string | null } {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  const rawInventoryId = Number(params.get("addInventoryId"));
-  const addInventoryId = Number.isInteger(rawInventoryId) && rawInventoryId >= 1 ? rawInventoryId : null;
-  const openOrders = addInventoryId !== null || params.get("section") === "orders";
-  return { openOrders, addInventoryId };
-}
-
-export function parseCustomerPrescriptionIntent(search: string): boolean {
-  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  return params.get("section") === "prescriptions";
+  const section = params.get("section");
+  if (section === "orders" || params.has("addInventoryId")) return { section: null, redirect: "/cart" };
+  if (section === "prescriptions") return { section: null, redirect: "/prescription-status" };
+  return { section: (CUSTOMER_ACCOUNT_SECTIONS as readonly string[]).includes(section ?? "") ? section as CustomerAccountSection : null, redirect: null };
 }
 
 export function medicineDetailUrl(productId: number, pincode = ""): string {

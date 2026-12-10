@@ -39,13 +39,12 @@ test("public inventory and catalog contracts do not expose the private registere
   assert.doesNotMatch(catalogRoute, /(?:vendor|pickup)(?:Address|Latitude|Longitude)/);
 });
 
-test("customer marketplace never receives or derives an exact pharmacy location", () => {
-  const marketplace = read("../app/live-marketplace.tsx");
+test("customer checkout never receives or derives an exact pharmacy location", () => {
+  const checkout = read("../app/checkout-delivery-client.tsx");
   const orderRoute = read("../app/api/orders/route.ts");
 
-  assert.doesNotMatch(marketplace, /vendorLatitude|vendorLongitude/);
-  assert.match(marketplace, /item\.publicLocation\?\.serviceEnabled/);
-  assert.match(marketplace, /No public service pin is shared/);
+  assert.doesNotMatch(checkout, /vendorLatitude|vendorLongitude/);
+  assert.match(checkout, /publicLocation\?\.serviceEnabled/);
   assert.match(orderRoute, /outside the pharmacy service area/);
   assert.doesNotMatch(orderRoute, /return Response\.json\(\{ error: `Delivery address is/);
   assert.doesNotMatch(orderRoute, /return Response\.json\(\{ order: \{[^\n]*deliveryDistanceKm/);
