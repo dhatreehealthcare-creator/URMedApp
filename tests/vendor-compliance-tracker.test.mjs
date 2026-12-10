@@ -73,6 +73,10 @@ test("the table shows only real records, masked, and no GST row", () => {
   assert.deepEqual(rows.map((row) => row.requirement), ["Pharmacy Licence", "Registered Pharmacist", "Bank Account"]);
   assert.equal(rows[0].fileName, "licence.pdf");
   assert.match(rows[0].detail, /1\.2 MB/);
+  // Some stored values already include the word "Form".
+  const worded = input();
+  worded.licences = [licence("verified", { formType: "Form 20B" })];
+  assert.match(verificationRows(worded)[0].detail, /^Form 20B ·/);
   assert.match(rows[1].detail, /Reg\. ••••9901/);
   assert.equal(rows[2].fileName, "A/c ••••4321");
   assert.equal(rows[2].documentId, null);

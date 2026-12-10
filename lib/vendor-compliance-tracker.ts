@@ -157,7 +157,7 @@ export function verificationRows(input: TrackerInput, today = new Date().toISOSt
     const [status, tone] = rowStatus(item.verificationStatus, item.validUntil, item.suspended, today);
     return {
       key: `licence-${item.id}`, kind: "licence", requirement: "Pharmacy Licence", fileName: item.documentName ?? "No file attached",
-      detail: [`Form ${item.formType}`, item.licenceNumber, sizeText(item.documentSizeBytes)].filter(Boolean).join(" · "),
+      detail: [`Form ${item.formType.replace(/^form\s*/i, "")}`, item.licenceNumber, sizeText(item.documentSizeBytes)].filter(Boolean).join(" · "),
       status, tone, submittedAt: item.submittedAt, remarks: item.remarks, documentId: item.documentId,
     };
   });
