@@ -7,6 +7,14 @@
 - `/` and `/vendor` return 200; the new API returns 401 without sign-in.
 - From the staging database, the screen should show: 1 near-expiry batch, 0 expired, 1 zero-stock product.
 
-## Pending (needs a signed-in test vendor)
-Page, tabs, branch filter, settings, popups, "Check for new alerts", mobile layout, browser console.
+## Verified signed in (test vendor, 2026-12-10)
+- Counts match the database: 1 near-expiry batch, 0 expired, 1 zero-stock product (60 affected units).
+- "Check for new alerts" created 2 alerts; a second run created none.
+- Near Expiry popup, Dismiss (stays dismissed after reload), then Zero Stock popup; Review Products opens the Zero Stock tab.
+- Zero-stock switch off persisted after reload and hid its popup; turned back on.
+- Batch details, branch filter, Expired view (empty), View Product (opens Product Master searched for the medicine).
+- 390 px: no horizontal overflow on both tabs.
+- Server logs: no exceptions; three requests canceled by the browser on tab changes. Browser console: one 400 from a page load before sign-in completed.
+- A browser tab opened before the deployment showed the old page until reloaded.
+
 Note: staging has no scheduled jobs, so alerts appear there only after "Check for new alerts".
