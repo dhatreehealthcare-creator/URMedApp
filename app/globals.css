@@ -3535,3 +3535,82 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
   .sa-table th, .sa-table td { padding: 8px 4px; font-size: 12px; }
   .sa-actions button { padding: 0 6px; font-size: 12px; }
 }
+
+/* Vendor Screen 12: Profile & Bank Details */
+.ac-wrap { grid-template-columns: minmax(0, 1fr); } .ac-wrap > * { min-width: 0; }
+.ac-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
+.ac-tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 8px; border: 0; border-bottom: 3px solid transparent; border-radius: 10px; background: transparent; font: inherit; font-size: 15px; font-weight: 700; color: var(--brand-navy); cursor: pointer; text-align: center; }
+.ac-tabs button.active { background: var(--mint); color: var(--teal-dark); border-bottom-color: var(--teal); }
+.ac-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ac-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px; box-shadow: 0 4px 14px rgba(16,42,67,.04); min-width: 0; }
+.ac-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 32px; align-items: start; }
+.ac-grid.one { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
+.ac-field { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; align-items: start; }
+.ac-icon { width: 48px; height: 48px; margin-top: 12px; border-radius: 12px; display: grid; place-items: center; background: var(--mint); color: var(--teal); }
+.ac-control { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; min-width: 0; }
+.ac-label { font-size: 14px; font-weight: 700; color: var(--brand-navy); } .ac-label em { color: #c92a2a; font-style: normal; } .ac-label small { font-size: 13px; font-weight: 500; color: #5b6f7c; }
+.ac-control input:not([type="file"]), .ac-control textarea { width: 100%; min-width: 0; min-height: 46px; padding: 0 12px; border: 1px solid #cfdcd8; border-radius: 10px; background: #fff; font: inherit; font-size: 15px; color: var(--brand-navy); }
+.ac-control textarea { padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.ac-control input:focus, .ac-control textarea:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+.ac-control input[readonly] { background: #eef3f1; color: #4a5d6b; }
+.ac-control input[aria-invalid="true"], .ac-control textarea[aria-invalid="true"] { border-color: #c92a2a; }
+.ac-error { font-size: 13px; font-weight: 600; color: #b02323; }
+.ac-help { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12.5px; line-height: 1.45; color: #5b6f7c; } .ac-help svg { flex: none; margin-top: 2px; } .ac-help.warn { color: #9a4a06; font-weight: 600; }
+.ac-wrap .od-btn { font-size: 14px; }
+.ac-phone { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.ac-phone input { flex: 1 1 0; width: 0 !important; }
+.ac-phone .od-btn { flex: none; width: auto; border-color: var(--teal); color: var(--teal-dark); } .ac-phone .od-btn.primary { color: #fff; }
+.ac-prefix { flex: none; display: grid; place-items: center; min-height: 46px; padding: 0 12px; border: 1px solid #cfdcd8; border-radius: 10px; font-size: 15px; font-weight: 700; background: #f6faf8; }
+.ac-verified { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; color: var(--teal-dark); }
+.ac-file { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #cfdcd8; border-radius: 12px; }
+.ac-file > span { flex: 1; display: grid; gap: 3px; justify-items: start; min-width: 0; } .ac-file strong { font-size: 14px; overflow-wrap: anywhere; } .ac-file small { font-size: 12.5px; color: #5b6f7c; }
+.ac-file-icon { flex: none; color: #c92a2a; }
+.ac-icon-btn { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--teal-dark); cursor: pointer; }
+.ac-replace { justify-self: start; }
+.ac-yesno { display: inline-flex; justify-self: start; gap: 4px; padding: 4px; border: 1px solid #cfdcd8; border-radius: 999px; }
+.ac-yesno button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; min-width: 88px; justify-content: center; border: 0; border-radius: 999px; background: transparent; font: inherit; font-size: 15px; font-weight: 700; color: var(--brand-navy); cursor: pointer; }
+.ac-yesno button i { width: 14px; height: 14px; border: 2px solid currentColor; border-radius: 50%; }
+.ac-yesno button[aria-checked="true"] { background: var(--teal); color: #fff; } .ac-yesno button[aria-checked="true"] i { background: #fff; box-shadow: inset 0 0 0 2px var(--teal); border-color: #fff; }
+.ac-radius { display: grid; grid-template-columns: auto 90px; gap: 10px; align-items: center; justify-content: start; font-size: 13px; font-weight: 600; }
+.ac-coords { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .ac-coords label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.ac-link { justify-self: start; min-height: 32px; padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 700; color: var(--teal-dark); cursor: pointer; text-decoration: underline; }
+.ac-map { grid-column: 1 / -1; min-width: 0; }
+.ac-secret { display: flex; gap: 8px; } .ac-secret input { flex: 1 1 0; width: 0 !important; }
+.ac-secret button { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border: 1px solid #cfdcd8; border-radius: 10px; background: #fff; cursor: pointer; color: var(--brand-navy); }
+.ac-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.ac-actions .od-btn { min-width: 180px; min-height: 48px; }
+.ac-more summary { cursor: pointer; font-size: 14px; font-weight: 700; min-height: 28px; } .ac-more[open] summary { margin-bottom: 10px; }
+.ac-bank-status { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 22px; } .ac-bank-status > svg { color: var(--teal); }
+.ac-bank-status div { flex: 1 1 220px; display: grid; gap: 3px; min-width: 0; } .ac-bank-status strong { font-size: 15px; overflow-wrap: anywhere; } .ac-bank-status small { font-size: 13px; color: #5b6f7c; }
+.ac-drawer { max-width: 560px; }
+.ac-drawer .compliance-forms { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 860px) {
+  .ac-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+}
+@media (max-width: 720px) {
+  .ac-card { padding: 14px; }
+  .ac-field { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; }
+  .ac-icon { width: 36px; height: 36px; margin-top: 18px; border-radius: 10px; } .ac-icon svg { width: 18px; height: 18px; }
+  .ac-tabs { gap: 2px; padding: 4px; } .ac-tabs button { flex-direction: column; gap: 3px; min-height: 56px; font-size: 12.5px; padding: 4px 2px; }
+  .ac-actions { position: sticky; bottom: 72px; z-index: 20; padding: 10px; margin: 0 -4px; background: rgba(255,255,255,.97); border: 1px solid var(--line); border-radius: 14px; }
+  .ac-actions .od-btn { flex: 1; min-width: 0; padding: 0 8px; }
+  .ac-phone { flex-wrap: wrap; } .ac-phone .od-btn { flex: 1 1 100%; }
+  .ac-phone .ac-prefix + input { width: 0 !important; }
+}
+.ac-drawer .portal-panel { box-shadow: none; }
+.ac-drawer .portal-panel-heading { padding: 14px 14px 10px; display: block; }
+.ac-drawer .portal-panel-heading > div:first-child { flex: none; }
+.ac-drawer .portal-panel-heading > svg, .ac-drawer .portal-kicker { display: none; }
+.ac-drawer .portal-panel-heading h2 { margin: 0; font-size: 17px; font-weight: 800; }
+.ac-drawer .portal-panel-heading p { font-size: 13px; margin-top: 6px; }
+.ac-drawer .saved-record { margin: 0 14px 12px; }
+.ac-drawer .saved-record strong { font-size: 14px; } .ac-drawer .saved-record small { font-size: 12.5px; }
+.ac-drawer .portal-form-grid { padding: 4px 14px 16px; }
+.ac-drawer .portal-field > span { font-size: 13px; }
+.ac-drawer .portal-field input, .ac-drawer .portal-field select { min-height: 44px; height: 44px; font-size: 14px; }
+.ac-drawer .portal-help-note { font-size: 13px; padding: 0 14px 12px; }
+.ac-drawer .portal-primary, .ac-drawer .portal-outline { font-size: 14px; min-height: 44px; }
+.ac-drawer .file-control { font-size: 13px; }
+.ac-wrap .vd-state.error { min-height: 0; padding: 12px 16px; justify-content: flex-start; }
+.ac-drawer .portal-field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .ac-drawer .portal-field select { min-height: 44px; font-size: 14px; }

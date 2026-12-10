@@ -110,7 +110,7 @@ async function loadSetup(conn: D1Database | DbClient, vendorId: number) {
             l.licence_category AS "licenceCategory", l.issuing_authority AS "issuingAuthority",
             l.issued_on AS "issuedOn", l.valid_from AS "validFrom", l.valid_until AS "validUntil",
             l.document_id AS "documentId", l.verification_status AS "verificationStatus",
-            d.original_filename AS "documentName"
+            d.original_filename AS "documentName", d.size_bytes AS "documentSizeBytes"
           FROM vendor_licences l LEFT JOIN stored_documents d ON d.id = l.document_id
           WHERE l.vendor_id = $1 ORDER BY l.valid_until DESC, l.id DESC LIMIT 20
         `,
@@ -155,7 +155,7 @@ async function loadSetup(conn: D1Database | DbClient, vendorId: number) {
         l.licence_category AS licenceCategory, l.issuing_authority AS issuingAuthority,
         l.issued_on AS issuedOn, l.valid_from AS validFrom, l.valid_until AS validUntil,
         l.document_id AS documentId, l.verification_status AS verificationStatus,
-        d.original_filename AS documentName
+        d.original_filename AS documentName, d.size_bytes AS documentSizeBytes
       FROM vendor_licences l LEFT JOIN stored_documents d ON d.id = l.document_id
       WHERE l.vendor_id = ? ORDER BY l.valid_until DESC, l.id DESC LIMIT 20
     `).bind(vendorId).all();
@@ -398,7 +398,7 @@ export async function POST(request: Request) {
       if (gstNumber && !gstPattern.test(gstNumber)) return Response.json({ error: "GSTIN format is invalid" }, { status: 400 });
       if (!profile.phoneVerified || profile.phone !== phone) return Response.json({ error: "Verify this phone number with OTP before saving the pharmacy profile" }, { status: 400 });
       const lat = Number(latitude); const lon = Number(longitude);
-      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) return Response.json({ error: "Valid latitude and longitude are required" }, { status: 400 });
+      if (!latitude || !longitude || !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) return Response.json({ error: "Valid latitude and longitude are required" }, { status: 400 });
 
       const setupPayload = await withDomainDb(async (conn) => {
         if (isPgQueryable(conn)) {
