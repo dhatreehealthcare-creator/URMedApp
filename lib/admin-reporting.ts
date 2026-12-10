@@ -1,4 +1,5 @@
 import { defaultReportDateRange, istDateString } from "./date-controls.ts";
+import { nearExpiryEnd } from "./expiry-window.ts";
 import { haversineKm, isValidGeoPoint } from "./geo.ts";
 import type { DbClient } from "../db/client.ts";
 
@@ -22,6 +23,8 @@ const reportFields = [
   "paymentStatus", "deliveryFeePaise", "orderTotalPaise", "createdAt", "riderName",
   "assignmentStatus", "assignedAt", "pickedUpAt", "deliveredAt", "originLatitude",
   "originLongitude", "destinationLatitude", "destinationLongitude",
+  "manufacturerKey", "nearBatchCount", "lowMedicineCount", "nearMedicineCount", "outMedicineCount", "expiredMedicineCount",
+  "expiryDate", "reorderLevel", "category", "batchNumber",
 ];
 const reportFieldNames = new Map(reportFields.map((field) => [field.toLowerCase(), field]));
 const numericReportFields = new Set([
@@ -31,7 +34,8 @@ const numericReportFields = new Set([
   "returnTransactions", "soldQuantity", "returnedQuantity", "grossSalesPaise", "returnedPaise",
   "netSalesPaise", "grossTaxablePaise", "gstCollectedPaise", "returnedTaxablePaise",
   "gstReversedPaise", "netTaxableSalesPaise", "netGstPaise", "total", "expenseId", "entryCount",
-  "amountPaise", "orderId", "vendorId", "deliveryFeePaise", "orderTotalPaise",
+  "amountPaise", "orderId", "vendorId", "deliveryFeePaise", "orderTotalPaise", "nearBatchCount", "lowMedicineCount",
+  "nearMedicineCount", "outMedicineCount", "expiredMedicineCount", "reorderLevel",
 ]);
 
 function pgReportSql(sql: string) {
@@ -161,43 +165,68 @@ export function csvResponse(filename: string, headers: string[], rows: unknown[]
 }
 
 type StockRow = {
-  groupKey: string; medicineId: number | null; medicineName: string; manufacturerId: number | null;
+  groupKey: string; medicineId: number | null; medicineName: string; manufacturerId: number | null; manufacturerKey: string;
   manufacturerName: string; medicineCount: number; storeCount: number; batchCount: number;
   physicalQuantity: number; freeQuantity: number; reservedQuantity: number; availableQuantity: number; quarantinedQuantity: number;
-  expiredQuantity: number; lowBatchCount: number; stockCostPaise: number; retailValuePaise: number;
+  expiredQuantity: number; lowBatchCount: number; nearBatchCount: number; stockCostPaise: number; retailValuePaise: number;
+  lowMedicineCount: number; nearMedicineCount: number; outMedicineCount: number; expiredMedicineCount: number;
   nearestExpiry: string | null;
 };
 
-export async function loadAdminStockReport(database: ReportDatabase, url: URL) {
+type StockCards = {
+  medicineCount: number; physicalQuantity: number; availableQuantity: number;
+  lowMedicineCount: number; nearMedicineCount: number; outMedicineCount: number; expiredMedicineCount: number;
+};
+
+export const STOCK_STATES = ["all", "available", "in", "low", "near", "out", "expired", "zero", "reserved", "quarantined"] as const;
+/** The most rows one CSV file holds. A larger report is refused rather than cut short. */
+export const STOCK_EXPORT_LIMIT = 10_000;
+
+/**
+ * Stock by medicine or by manufacturer, from live inventory batches (there is no stock history).
+ *
+ *   available  quantity less reserved, for batches that are not quarantined, cold-chain safe and not expired
+ *   low        a batch with 0 < quantity - reserved <= its reorder level (as on the pharmacy Inventory screen)
+ *   near       a batch with stock that expires within three months (lib/expiry-window.ts)
+ *   expired    stock in batches whose expiry date has passed
+ *
+ * A status filter picks medicines; manufacturer figures are then added up from exactly those
+ * medicines' batches, so the two views always reconcile.
+ */
+export async function loadAdminStockReport(database: ReportDatabase, url: URL, options: { exportAll?: boolean } = {}) {
   const todayIst = istDateString();
+  const nearEnd = nearExpiryEnd(todayIst);
   const pg = isPostgres(database);
   const parameters = url.searchParams;
-  const { page, pageSize } = pagination(parameters);
+  const requested = pagination(parameters);
+  const page = options.exportAll ? 1 : requested.page;
+  const pageSize = options.exportAll ? STOCK_EXPORT_LIMIT : requested.pageSize;
   const groupBy = choice(parameters.get("groupBy"), ["medicine", "manufacturer"] as const, "medicine");
-  const stockState = choice(parameters.get("stockState"), ["all", "available", "low", "zero", "reserved", "quarantined", "expired"] as const, "all");
+  const stockState = choice(parameters.get("stockState"), STOCK_STATES, "all");
   const direction = choice(parameters.get("direction"), ["asc", "desc"] as const, "asc");
   const sort = choice(parameters.get("sort"), ["medicine", "manufacturer", "physical", "available", "value", "expiry"] as const, groupBy === "medicine" ? "medicine" : "manufacturer");
   const vendorId = optionalInteger(parameters.get("vendorId"), 1, 1_000_000_000);
   const query = boundedText(parameters.get("q"), 100);
+  const maker = boundedText(parameters.get("manufacturer"), 200);
   const search = like(query);
-  const groupKey = groupBy === "medicine"
-    ? "CAST(p.id AS TEXT)"
-    : "COALESCE(CAST(p.manufacturer_id AS TEXT), 'name:' || lower(trim(p.manufacturer)), 'unknown')";
-  const medicineId = groupBy === "medicine" ? "p.id" : "NULL";
-  const medicineName = groupBy === "medicine" ? "p.name" : "''";
-  const manufacturerId = groupBy === "medicine" ? "p.manufacturer_id" : "MIN(p.manufacturer_id)";
-  const manufacturerName = "COALESCE(m.name, NULLIF(trim(p.manufacturer), ''), 'Unknown manufacturer')";
-  const groupColumns = groupBy === "medicine"
-    ? "p.id, p.name, p.manufacturer_id, COALESCE(m.name, NULLIF(trim(p.manufacturer), ''), 'Unknown manufacturer')"
-    : `${groupKey}, ${manufacturerName}`;
+  const makerKey = "COALESCE(CAST(p.manufacturer_id AS TEXT), 'name:' || lower(trim(p.manufacturer)), 'unknown')";
+  const makerName = "COALESCE(m.name, NULLIF(trim(p.manufacturer), ''), 'Unknown manufacturer')";
+  const greatest = pg ? "GREATEST" : "MAX";
+  const onOrAfter = pg ? "i.expiry_date>=?::date" : "date(i.expiry_date)>=date(?)";
+  const before = pg ? "i.expiry_date<?::date" : "date(i.expiry_date)<date(?)";
+  const onOrBefore = pg ? "i.expiry_date<=?::date" : "date(i.expiry_date)<=date(?)";
+  const spare = `${greatest}(i.quantity-i.reserved_quantity,0)`;
   const statePredicate: Record<typeof stockState, string> = {
     all: "1=1",
     available: "availableQuantity > 0",
+    in: "availableQuantity > 0 AND lowBatchCount = 0",
     low: "lowBatchCount > 0",
+    near: "nearBatchCount > 0",
+    out: "availableQuantity = 0",
+    expired: "expiredQuantity > 0",
     zero: "physicalQuantity = 0",
     reserved: "reservedQuantity > 0",
     quarantined: "quarantinedQuantity > 0",
-    expired: "expiredQuantity > 0",
   };
   const sortExpression: Record<typeof sort, string> = {
     medicine: "lower(medicineName)",
@@ -207,42 +236,122 @@ export async function loadAdminStockReport(database: ReportDatabase, url: URL) {
     value: "retailValuePaise",
     expiry: "CASE WHEN nearestExpiry IS NULL THEN 1 ELSE 0 END, nearestExpiry",
   };
-  const common = `WITH grouped AS (
-    SELECT ${groupKey} AS groupKey, ${medicineId} AS medicineId, ${medicineName} AS medicineName,
-      ${manufacturerId} AS manufacturerId, ${manufacturerName} AS manufacturerName,
-      COUNT(DISTINCT p.id) AS medicineCount, COUNT(DISTINCT i.vendor_id) AS storeCount,
-      COUNT(*) AS batchCount, COALESCE(SUM(i.quantity),0) AS physicalQuantity,
-      COALESCE(SUM(i.free_quantity),0) AS freeQuantity,
-      COALESCE(SUM(i.reserved_quantity),0) AS reservedQuantity,
-      COALESCE(SUM(CASE WHEN i.quarantine_status='available'
-        AND i.cold_chain_status IN ('not_applicable','within_range')
-        AND (i.expiry_date IS NULL OR ${pg ? "i.expiry_date>=?::date" : "date(i.expiry_date)>=date(?)"})
-        THEN ${pg ? "GREATEST" : "MAX"}(i.quantity-i.reserved_quantity,0) ELSE 0 END),0) AS availableQuantity,
-      COALESCE(SUM(CASE WHEN i.quarantine_status<>'available' THEN i.quantity ELSE 0 END),0) AS quarantinedQuantity,
-      COALESCE(SUM(CASE WHEN i.expiry_date IS NOT NULL AND ${pg ? "i.expiry_date<?::date" : "date(i.expiry_date)<date(?)"} THEN i.quantity ELSE 0 END),0) AS expiredQuantity,
-      SUM(CASE WHEN i.quantity-i.reserved_quantity<=i.reorder_level THEN 1 ELSE 0 END) AS lowBatchCount,
-      COALESCE(SUM(i.purchase_price_paise*${pg ? "GREATEST" : "MAX"}(i.quantity-i.free_quantity,0)),0) AS stockCostPaise,
-      COALESCE(SUM(i.sale_price_paise*i.quantity),0) AS retailValuePaise,
-      MIN(CASE WHEN i.expiry_date IS NOT NULL AND ${pg ? "i.expiry_date>=?::date" : "date(i.expiry_date)>=date(?)"} THEN i.expiry_date END) AS nearestExpiry
+  const base = `WITH batches AS (
+    SELECT p.id AS productId, p.name AS productName, p.manufacturer_id AS makerId, ${makerKey} AS makerKey, ${makerName} AS makerName,
+      i.vendor_id AS storeId, i.quantity AS physical, i.free_quantity AS free, i.reserved_quantity AS reserved,
+      CASE WHEN i.quarantine_status='available' AND i.cold_chain_status IN ('not_applicable','within_range')
+        AND (i.expiry_date IS NULL OR ${onOrAfter}) THEN ${spare} ELSE 0 END AS available,
+      CASE WHEN i.quarantine_status<>'available' THEN i.quantity ELSE 0 END AS quarantined,
+      CASE WHEN i.expiry_date IS NOT NULL AND ${before} THEN i.quantity ELSE 0 END AS expired,
+      CASE WHEN ${spare}>0 AND ${spare}<=i.reorder_level THEN 1 ELSE 0 END AS low,
+      CASE WHEN i.quantity>0 AND i.expiry_date IS NOT NULL AND ${onOrAfter} AND ${onOrBefore} THEN 1 ELSE 0 END AS near,
+      i.purchase_price_paise*${greatest}(i.quantity-i.free_quantity,0) AS cost, i.sale_price_paise*i.quantity AS retail,
+      CASE WHEN i.expiry_date IS NOT NULL AND ${onOrAfter} THEN i.expiry_date END AS futureExpiry
     FROM pharmacy_inventory i JOIN products p ON p.id=i.product_id
     LEFT JOIN manufacturers m ON m.id=p.manufacturer_id
     JOIN vendors v ON v.id=i.vendor_id
     WHERE i.active=${pg ? "TRUE" : "1"} AND (? IS NULL OR i.vendor_id=?)
       AND (?='' OR lower(p.name) LIKE ? ESCAPE '\\' OR lower(COALESCE(m.name,p.manufacturer,'')) LIKE ? ESCAPE '\\'
         OR lower(v.business_name) LIKE ? ESCAPE '\\')
-    GROUP BY ${groupColumns}
-  ), filtered AS (SELECT * FROM grouped WHERE ${statePredicate[stockState]})`;
-  const binds = [todayIst, todayIst, todayIst, vendorId, vendorId, query, search, search, search];
-  const [rowsResult, summary] = await Promise.all([
+      AND (?='' OR ${makerKey}=?)
+  ), medicines AS (
+    SELECT CAST(productId AS TEXT) AS groupKey, productId AS medicineId, productName AS medicineName,
+      makerId AS manufacturerId, makerKey AS manufacturerKey, makerName AS manufacturerName,
+      1 AS medicineCount, COUNT(DISTINCT storeId) AS storeCount, COUNT(*) AS batchCount,
+      SUM(physical) AS physicalQuantity, SUM(free) AS freeQuantity, SUM(reserved) AS reservedQuantity,
+      SUM(available) AS availableQuantity, SUM(quarantined) AS quarantinedQuantity, SUM(expired) AS expiredQuantity,
+      SUM(low) AS lowBatchCount, SUM(near) AS nearBatchCount, SUM(cost) AS stockCostPaise, SUM(retail) AS retailValuePaise,
+      MIN(futureExpiry) AS nearestExpiry
+    FROM batches GROUP BY productId, productName, makerId, makerKey, makerName
+  ), matched AS (SELECT * FROM medicines WHERE ${statePredicate[stockState]})`;
+  const flags = (prefix: string, count: (condition: string) => string) => `${count(`${prefix}lowBatchCount>0`)} AS lowMedicineCount,
+      ${count(`${prefix}nearBatchCount>0`)} AS nearMedicineCount, ${count(`${prefix}availableQuantity=0`)} AS outMedicineCount,
+      ${count(`${prefix}expiredQuantity>0`)} AS expiredMedicineCount`;
+  const grouped = groupBy === "medicine"
+    ? `filtered AS (SELECT matched.*, ${flags("", (condition) => `CASE WHEN ${condition} THEN 1 ELSE 0 END`)} FROM matched)`
+    : `filtered AS (
+      SELECT b.makerKey AS groupKey, CAST(NULL AS INTEGER) AS medicineId, '' AS medicineName, MIN(b.makerId) AS manufacturerId,
+        b.makerKey AS manufacturerKey, MIN(b.makerName) AS manufacturerName,
+        COUNT(DISTINCT b.productId) AS medicineCount, COUNT(DISTINCT b.storeId) AS storeCount, COUNT(*) AS batchCount,
+        SUM(b.physical) AS physicalQuantity, SUM(b.free) AS freeQuantity, SUM(b.reserved) AS reservedQuantity,
+        SUM(b.available) AS availableQuantity, SUM(b.quarantined) AS quarantinedQuantity, SUM(b.expired) AS expiredQuantity,
+        SUM(b.low) AS lowBatchCount, SUM(b.near) AS nearBatchCount, SUM(b.cost) AS stockCostPaise, SUM(b.retail) AS retailValuePaise,
+        MIN(b.futureExpiry) AS nearestExpiry,
+        ${flags("x.", (condition) => `COUNT(DISTINCT CASE WHEN ${condition} THEN x.medicineId END)`)}
+      FROM batches b JOIN matched x ON x.medicineId=b.productId GROUP BY b.makerKey)`;
+  const common = `${base}, ${grouped}`;
+  const binds = [todayIst, todayIst, todayIst, nearEnd, todayIst, vendorId, vendorId, query, search, search, search, maker, maker];
+  const [rowsResult, summary, cards] = await Promise.all([
     reportAll<StockRow>(database, `${common} SELECT * FROM filtered ORDER BY ${sortExpression[sort]} ${direction.toUpperCase()}, groupKey LIMIT ? OFFSET ?`, [...binds, pageSize, (page - 1) * pageSize]),
     reportFirst<{ total: number; physicalQuantity: number; freeQuantity: number; reservedQuantity: number; availableQuantity: number; stockCostPaise: number; retailValuePaise: number }>(database, `${common} SELECT COUNT(*) AS total, COALESCE(SUM(physicalQuantity),0) AS physicalQuantity,
       COALESCE(SUM(freeQuantity),0) AS freeQuantity,
       COALESCE(SUM(reservedQuantity),0) AS reservedQuantity, COALESCE(SUM(availableQuantity),0) AS availableQuantity,
       COALESCE(SUM(stockCostPaise),0) AS stockCostPaise, COALESCE(SUM(retailValuePaise),0) AS retailValuePaise
       FROM filtered`, binds),
+    // The cards follow store, manufacturer and search, but not the status filter.
+    reportFirst<StockCards>(database, `${base} SELECT COUNT(*) AS medicineCount, COALESCE(SUM(physicalQuantity),0) AS physicalQuantity,
+      COALESCE(SUM(availableQuantity),0) AS availableQuantity,
+      COALESCE(SUM(CASE WHEN lowBatchCount>0 THEN 1 ELSE 0 END),0) AS lowMedicineCount,
+      COALESCE(SUM(CASE WHEN nearBatchCount>0 THEN 1 ELSE 0 END),0) AS nearMedicineCount,
+      COALESCE(SUM(CASE WHEN availableQuantity=0 THEN 1 ELSE 0 END),0) AS outMedicineCount,
+      COALESCE(SUM(CASE WHEN expiredQuantity>0 THEN 1 ELSE 0 END),0) AS expiredMedicineCount
+      FROM medicines`, binds),
   ]);
   const total = Number(summary?.total ?? 0);
-  return { report: "stock" as const, groupBy, rows: rowsResult, summary: summary ?? { total: 0, physicalQuantity: 0, freeQuantity: 0, reservedQuantity: 0, availableQuantity: 0, stockCostPaise: 0, retailValuePaise: 0 }, pagination: pageMeta(page, pageSize, total) };
+  if (options.exportAll && total > STOCK_EXPORT_LIMIT) {
+    throw new AdminReportError(`This report has ${total} rows; one file holds ${STOCK_EXPORT_LIMIT}. Narrow the filters and export again.`, 422);
+  }
+  const result = {
+    report: "stock" as const, groupBy, asOf: todayIst, rows: rowsResult,
+    summary: summary ?? { total: 0, physicalQuantity: 0, freeQuantity: 0, reservedQuantity: 0, availableQuantity: 0, stockCostPaise: 0, retailValuePaise: 0 },
+    cards: cards ?? { medicineCount: 0, physicalQuantity: 0, availableQuantity: 0, lowMedicineCount: 0, nearMedicineCount: 0, outMedicineCount: 0, expiredMedicineCount: 0 },
+    pagination: pageMeta(page, pageSize, total),
+  };
+  // What the report screen needs on top of the figures: filter choices, the chart and the batches shown.
+  if (parameters.get("details") !== "1") return result;
+
+  const medicineIds = groupBy === "medicine" ? rowsResult.map((row) => Number(row.medicineId)) : [];
+  const marks = medicineIds.map(() => "?").join(",");
+  const [distribution, manufacturers, stores, batches, categories] = await Promise.all([
+    reportAll<{ manufacturerName: string; availableQuantity: number }>(database, `${base}
+      SELECT MIN(manufacturerName) AS manufacturerName, COALESCE(SUM(availableQuantity),0) AS availableQuantity
+      FROM matched GROUP BY manufacturerKey ORDER BY COALESCE(SUM(availableQuantity),0) DESC, MIN(manufacturerName)`, binds),
+    reportAll<{ manufacturerKey: string; manufacturerName: string }>(database, `SELECT ${makerKey} AS manufacturerKey, MIN(${makerName}) AS manufacturerName
+      FROM pharmacy_inventory i JOIN products p ON p.id=i.product_id LEFT JOIN manufacturers m ON m.id=p.manufacturer_id
+      WHERE i.active=${pg ? "TRUE" : "1"} GROUP BY ${makerKey} ORDER BY MIN(${makerName}) LIMIT 1000`, []),
+    reportAll<{ vendorId: number; businessName: string }>(database, "SELECT id AS vendorId, business_name AS businessName FROM vendors ORDER BY lower(business_name), id LIMIT 1000", []),
+    medicineIds.length ? reportAll<{ medicineId: number; batchNumber: string; businessName: string; expiryDate: string | null; physicalQuantity: number; reservedQuantity: number; availableQuantity: number; reorderLevel: number }>(database, `SELECT i.product_id AS medicineId, i.batch_number AS batchNumber, v.business_name AS businessName,
+        ${pg ? "i.expiry_date::text" : "i.expiry_date"} AS expiryDate, i.quantity AS physicalQuantity, i.reserved_quantity AS reservedQuantity,
+        CASE WHEN i.quarantine_status='available' AND i.cold_chain_status IN ('not_applicable','within_range')
+          AND (i.expiry_date IS NULL OR ${onOrAfter}) THEN ${spare} ELSE 0 END AS availableQuantity,
+        i.reorder_level AS reorderLevel
+      FROM pharmacy_inventory i JOIN vendors v ON v.id=i.vendor_id
+      WHERE i.active=${pg ? "TRUE" : "1"} AND i.product_id IN (${marks}) AND (? IS NULL OR i.vendor_id=?)
+      ORDER BY i.product_id, i.expiry_date, i.id`, [todayIst, ...medicineIds, vendorId, vendorId]) : [],
+    medicineIds.length ? reportAll<{ medicineId: number; category: string }>(database, `SELECT p.id AS medicineId, COALESCE(f.name,'') AS category
+      FROM products p LEFT JOIN dosage_forms f ON f.id=p.dosage_form_id WHERE p.id IN (${marks})`, medicineIds) : [],
+  ]);
+  const categoryOf = new Map(categories.map((row) => [Number(row.medicineId), row.category]));
+  return {
+    ...result,
+    rows: rowsResult.map((row) => ({
+      ...row,
+      category: categoryOf.get(Number(row.medicineId)) ?? "",
+      batches: batches.filter((batch) => Number(batch.medicineId) === Number(row.medicineId)).map((batch) => {
+        const expiry = batch.expiryDate ? String(batch.expiryDate).slice(0, 10) : "";
+        const free = Math.max(0, Number(batch.physicalQuantity) - Number(batch.reservedQuantity));
+        return {
+          batchNumber: batch.batchNumber, store: batch.businessName, expiryDate: expiry,
+          physicalQuantity: Number(batch.physicalQuantity), availableQuantity: Number(batch.availableQuantity),
+          expired: Boolean(expiry && expiry < todayIst && Number(batch.physicalQuantity) > 0),
+          near: Boolean(expiry && expiry >= todayIst && expiry <= nearEnd && Number(batch.physicalQuantity) > 0),
+          low: free > 0 && free <= Number(batch.reorderLevel),
+        };
+      }),
+    })),
+    options: { stores: stores.map((row) => ({ id: Number(row.vendorId), name: row.businessName })), manufacturers: manufacturers.map((row) => ({ key: row.manufacturerKey, name: row.manufacturerName })) },
+    distribution: distribution.map((row) => ({ name: row.manufacturerName, units: Number(row.availableQuantity) })),
+  };
 }
 
 type SalesRow = {

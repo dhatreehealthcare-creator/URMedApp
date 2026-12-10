@@ -24,7 +24,7 @@ export function ledgerWords(code: string) {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "—";
 }
 
-function Pager({ page, totalPages, total, pageSize, noun, busy, onPage }: { page: number; totalPages: number; total: number; pageSize: number; noun: string; busy: boolean; onPage: (page: number) => void }) {
+export function Pager({ page, totalPages, total, pageSize, noun, busy, onPage }: { page: number; totalPages: number; total: number; pageSize: number; noun: string; busy: boolean; onPage: (page: number) => void }) {
   return <div className={shared.pager}>
     <p>Showing {total ? (page - 1) * pageSize + 1 : 0} – {Math.min(total, page * pageSize)} of {total.toLocaleString("en-IN")} {noun}</p>
     <nav aria-label="Pages">

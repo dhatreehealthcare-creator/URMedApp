@@ -122,3 +122,18 @@ Found and fixed: after saving an expense or assigning a delivery rider, the form
 ## Staging, signed in as administrator (Page 05)
 
 Commit `b5a8a8b`, version `08b78ab1-ba9c-42cc-a283-0198c07d110a`. 2 stores, 1 with entries: 10 entries, debits and credits ₹71.80, matching a direct read of the database; account totals matched; cash on hand ran to ₹27.00 (the two test counter sales). The empty store, period filter (no entries from 11 December), full ledger and account filter worked, with no errors or horizontal overflow. Expense entry was not submitted on staging.
+
+# Page 06 Stock Reports, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 575 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 34 files | 247 passed, 0 failed |
+| Stock report on PostgreSQL (`PG_ADMIN_STOCK_TEST=1`) | 8 checks passed: access, medicine rows against the inventory table, card counts and near-expiry batches matching the pharmacy Stock Alerts figure, every status filter, combined filters, manufacturer/medicine/chart reconciliation under 11 filter combinations, stock unchanged by viewing, export of all 135 rows with filters |
+| API integration on D1 against the production build | passed, including reconciliation and complete export |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: both views at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. Batch expand, combined filters, filters kept across views, export, Reset, pagination, empty and error states worked; no script errors.
+
+Found and fixed: the CSV export held only the current page (at most 100 rows); "low stock" counted empty batches; batch numbers were blank on PostgreSQL in the new detail view.

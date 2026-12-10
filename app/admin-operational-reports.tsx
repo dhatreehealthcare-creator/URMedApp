@@ -1,12 +1,13 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Boxes, ChevronLeft, ChevronRight, Download, Landmark, ReceiptIndianRupee, RefreshCw, Search, Truck } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, Landmark, ReceiptIndianRupee, RefreshCw, Search, Truck } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { defaultReportDateRange } from "../lib/date-controls";
 import styles from "./admin-operational-reports.module.css";
 
-type ReportKind = "stock" | "sales" | "expenses" | "home-delivery";
+// Stock has its own page (admin-stock-reports.tsx).
+type ReportKind = "sales" | "expenses" | "home-delivery";
 type ReportResponse = {
   report: string;
   rows: Array<Record<string, string | number | null>>;
@@ -16,8 +17,7 @@ type ReportResponse = {
   recognition?: string;
 };
 
-const reportTabs: Array<{ id: ReportKind; label: string; detail: string; icon: typeof Boxes }> = [
-  { id: "stock", label: "Stock", detail: "Medicine and manufacturer availability", icon: Boxes },
+const reportTabs: Array<{ id: ReportKind; label: string; detail: string; icon: typeof Truck }> = [
   { id: "sales", label: "Sales", detail: "Online, offline, returns and net", icon: ReceiptIndianRupee },
   { id: "expenses", label: "Expenses", detail: "Date, head and store spending", icon: Landmark },
   { id: "home-delivery", label: "Home delivery", detail: "Method, rider, fees and SLA", icon: Truck },
@@ -47,13 +47,12 @@ function columnValue(row: Record<string, string | number | null>, key: string) {
 }
 
 const columns: Record<ReportKind, Array<[string, string]>> = {
-  stock: [["medicineName", "Medicine"], ["manufacturerName", "Manufacturer"], ["medicineCount", "Medicines"], ["storeCount", "Stores"], ["physicalQuantity", "Physical"], ["reservedQuantity", "Reserved"], ["availableQuantity", "Available"], ["quarantinedQuantity", "Quarantined"], ["retailValuePaise", "Retail value"], ["nearestExpiry", "Nearest expiry"]],
   sales: [["activityDate", "Date"], ["channel", "Channel"], ["medicineName", "Medicine"], ["manufacturerName", "Manufacturer"], ["transactions", "Sales"], ["soldQuantity", "Sold qty"], ["returnedQuantity", "Returned qty"], ["grossSalesPaise", "Gross"], ["returnedPaise", "Returns"], ["netSalesPaise", "Net"]],
   expenses: [["label", "Group"], ["expenseDate", "Date"], ["expenseHead", "Head"], ["businessName", "Store"], ["purpose", "Purpose"], ["paymentMode", "Payment"], ["entryCount", "Entries"], ["amountPaise", "Amount"]],
   "home-delivery": [["orderNumber", "Order"], ["businessName", "Store"], ["deliveryMethod", "Method"], ["deliveryStatus", "Status"], ["riderName", "Rider"], ["paymentMethod", "Payment"], ["deliveryFeePaise", "Fee"], ["estimatedDistanceKm", "Distance estimate"], ["elapsedMinutes", "Elapsed"], ["slaStatus", "SLA"]],
 };
 
-export function AdminOperationalReports({ initialReport = "stock", initialStatus = "all", initialQuery = "" }: { initialReport?: ReportKind; initialStatus?: string; initialQuery?: string }) {
+export function AdminOperationalReports({ initialReport = "sales", initialQuery = "" }: { initialReport?: ReportKind; initialQuery?: string }) {
   const [initialDates] = useState(() => defaultReportDateRange());
   const [report, setReport] = useState<ReportKind>(initialReport);
   const [data, setData] = useState<ReportResponse | null>(null);
@@ -61,9 +60,9 @@ export function AdminOperationalReports({ initialReport = "stock", initialStatus
   const [query, setQuery] = useState(initialQuery);
   const [dateFrom, setDateFrom] = useState(initialDates.dateFrom);
   const [dateTo, setDateTo] = useState(initialDates.dateTo);
-  const [groupBy, setGroupBy] = useState(initialReport === "stock" || initialReport === "sales" ? "medicine" : "date");
+  const [groupBy, setGroupBy] = useState(initialReport === "sales" ? "medicine" : "date");
   const [channel, setChannel] = useState("all");
-  const [status, setStatus] = useState(initialStatus);
+  const [status, setStatus] = useState("all");
   const [secondaryFilter, setSecondaryFilter] = useState("all");
   const [vendorId, setVendorId] = useState("");
   const [rider, setRider] = useState("all");
@@ -80,7 +79,7 @@ export function AdminOperationalReports({ initialReport = "stock", initialStatus
 
   const selectReport = (next: ReportKind) => {
     setReport(next); setPage(1); setData(null); setError("");
-    setGroupBy(next === "expenses" ? "date" : next === "stock" || next === "sales" ? "medicine" : "date");
+    setGroupBy(next === "sales" ? "medicine" : "date");
     setChannel("all"); setStatus("all"); setSecondaryFilter("all");
     setRider("all"); setSla("all"); setMinDistanceKm(""); setMaxDistanceKm(""); setMinFeeRupees(""); setMaxFeeRupees("");
   };
@@ -88,9 +87,8 @@ export function AdminOperationalReports({ initialReport = "stock", initialStatus
   const parameters = useMemo(() => {
     const next = new URLSearchParams({ q: query, page: String(page), pageSize: "25" });
     if (vendorId) next.set("vendorId", vendorId);
-    if (report !== "stock") { next.set("dateFrom", dateFrom); next.set("dateTo", dateTo); }
-    if (["stock", "sales", "expenses"].includes(report)) next.set("groupBy", groupBy);
-    if (report === "stock") next.set("stockState", status);
+    next.set("dateFrom", dateFrom); next.set("dateTo", dateTo);
+    if (report !== "home-delivery") next.set("groupBy", groupBy);
     if (report === "sales") next.set("channel", channel);
     if (report === "expenses") { next.set("scope", status); next.set("payment", secondaryFilter); }
     if (report === "home-delivery") {
@@ -142,19 +140,19 @@ export function AdminOperationalReports({ initialReport = "stock", initialStatus
 
   return <div className={styles.stack}>
     <section className={styles.panel}>
-      <header className={styles.heading}><div><span>ADMINISTRATOR REPORTING</span><h2>Operational reports</h2><p>Live stock, sales, returns, expenses, and home-delivery performance. This surface does not represent a balance sheet.</p></div><div className={styles.actions}><button onClick={() => setRefresh((value) => value + 1)} type="button"><RefreshCw size={15}/> Refresh</button><button onClick={() => void exportCsv()} type="button"><Download size={15}/> Export current page</button></div></header>
+      <header className={styles.heading}><div><span>ADMINISTRATOR REPORTING</span><h2>Operational reports</h2><p>Live sales, returns, expenses, and home-delivery performance. This surface does not represent a balance sheet.</p></div><div className={styles.actions}><button onClick={() => setRefresh((value) => value + 1)} type="button"><RefreshCw size={15}/> Refresh</button><button onClick={() => void exportCsv()} type="button"><Download size={15}/> Export current page</button></div></header>
       {error && <div className={styles.error}><AlertTriangle size={16}/>{error}</div>}
       <nav className={styles.tabs}>{reportTabs.map(({ id, label, detail, icon: Icon }) => <button className={report === id ? styles.active : ""} key={id} onClick={() => selectReport(id)} type="button"><Icon size={17}/><span><strong>{label}</strong><small>{detail}</small></span></button>)}</nav>
       <div className={styles.filters}>
         <form onSubmit={search}><label><Search size={15}/><input onChange={(event) => setQueryInput(event.target.value)} placeholder="Medicine, manufacturer, store, rider or order" value={queryInput}/></label><button type="submit">Search</button></form>
         <label><span>Store ID</span><input min="1" onChange={(event) => setVendorId(event.target.value)} placeholder="All stores" type="number" value={vendorId}/></label>
-        {report !== "stock" && <><label><span>From</span><input onChange={(event) => setDateFrom(event.target.value)} type="date" value={dateFrom}/></label><label><span>To</span><input onChange={(event) => setDateTo(event.target.value)} type="date" value={dateTo}/></label></>}
-        {(report === "stock" || report === "sales") && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="medicine">Medicine</option>{report === "stock" ? <option value="manufacturer">Manufacturer</option> : <option value="date">Date</option>}</select></label>}
+        <label><span>From</span><input onChange={(event) => setDateFrom(event.target.value)} type="date" value={dateFrom}/></label><label><span>To</span><input onChange={(event) => setDateTo(event.target.value)} type="date" value={dateTo}/></label>
+        {report === "sales" && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="medicine">Medicine</option><option value="date">Date</option></select></label>}
         {report === "expenses" && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="date">Date</option><option value="head">Expense head</option><option value="store">Store</option><option value="entry">Entry</option></select></label>}
         {report === "sales" && <label><span>Channel</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All channels</option><option value="online">Online</option><option value="offline">Offline</option></select></label>}
         {report === "home-delivery" && <label><span>Method</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All methods</option><option value="pharmacy">Pharmacy delivery</option><option value="urmed">Medby delivery</option></select></label>}
-        <label><span>{report === "expenses" ? "Scope" : report === "stock" ? "Stock state" : "Status"}</span><select onChange={(event) => setStatus(event.target.value)} value={status}>
-          {report === "stock" ? <><option value="all">All stock</option><option value="available">Available</option><option value="low">Low</option><option value="zero">Zero</option><option value="reserved">Reserved</option><option value="quarantined">Quarantined</option><option value="expired">Expired</option></> : report === "expenses" ? <><option value="all">All expenses</option><option value="store">Store expenses</option><option value="platform">Platform / unallocated</option></> : <><option value="all">All statuses</option><option value="awaiting_confirmation">Awaiting confirmation</option><option value="pharmacist_review">Pharmacist review</option><option value="confirmed">Confirmed</option><option value="packed">Packed</option><option value="ready_for_pickup">Ready for pickup</option><option value="assigned">Assigned</option><option value="picked_up">Picked up</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></>}
+        <label><span>{report === "expenses" ? "Scope" : "Status"}</span><select onChange={(event) => setStatus(event.target.value)} value={status}>
+          {report === "expenses" ? <><option value="all">All expenses</option><option value="store">Store expenses</option><option value="platform">Platform / unallocated</option></> : <><option value="all">All statuses</option><option value="awaiting_confirmation">Awaiting confirmation</option><option value="pharmacist_review">Pharmacist review</option><option value="confirmed">Confirmed</option><option value="packed">Packed</option><option value="ready_for_pickup">Ready for pickup</option><option value="assigned">Assigned</option><option value="picked_up">Picked up</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></>}
         </select></label>
         {report === "expenses" && <label><span>Payment</span><select onChange={(event) => setSecondaryFilter(event.target.value)} value={secondaryFilter}><option value="all">All payments</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="card">Card</option><option value="other">Other</option></select></label>}
         {report === "home-delivery" && <>

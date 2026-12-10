@@ -56,3 +56,11 @@
 | D16 | The mockup shows Billed, Received and Outstanding. Should the system track them per store? | Not shown. Defining what a store is billed and owes needs an accounting decision and likely new records |
 | D17 | Is full store accounting wanted (chart of accounts, opening balances, reconciliation, balance sheet)? | Not built. Confirm the policy with an accountant first (roadmap P6-04) |
 | D18 | Should stores have a store code? | None exists; adding one needs a schema change |
+
+## Page 06
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D19 | Is a stock position "as of" a past date needed? | Not offered: only current stock is stored. It would need stock to be rebuilt from the stock ledger |
+| D20 | Should low stock be judged per medicine (total across batches) rather than per batch? | Per batch, as the pharmacy screens do |
+| N2 | The dashboard "Low Stock Alerts" count no longer includes empty batches, so it can be lower than before | Intended: it now matches pharmacy screens; empty stock shows as Out of Stock |

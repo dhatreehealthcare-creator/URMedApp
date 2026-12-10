@@ -6,8 +6,9 @@
 | 02 | Registrations | Implemented 11 December 2026; approved |
 | 03 | Product Categories | Implemented 11 December 2026; approved |
 | 04 | Registered Stores | Implemented 11 December 2026; approved |
-| 05 | Store Ledgers | Implemented 11 December 2026; awaiting owner review |
-| 06 onwards | Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 05 | Store Ledgers | Implemented 11 December 2026; approved |
+| 06 | Stock Reports | Implemented 11 December 2026; awaiting owner review |
+| 07 onwards | Sales Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -37,7 +38,8 @@
 | Store ledgers | Store Ledgers → Store Ledgers |
 | Expense entry | Store Ledgers → Expense entry |
 | COD custody, Razorpay settlements | Store Ledgers |
-| Operational reports | Stock Reports, Sales Reports, Expenses |
+| Stock report | Stock Reports |
+| Sales and expense reports | Sales Reports, Expenses |
 | Delivery dispatch, delivery report | Home Delivery |
 | Compliance readiness, reminders, email outbox | Settings → System & email |
 | Database status, recovered-data archive | Settings → Database & archive |
@@ -90,3 +92,15 @@
 | Selected store panel | Matches | balances by account, then recent transactions |
 | View Full Ledger | Matches | account filter, period, pages; running total when one account is chosen |
 | Sidebar | Matches, with sub-entries | Expense entry, COD custody, Razorpay settlements |
+
+## Page 06 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, Medicine-wise / Manufacturer-wise | Matches | |
+| Four summary cards | Matches, live figures | |
+| Store, search, Manufacturer, Stock Status, Reset, Export | Matches | no "As of Date": there is no stock history (D19) |
+| Medicine table | Matches | one row per medicine; several batches open underneath |
+| Manufacturer table | Not drawn in the mockup | medicines, stores, available and total units, low / near expiry / out of stock |
+| Distribution chart | Matches | share of available units: top four and "Others" |
+| Pagination | Matches | 25 per page |

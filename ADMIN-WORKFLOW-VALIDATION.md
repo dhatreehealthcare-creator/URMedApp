@@ -155,3 +155,34 @@ New read-only APIs, administrators only: `GET /api/admin/store-ledgers` and `GET
 ## Not built (would need accounting approval)
 
 Chart of accounts and account names, opening balances, period closing, reconciliation, trial balance, profit and loss, balance sheet, ledger export, manual journal entries.
+
+# Page 06 Stock Reports
+
+API: the existing `GET /api/admin/reports/stock`, extended (`manufacturer`, stock states `in`, `near`, `out`, `details=1`, `cards`). Administrators only. Read-only; no schema change.
+
+## Definitions (live inventory, active batches)
+
+| Item | Rule |
+|---|---|
+| Available quantity | quantity less reserved, for batches not quarantined, cold-chain safe and not expired |
+| Total Units in Stock | physical quantity (the dashboard figure); the card also says how many are available |
+| Total Medicines | different products with stock records, not batches |
+| Low stock | a batch with 0 < quantity − reserved ≤ its reorder level, as on the pharmacy Inventory screen. A medicine is low if any of its batches is |
+| Near expiry | a batch with stock expiring from today to three months ahead, as on pharmacy Stock Alerts |
+| Expired | stock in batches past their date. The database deactivates a batch entered already expired, so this is stock that expired while held |
+| Out of stock | nothing available |
+| In stock | something available and no low batch |
+
+Each condition is counted separately, so one medicine can be both low and near expiry; both badges show.
+
+## Manufacturer view
+
+A status filter first picks medicines; manufacturer figures are added up from exactly those medicines' batches. Totals therefore equal the medicine view for the same filters. Each batch is counted once.
+
+## Filters
+
+Store, manufacturer, search (medicine, manufacturer or store name) and status combine and carry across both views. The cards ignore the status filter.
+
+## Export
+
+CSV of the current view with the current filters, **all** matching rows. Above 10,000 rows it refuses and asks for narrower filters. Columns are unchanged from before; batch-level lines are not exported.

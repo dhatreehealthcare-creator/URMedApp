@@ -1898,6 +1898,19 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(oneAccount.payload.entries[0].runningPaise !== null, true);
     await expectStatus(api("/api/admin/store-ledgers", { token: context.tokens.vendor }), 403, "vendors cannot read admin ledgers");
 
+    // Stock report on D1: the screen's extra data loads, both views add up, and the export is complete.
+    const byMedicine = await expectStatus(api("/api/admin/reports/stock?details=1&pageSize=100", { token: context.tokens.admin }), 200, "stock by medicine");
+    const byMaker = await expectStatus(api("/api/admin/reports/stock?groupBy=manufacturer&details=1&pageSize=100", { token: context.tokens.admin }), 200, "stock by manufacturer");
+    assert.equal(byMaker.payload.summary.availableQuantity, byMedicine.payload.summary.availableQuantity);
+    assert.equal(byMaker.payload.summary.physicalQuantity, byMedicine.payload.summary.physicalQuantity);
+    assert.ok(byMedicine.payload.rows.some((row) => row.batches.length && row.batches[0].batchNumber));
+    assert.ok(byMedicine.payload.options.stores.length);
+    for (const state of ["low", "near", "out", "expired", "in"]) {
+      await expectStatus(api(`/api/admin/reports/stock?stockState=${state}&details=1`, { token: context.tokens.admin }), 200, `stock status ${state}`);
+    }
+    const wholeExport = await expectStatus(api("/api/admin/reports/stock?format=csv&pageSize=5", { token: context.tokens.admin }), 200, "complete stock export");
+    assert.equal(wholeExport.text.split(/\r\n/).length - 1, byMedicine.payload.pagination.total);
+
     // Product categories on D1: add, refuse a duplicate, deactivate, and check what a pharmacy can then pick.
     const categories = await expectStatus(api("/api/admin/product-categories", { token: context.tokens.admin }), 200, "product categories");
     assert.ok(categories.payload.categories.some((row) => row.name === "Tablet"));

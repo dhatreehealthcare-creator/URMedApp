@@ -7,8 +7,10 @@ export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
     const url = new URL(request.url);
-    const result = await withDomainDb((db) => loadAdminStockReport(db, url));
-    if (wantsCsv(url)) {
+    // A download holds every matching row, not just the page on screen.
+    const download = wantsCsv(url);
+    const result = await withDomainDb((db) => loadAdminStockReport(db, url, { exportAll: download }));
+    if (download) {
       return csvResponse("medby-stock-report.csv", [
         "Medicine", "Manufacturer", "Medicines", "Stores", "Batches", "Physical quantity",
         "Reserved quantity", "Available quantity", "Quarantined quantity", "Expired quantity",
