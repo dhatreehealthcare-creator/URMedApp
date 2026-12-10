@@ -36,8 +36,11 @@ test("the shared route gate mounts workspace content only after exact-role autho
   assert.match(gate, /role === "customer" && !authorized/);
   assert.match(gate, /<VendorSetup registrationMode/);
   assert.match(gate, /<AuthPanel role=\{role\} onProfileChange=\{updateProfile\}/);
-  assert.match(gate, /authorized && \(role === "delivery"/);
-  assert.match(gate, /<RequirementsPortal initialRole=\{role\}/);
+  // Signed-out visitors may browse as a customer guest; nobody else gets a workspace without authorization.
+  assert.match(gate, /const guestCustomer = role === "customer" && !sessionAuthorized;/);
+  assert.match(gate, /\(authorized \|\| guestCustomer\) && \(role === "delivery"/);
+  assert.match(gate, /guestMode=\{guestCustomer\}/);
+  assert.match(gate, /<RequirementsPortal\s[^>]*?initialRole=\{role\}/);
   assert.match(gate, /<DeliveryOperationsCenter \/>/);
 });
 
@@ -58,7 +61,11 @@ test("the production role switch and duplicate delivery login are removed", () =
   assert.match(home, /href="\/vendor"/);
   assert.match(home, /href="\/customer"/);
   assert.doesNotMatch(home, /setMode|AppMode|RequirementsPortal|DeliveryOperationsCenter/);
-  assert.doesNotMatch(portal, /role-switch|setRole|<AuthPanel/);
+  assert.doesNotMatch(portal, /role-switch|setRole/);
+  // The only sign-in form inside the portal is the customer guest's account tab; guests cannot open other private tabs.
+  assert.deepEqual(portal.match(/<AuthPanel[^>]*>/g), ['<AuthPanel onProfileChange={onProfileChange} role="customer" />']);
+  assert.match(portal, /if \(guestMode\) \{\s*return <div[^>]*><AuthPanel/);
+  assert.match(portal, /guestMode && customerSection !== "account" && customerSection !== "orders"/);
   assert.doesNotMatch(portal, /NEW CUSTOMER|CUSTOMER LOGIN/);
   assert.doesNotMatch(styles, /\.role-switch/);
   assert.doesNotMatch(delivery, /setTestAccessToken|clearTestAccessToken|Sign in as test rider/);

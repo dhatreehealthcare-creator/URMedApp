@@ -90,9 +90,13 @@ test("storefront controls build valid customer handoff URLs and wire homepage in
   const portal = read("../app/requirements-portal.tsx");
   const marketplace = read("../app/live-marketplace.tsx");
 
-  assert.match(home, /location-control[\s\S]*onClick=/);
+  assert.match(home, /onDeliveryClick=\{\(\) => setLocationOpen/);
+  assert.match(read("../app/site-header.tsx"), /onClick=\{onDeliveryClick\}/);
   assert.match(home, /selectMedicineSearch/);
-  assert.match(home, /storefrontAddToCartUrl\(product\.inventoryId\)/);
+  // Add to cart saves straight to the stored cart; incomplete offers are handed to the customer portal.
+  assert.match(home, /router\.push\(storefrontAddToCartUrl\(product\.inventoryId \?\? 0\)\)/);
+  assert.match(home, /addCustomerCartLine\(\s*loadStoredCustomerCart\(\)/);
+  assert.match(home, /saveStoredCustomerCart\(nextCart\)/);
   assert.match(portal, /parseCustomerPortalIntent/);
   assert.match(portal, /initialAddInventoryId/);
   assert.match(marketplace, /initialAddInventoryId/);

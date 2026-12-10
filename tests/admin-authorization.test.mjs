@@ -175,7 +175,10 @@ test("the admin workspace is login-gated and public profile creation cannot crea
   const profileRoute = readFileSync(new URL("../app/api/auth/profile/route.ts", import.meta.url), "utf8");
   assert.match(adminPage, /<ProtectedRoleRoute role="admin"/);
   assert.match(gate, /<AuthPanel role=\{role\} onProfileChange=\{updateProfile\}/);
-  assert.match(gate, /authorized && \(role === "delivery"/);
+  // Signed-out visitors may browse as a customer guest; nobody else gets a workspace without authorization.
+  assert.match(gate, /const guestCustomer = role === "customer" && !sessionAuthorized;/);
+  assert.match(gate, /\(authorized \|\| guestCustomer\) && \(role === "delivery"/);
+  assert.match(gate, /guestMode=\{guestCustomer\}/);
   assert.match(authPanel, /allowProfileCreation && !provisionedRole/);
   assert.match(authPanel, /useState<"register" \| "login">\(provisionedRole \? "login" : "register"\)/);
   assert.match(authPanel, /\{!provisionedRole && !config\?\.localTestAuth && <div className="auth-switch"/);

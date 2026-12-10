@@ -34,7 +34,10 @@ test("vendor verification mail targets the dedicated same-origin return route", 
   const panel = read("../app/auth-panel.tsx");
   assert.match(panel, /vendorVerificationReturnUrl\(window\.location\.origin\)/);
   assert.match(panel, /options: \{ emailRedirectTo/);
-  assert.equal(panel.match(/vendorVerificationReturnUrl\(window\.location\.origin\)/g)?.length, 2);
+  // Every place that builds a verification e-mail link (sign up, sign in before confirming, resend) uses the vendor route.
+  const redirects = panel.match(/const emailRedirectTo = role === "vendor"/g) ?? [];
+  assert.ok(redirects.length >= 2);
+  assert.equal(panel.match(/\? vendorVerificationReturnUrl\(window\.location\.origin\)/g)?.length, redirects.length);
 });
 
 test("dedicated registration status and verification-return pages are routed", () => {

@@ -22,3 +22,6 @@ They failed before this screen and check wording or markup of other pages that h
 - the production role switch and duplicate delivery login are removed
 - the shared route gate mounts workspace content only after exact-role authorization
 - vendor verification mail targets the dedicated same-origin return route
+
+## Update
+The 10 older tests were updated to match the current pages (all were outdated expectations; no application code changed). Full suite: 507 tests, 506 pass, 0 fail, 1 skip.

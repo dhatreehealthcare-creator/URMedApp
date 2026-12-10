@@ -283,7 +283,9 @@ test("Group 4 cart quantity validation, multi-pharmacy grouping, live stock reco
   const rxSource = readFileSync("app/prescription-center.tsx", "utf8");
   const ordersApi = readFileSync("app/api/orders/route.ts", "utf8");
   assert.match(homeSource, /serviceableOnly/);
-  assert.match(homeSource, /aria-label="Live cart"/);
+  // The cart now sits in the shared header; the home page feeds it the live count.
+  assert.match(homeSource, /<SiteHeader[\s\S]*?cartCount=\{cartCount\}/);
+  assert.match(readFileSync("app/site-header.tsx", "utf8"), /href="\/cart"[\s\S]*?\{cartCount\}/);
   assert.match(detailSource, /verifiedEmptyMessage/);
   assert.match(detailSource, /needsClinicalReview/);
   assert.match(cartSource, /reconcileCustomerCartWithOffers/);

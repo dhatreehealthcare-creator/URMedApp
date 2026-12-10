@@ -42,11 +42,11 @@ test("production customer marketplace uses multi-line pharmacy carts and live ch
   const marketplace = read("../app/live-marketplace.tsx");
   assert.match(marketplace, /groupCustomerCart\(cart\)/);
   assert.match(marketplace, /customerCartCheckoutItems\(checkoutGroup\)/);
-  assert.match(marketplace, /Pharmacy groups are checked out as separate orders/);
+  assert.match(marketplace, /Each pharmacy you order from is billed separately/);
   assert.match(marketplace, /setCart\(\(current\) => updateCustomerCartQuantity/);
   assert.match(marketplace, /current\.filter\(\(item\) => item\.inventoryId !== line\.inventoryId\)/);
   assert.match(marketplace, /prescriptionByVendor\[checkoutGroup\.vendorId\]/);
-  assert.match(marketplace, /Final FEFO batches, prices, GST, prescription eligibility, stock and delivery serviceability are validated by the server/);
+  assert.match(marketplace, /Price and stock are confirmed when you place the order/);
 });
 
 test("server keeps pharmacy, FEFO, current price, tax, Rx, address and serviceability authority", () => {

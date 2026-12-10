@@ -233,6 +233,9 @@ test("live ProductMaster exposes role-aware manufacturer governance through auth
   assert.match(manufacturerMaster, /authenticatedFetch/);
   assert.match(manufacturerMaster, /only an active administrator changes the global master/);
   assert.match(manufacturerMaster, /Merge duplicate manufacturer/);
-  assert.match(procurement, /submitted for administrator governance review/);
-  assert.doesNotMatch(procurement, /Add or update manufacturer/);
+  // Manufacturer requests moved out of procurement to the vendor Manufacturers screen, still approval-based.
+  assert.doesNotMatch(procurement, /Add or update manufacturer|api\/vendor\/manufacturers/);
+  const vendorScreen = read("../app/vendor-manufacturers-screen.tsx");
+  assert.match(vendorScreen, /authenticatedFetch\("\/api\/vendor\/manufacturers", \{ method: "POST"/);
+  assert.match(vendorScreen, /sent for administrator approval/);
 });
