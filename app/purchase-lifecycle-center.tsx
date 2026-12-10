@@ -126,7 +126,9 @@ export function PurchaseLifecycleCenter({
   refreshVersion = 0,
   branchId,
   onChanged,
+  initialSelectedId = null,
 }: {
+  initialSelectedId?: number | null;
   refreshVersion?: number;
   branchId?: number;
   onChanged?: () => void;
@@ -135,7 +137,7 @@ export function PurchaseLifecycleCenter({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [docTypeFilter, setDocTypeFilter] = useState("all");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialSelectedId);
   const [detail, setDetail] = useState<PurchaseDetail | null>(null);
   const [receiptInputs, setReceiptInputs] = useState<Record<number, { quantity: string; freeQuantity: string; batchNumber: string; expiryDate: string }>>({});
   const [receiveKeySeed, setReceiveKeySeed] = useState(() => crypto.randomUUID());

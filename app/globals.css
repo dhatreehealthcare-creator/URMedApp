@@ -3110,3 +3110,30 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 @media (max-width: 640px) { .pm-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; } .pm-filters .vo-btn.ghost { justify-self: stretch; } .pm-drawer { max-width: none; } }
 /* only the orders table stacks content in its first column */
 .pm-table td:first-child, .iv-table td:first-child { display: table-cell; }
+
+/* ===== Vendor purchase orders (po-) ===== */
+.po-info { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--mint); color: var(--teal-dark); font-size: 14px; }
+.po-info svg { flex: none; margin-top: 2px; }
+.po-branch { max-width: 360px; }
+.po-table th, .po-table td { padding: 12px 10px; }
+.po-table .vo-id { white-space: nowrap; }
+/* readable sizes for the existing capture and receiving panels */
+.po-embed { min-width: 0; }
+.po-embed .portal-panel { background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 4px 14px rgba(16,42,67,.04); }
+.po-embed .portal-panel-heading h2 { font-size: 19px; font-weight: 800; }
+.po-embed .portal-panel-heading p { font-size: 14px; }
+.po-embed .portal-field > span { font-size: 13px; font-weight: 700; }
+.po-embed input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .po-embed select { min-height: 42px; font-size: 14px; }
+.po-embed button { font-size: 13px; }
+.po-embed table th, .po-embed table td { font-size: 13px; }
+.po-embed small { font-size: 12px; }
+.po-table td:first-child { display: table-cell; }
+.po-table th, .po-table td { padding: 12px 8px; font-size: 13px; }
+.po-table th:first-child, .po-table td:first-child { padding-left: 12px; }
+.po-table td:nth-child(3), .po-table td:nth-child(4) { white-space: nowrap; }
+.po-table td strong, .po-table .vo-id { font-size: 13px; }
+
+.po-table th { letter-spacing: 0; font-size: 12px; padding: 12px 6px; }
+.po-table td { padding-left: 6px; padding-right: 6px; }
+.po-table .vo-pill { padding: 5px 10px; font-size: 12px; }
+.po-table .vo-id { white-space: normal; overflow-wrap: anywhere; max-width: 128px; display: inline-block; }
