@@ -33,5 +33,10 @@ test("purchase orders capture every column in the original requirement", () => {
 });
 
 test("dashboard and stock alerts count zero stock the same way", () => {
-  assert.match(read("../app/api/vendor/dashboard/route.ts"), /loadStockSummary\(db, scope, today\)\)\.zeroStockProducts/);
+  const metrics = read("../lib/vendor-dashboard-metrics.ts");
+  assert.match(metrics, /loadStockSummary\(db, stockScope, today\)/);
+  assert.match(metrics, /zeroStock: stockSummary\.zeroStockProducts/);
+  // Every other figure comes from the code of the screen it links to.
+  for (const shared of ["loadSalesOverview", "inventoryCountsSql", "buildUnifiedOrdersSql"]) assert.ok(metrics.includes(shared), shared);
+  assert.match(read("../app/api/vendor/dashboard/route.ts"), /loadDashboard\(db, scope, istDateString\(\), days\)/);
 });

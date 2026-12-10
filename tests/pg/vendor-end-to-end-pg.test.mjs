@@ -41,6 +41,7 @@ const vendorOrdersRoute = await route("vendor/orders/unified");
 const vendorOrderRoute = await route("vendor/orders/[id]");
 const reportsRoute = await route("vendor/reports/sales");
 const catalogRoute = await route("catalog");
+const prescriptionsRoute = await route("prescriptions");
 
 const BASE_URL = process.env.DATABASE_URL ?? "postgres://pocuser:pocpass@127.0.0.1:55432/pocdb";
 const SCRATCH = "urmed_vendor_e2e_test";
@@ -257,6 +258,35 @@ test("one pharmacy from registration to sales reports, on PostgreSQL", {
     const online = await ok(get(reportsRoute, `/api/vendor/reports/sales?view=online&${range}`), "online report");
     assert.equal(offline.summary.count, 1, JSON.stringify(offline.summary));
     assert.equal(online.summary.count, 1, JSON.stringify(online.summary));
+  });
+
+  await t.test("every dashboard figure equals the screen it links to", async () => {
+    const documentId = await addDocument("prescription");
+    await db.execute(
+      `INSERT INTO prescriptions (prescription_number, customer_profile_id, vendor_id, document_id, patient_name, patient_address, prescriber_name, prescriber_address, prescribed_on, status)
+       VALUES ('RX-E2E-1', 2, $1, $2, 'Customer One', 'Address', 'Doctor', 'Clinic', $3::date, 'uploaded')`,
+      [vendorId, documentId, day(0)],
+    );
+    // An unpaid online order is not a sale yet and must not be counted as revenue.
+    const inventory = await db.queryOne("SELECT id FROM pharmacy_inventory WHERE vendor_id = $1 AND batch_number = 'PARA-1'", [vendorId]);
+    await ok(post(ordersRoute, "/api/orders", { items: [{ inventoryId: Number(inventory.id), quantity: 95 }], customerAddressId: Number((await db.queryOne("SELECT id FROM customer_addresses WHERE profile_id = 2")).id), paymentMethod: "cod", deliveryMethod: "pickup", placeOfSupplyStateCode: "36" }, "customer"), "open order");
+
+    const { kpis, recentOrders } = await ok(get(dashboardRoute, "/api/vendor/dashboard"), "dashboard");
+    const stock = (await ok(get(inventoryRoute, "/api/vendor/inventory/list"), "inventory")).kpis;
+    assert.deepEqual([kpis.totalItems, kpis.inStockItems, kpis.lowStockAlerts, kpis.zeroStock, kpis.nearExpiry], [stock.total, stock.inStock, stock.low, stock.zero, stock.nearExpiry], "Inventory");
+    assert.equal(kpis.lowStockAlerts, 1, "reserved units count against low stock");
+    const alerts = await ok(get(alertsRoute, "/api/vendor/stock-alerts?view=zero"), "alerts");
+    assert.equal(kpis.zeroStock, alerts.summary.zeroStockProducts, "Stock Alerts");
+    const report = await ok(get(reportsRoute, `/api/vendor/reports/sales?view=overview&preset=custom&from=${day(0)}&to=${day(0)}`), "report");
+    assert.equal(kpis.todaysRevenuePaise, report.totals.totalPaise, "Sales Reports");
+    assert.ok(report.totals.offlinePaise > 0 && report.totals.onlinePaise > 0, "counter and online sales are both included");
+    const online = await ok(get(vendorOrdersRoute, `/api/vendor/orders/unified?type=online&from=${day(0)}&to=${day(0)}`), "orders");
+    assert.equal(kpis.todaysOrders, online.rows.filter((row) => row.kind === "online").length, "Orders");
+    assert.equal(kpis.todaysOrders, 2);
+    assert.deepEqual([...new Set(recentOrders.map((row) => row.orderType))].sort(), ["offline", "online"]);
+    const queue = await ok(get(prescriptionsRoute, "/api/prescriptions"), "prescriptions");
+    assert.equal(kpis.pendingReview, queue.summary.uploaded, "Prescriptions");
+    assert.equal(kpis.pendingReview, 1);
   });
 
   await t.test("10. another pharmacy sees none of it", async () => {

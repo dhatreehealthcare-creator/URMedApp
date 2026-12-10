@@ -44,3 +44,10 @@ Status: **Met** · **Met, differs** (works, but not exactly as written; see deci
 | Zero-stock reminder | Stock Alerts and popup | E2E 7 | **dashboard counted empty batches, now counts products like Stock Alerts** | Met |
 | Sales report offline | Reports | sales report PostgreSQL tests; E2E 9 | **Reports menu opened an old analytics page. Now opens this report.** | Met |
 | Sales report online | Reports | same | same | Met |
+
+## Reconciliation, 10 December 2026
+
+| Item | Result | Evidence |
+|---|---|---|
+| Dashboard out-of-stock, revenue, orders, prescriptions, low stock, recent orders | Fixed: same calculation as the linked screen | end-to-end test, "every dashboard figure equals the screen it links to" |
+| Registration order, administrator approval, per-batch prices | Unchanged, awaiting decisions D1–D3 | `VENDOR-FINAL-RECONCILIATION.md` |

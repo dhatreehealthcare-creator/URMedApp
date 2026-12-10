@@ -1,3 +1,9 @@
+# Vendor test results: final reconciliation, 10 December 2026
+
+Unit 541 passed, 0 failed, 1 skipped. PostgreSQL (27 files) 181 passed, 0 failed. API integration passed. Production build passed. The end-to-end test now also compares every dashboard figure with its screen.
+
+---
+
 # Vendor test results (end-to-end audit, 10 December 2026)
 
 | Suite | Result |

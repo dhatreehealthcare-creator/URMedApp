@@ -56,7 +56,8 @@ export function buildUnifiedOrdersSql(pg: boolean, vendorId: number, branchId: n
   const params: Array<string | number> = [];
   const ph = (value: string | number) => { params.push(value); return pg ? `$${params.length}` : "?"; };
   const like = pg ? "ILIKE" : "LIKE";
-  const day = (column: string) => (pg ? `(${column} AT TIME ZONE 'UTC')::date` : `date(${column})`);
+  // Date filters mean the Indian calendar day, like the sales reports and the dashboard.
+  const day = (column: string) => (pg ? `(${column} AT TIME ZONE 'Asia/Kolkata')::date` : `date(${column}, '+330 minutes')`);
   const dateCast = (value: string) => (pg ? `${ph(value)}::date` : ph(value));
 
   // Parameters are pushed in the same order as the SQL text (online branch first, then offline).

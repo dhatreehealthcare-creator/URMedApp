@@ -7,11 +7,10 @@ import { authenticatedFetch } from "./marketplace-client";
 import type { VendorNavKey } from "./vendor-portal-shell";
 
 type Kpis = {
-  todaysOrders: number; todaysRevenuePaise: number; inventoryItems: number; lowStockAlerts: number; expiredProducts: number;
-  totalOrders: number; pendingReview: number; approvedOrders: number; outForDelivery: number; totalSalesPaise: number;
-  totalProducts: number; nearExpiry: number; zeroStock: number; yesterdaysOrders?: number; yesterdaysRevenuePaise?: number;
+  todaysOrders: number; yesterdaysOrders: number; todaysRevenuePaise: number; yesterdaysRevenuePaise: number; pendingReview: number;
+  totalItems: number; inStockItems: number; lowStockAlerts: number; zeroStock: number; nearExpiry: number;
 };
-type RecentOrder = { id: number; orderNumber: string; customerName: string; itemPreview: string; totalPaise: number; orderStatus: string; prescriptionStatus: string; orderType?: string };
+type RecentOrder = { id: number; orderNumber: string; customerName: string; totalPaise: number; orderStatus: string; prescriptionStatus: string; orderType?: string };
 type ExpiryAlert = { id: number; productName: string; batchNumber: string; expiryDate: string; quantity: number };
 type Payload = {
   kpis: Kpis | null;
@@ -84,10 +83,11 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
   const start = new Date(); start.setDate(start.getDate() - (days - 1));
   const rangeLabel = `${start.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} – ${todayLabel}`;
 
-  const inStock = k ? Math.max(0, k.inventoryItems - k.lowStockAlerts) : 0;
-  const total = k?.totalProducts ?? 0;
+  // The same figures as the Inventory screen: stock batches, and products with nothing left to sell.
+  const total = k?.totalItems ?? 0;
   const pct = (n: number) => (total ? `${((n / total) * 100).toFixed(1)}%` : "0%");
-  const donut = [{ name: "In Stock", value: inStock, color: "#087F5B" }, { name: "Low Stock", value: k?.lowStockAlerts ?? 0, color: "#F5B301" }, { name: "Zero Stock", value: k?.zeroStock ?? 0, color: "#E5484D" }];
+  const soldOut = k ? Math.max(0, k.totalItems - k.inStockItems - k.lowStockAlerts) : 0;
+  const donut = [{ name: "In Stock", value: k?.inStockItems ?? 0, color: "#087F5B" }, { name: "Low Stock", value: k?.lowStockAlerts ?? 0, color: "#F5B301" }, { name: "Empty batches", value: soldOut, color: "#CBD5E1" }];
   const today = new Date(); today.setUTCHours(0, 0, 0, 0);
   const daysLeft = (iso: string) => Math.ceil((new Date(`${iso.slice(0, 10)}T00:00:00Z`).getTime() - today.getTime()) / 86400000);
 
@@ -95,7 +95,7 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
     { key: "orders", label: "Today's Orders", value: k.todaysOrders.toLocaleString("en-IN"), icon: <ShoppingBag size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysOrders, k.yesterdaysOrders)} />, to: "orders" },
     { key: "rx", label: "Pending Prescription Reviews", value: k.pendingReview.toLocaleString("en-IN"), icon: <ShieldCheck size={26} />, tone: "mint", foot: null, to: "prescriptions" },
     { key: "low", label: "Low Stock Items", value: k.lowStockAlerts.toLocaleString("en-IN"), icon: <AlertTriangle size={26} />, tone: "amber", foot: k.zeroStock ? <span className="vd-delta down">{k.zeroStock.toLocaleString("en-IN")} {k.zeroStock === 1 ? "product" : "products"} out of stock</span> : null, to: "inventory" },
-    { key: "rev", label: "Today's Revenue", value: inr(k.todaysRevenuePaise), icon: <IndianRupee size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysRevenuePaise, k.yesterdaysRevenuePaise)} />, to: "sales" },
+    { key: "rev", label: "Today's Revenue", value: inr(k.todaysRevenuePaise), icon: <IndianRupee size={26} />, tone: "green", foot: <Delta suffix="vs yesterday" value={change(k.todaysRevenuePaise, k.yesterdaysRevenuePaise)} />, to: "reports" },
   ] : [];
 
   return <div className="vd-wrap">
@@ -155,7 +155,8 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
             <div className="vd-donut"><ResponsiveContainer height={190} width={190}><PieChart>
               <Pie data={donut} dataKey="value" innerRadius={58} outerRadius={84} paddingAngle={1} startAngle={90} endAngle={-270} stroke="none">{donut.map((slice) => <Cell fill={slice.color} key={slice.name} />)}</Pie>
             </PieChart></ResponsiveContainer><div className="vd-donut-center"><strong>{total.toLocaleString("en-IN")}</strong><span>Total Items</span></div></div>
-            <ul className="vd-legend">{donut.map((slice) => <li key={slice.name}><i style={{ background: slice.color }} /><span>{slice.name}</span><b>{slice.value.toLocaleString("en-IN")} <em>({pct(slice.value)})</em></b></li>)}</ul>
+            <ul className="vd-legend">{donut.filter((slice) => slice.value > 0 || slice.name !== "Empty batches").map((slice) => <li key={slice.name}><i style={{ background: slice.color }} /><span>{slice.name}</span><b>{slice.value.toLocaleString("en-IN")} <em>({pct(slice.value)})</em></b></li>)}
+              <li><i style={{ background: "#E5484D" }} /><span>Zero Stock</span><b>{k.zeroStock.toLocaleString("en-IN")} <em>{k.zeroStock === 1 ? "product" : "products"}</em></b></li></ul>
           </div> : <div className="vd-state">No stock added yet. Use Update Inventory to add your first batch.</div>}
         </Section>
       </section>
@@ -167,7 +168,7 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
         <Section error={error} loading={loading && !data} onRetry={() => void load(days)}>
           {data && data.recentOrders.length ? <div className="vd-table-wrap"><table className="vd-table">
             <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Type</th><th>Status</th></tr></thead>
-            <tbody>{data.recentOrders.slice(0, 5).map((order) => <tr key={order.id} onClick={go("orders")}>
+            <tbody>{data.recentOrders.slice(0, 5).map((order) => <tr key={`${order.orderType}-${order.id}`} onClick={go("orders")}>
               <td data-label="Order ID">{order.orderNumber}</td><td data-label="Customer">{order.customerName || "Walk-in"}</td><td data-label="Amount">{inr(order.totalPaise)}</td>
               <td data-label="Type"><span className="vd-type">{orderTypeOf(order)}</span></td>
               <td data-label="Status"><span className={`vd-pill ${statusTone(order.orderStatus)}`}>{prettyStatus(order.orderStatus)}</span></td>
