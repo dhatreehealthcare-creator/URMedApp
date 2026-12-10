@@ -3149,3 +3149,19 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .sp-card-actions button + button { border-left: 1px solid var(--line); }
 @media (max-width: 640px) { .sp-filters { grid-template-columns: minmax(0, 1fr); } }
 .sp-phone { white-space: nowrap; }
+
+/* ===== Vendor manufacturers (mf-) ===== */
+.mf-card { padding-top: 18px; }
+.mf-search { max-width: 640px; margin-bottom: 18px; }
+.mf-table td:first-child { display: table-cell; color: #5b6f7c; width: 80px; }
+.mf-table th { letter-spacing: 0; }
+.mf-actions { display: inline-flex; align-items: center; }
+.mf-actions button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 0; background: transparent; color: var(--teal-dark); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; border-radius: 8px; }
+.mf-actions button:hover { background: var(--mint); }
+.mf-actions button + button { border-left: 1px solid var(--line); border-radius: 0 8px 8px 0; }
+.vo-cards .mf-actions button:first-child { padding-left: 0; }
+.mf-view { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; } .mf-view h3 { margin: 0; font-size: 22px; font-weight: 800; }
+.mf-icon { width: 60px; height: 60px; display: grid; place-items: center; border-radius: 14px; background: var(--mint); color: var(--teal); }
+.mf-requests { padding: 16px 20px; } .mf-requests h2 { margin: 0 0 8px; font-size: 16px; font-weight: 800; }
+.mf-requests ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mf-requests li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; } .mf-requests li > span:first-child { flex: 1; min-width: 200px; display: grid; } .mf-requests small { color: #9b1c1c; }
