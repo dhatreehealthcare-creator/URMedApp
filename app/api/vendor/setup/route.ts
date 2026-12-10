@@ -1,7 +1,7 @@
 import type { DbClient, DbQueryable } from "../../../../db/client";
 import { withDomainDb } from "../../../../db/runtime";
 import { appendAuditEvent, appendAuditEventInTransaction } from "../../../../lib/audit";
-import { errorResponse } from "../../../../lib/auth-server";
+import { errorResponse, requireLocalProfile } from "../../../../lib/auth-server";
 import { encryptSensitiveText } from "../../../../lib/encryption";
 import { requireVendorOnboardingAccess, requireVendorPermission, type VendorPermission } from "../../../../lib/vendor-access";
 import { requireIsoDate } from "../../../../lib/date-controls";
@@ -70,6 +70,22 @@ async function verifiedVendorDocument(
       `).bind(id, vendorId, purpose).first<{ id: number }>();
   if (!row) throw new Response("The uploaded document could not be verified for this pharmacy", { status: 400 });
   return row.id;
+}
+
+/**
+ * Bank details can be submitted by the owner while a submitted registration is
+ * waiting for review. They are saved as pending like any other bank change.
+ * Everyone else needs the usual approved-pharmacy permission.
+ */
+async function requireBankAccess(request: Request) {
+  const { profile } = await requireLocalProfile(request, ["vendor"], { allowIncompleteVendor: true });
+  if (profile.vendorAccessStatus !== "review_pending") return requireVendorPermission(request, "accounts.write", { profile });
+  const access = await requireVendorOnboardingAccess(request);
+  const suspended = await withDomainDb(async (conn) => (isPgQueryable(conn)
+    ? conn.queryOne("SELECT 1 AS found FROM vendors WHERE id = $1 AND suspended_at IS NOT NULL", [access.vendorId])
+    : (conn as D1Database).prepare("SELECT 1 AS found FROM vendors WHERE id = ? AND suspended_at IS NOT NULL").bind(access.vendorId).first()));
+  if (suspended) throw new Response("This pharmacy is suspended. Contact support before changing bank details.", { status: 403 });
+  return access;
 }
 
 async function loadSetup(conn: D1Database | DbClient, vendorId: number) {
@@ -220,10 +236,9 @@ export async function POST(request: Request) {
     const action = text(body.action, 40);
     const access = ["registration", "registration_draft", "licence", "pharmacist"].includes(action)
       ? await requireVendorOnboardingAccess(request)
-      : await requireVendorPermission(
-        request,
-        action === "bank" ? "accounts.write" : action === "profile" ? "profile.manage" : "licence.manage" satisfies VendorPermission,
-      );
+      : action === "bank"
+        ? await requireBankAccess(request)
+        : await requireVendorPermission(request, action === "profile" ? "profile.manage" : "licence.manage" satisfies VendorPermission);
     const { profile, vendorId } = access;
     const requestId = request.headers.get("cf-ray") ?? "";
 

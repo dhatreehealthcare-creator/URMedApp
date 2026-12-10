@@ -50,7 +50,7 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
   const [error, setError] = useState<{ message: string; signIn: boolean } | null>(null);
   const [documentError, setDocumentError] = useState("");
   const [checkedAt, setCheckedAt] = useState("");
-  const [records, setRecords] = useState(false);
+  const [drawer, setDrawer] = useState<"compliance" | "bank" | null>(null);
   const request = useRef(0);
   const lastLoad = useRef(0);
 
@@ -108,10 +108,13 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
   const rows = data ? verificationRows(data) : [];
   const approved = data?.registration.nextAction === "operational";
   const incomplete = overall?.key === "incomplete";
+  // The owner can add bank details as soon as a verified registration is submitted.
+  const canEditBank = Boolean(data && !incomplete && overall?.key !== "suspended" && data.identity.emailVerified && data.identity.phoneVerified);
+  const openBank = onOpenBank ?? (canEditBank ? () => setDrawer("bank") : undefined);
 
   const action = (row: VerificationRow) => {
     if (row.documentId) return <button className="vrs-view" onClick={() => void view(row.documentId!)} type="button"><Eye aria-hidden="true" size={15} /> View<span className="vrs-sr"> {row.requirement} document</span></button>;
-    if (row.kind === "bank" && onOpenBank) return <button className="vrs-view" onClick={onOpenBank} type="button"><Eye aria-hidden="true" size={15} /> View<span className="vrs-sr"> bank details</span></button>;
+    if (row.kind === "bank" && openBank) return <button className="vrs-view" onClick={openBank} type="button"><Eye aria-hidden="true" size={15} /> View<span className="vrs-sr"> bank details</span></button>;
     return <span className="vrs-none">—</span>;
   };
 
@@ -163,7 +166,8 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
             {!data.identity.emailVerified && <Link className="vrs-button" href="/vendor/verification-pending">Resend email verification</Link>}
             {!embedded && (incomplete || !data.identity.phoneVerified) && <Link className="vrs-button" href="/vendor">Complete registration</Link>}
             {!embedded && approved && <Link className="vrs-button" href="/vendor">Go to Vendor Portal</Link>}
-            {!incomplete && overall.key !== "suspended" && <button className="vrs-button outline" onClick={() => setRecords(true)} type="button">Update licence or pharmacist</button>}
+            {!incomplete && overall.key !== "suspended" && <button className="vrs-button outline" onClick={() => setDrawer("compliance")} type="button">Update licence or pharmacist</button>}
+            {openBank && <button className="vrs-button outline" onClick={openBank} type="button">{data.bank ? "Update bank details" : "Add bank details"}</button>}
           </div>
         </section>
 
@@ -194,15 +198,15 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
             <td className="vrs-act">{action(row)}</td>
           </tr>)}</tbody>
         </table>}
-        {!data.bank && <p className="vrs-empty">{approved
-          ? <>No bank account added yet.{onOpenBank ? <> <button className="vrs-link" onClick={onOpenBank} type="button">Add bank details</button></> : <> Add it under Bank Details in the vendor portal.</>}</>
-          : "Bank details can be added once your pharmacy is approved."}</p>}
+        {!data.bank && <p className="vrs-empty">{openBank
+          ? <>No bank account added yet. <button className="vrs-link" onClick={openBank} type="button">Add bank details</button></>
+          : "Bank details can be added after your registration is submitted."}</p>}
       </section>
     </>}
 
-    {records && <div className="iv-backdrop"><aside aria-label="Licence and pharmacist records" aria-modal="true" className="iv-drawer ac-drawer" role="dialog">
-      <div className="iv-drawer-head"><span><FileCheck2 size={20} /></span><h2>Licence &amp; pharmacist</h2><button aria-label="Close" onClick={() => { setRecords(false); void load(); }} type="button"><X size={20} /></button></div>
-      <div className="iv-drawer-body"><VendorSetup section="compliance" /></div>
+    {drawer && <div className="iv-backdrop"><aside aria-label={drawer === "bank" ? "Bank details" : "Licence and pharmacist records"} aria-modal="true" className="iv-drawer ac-drawer" role="dialog">
+      <div className="iv-drawer-head"><span>{drawer === "bank" ? <Landmark size={20} /> : <FileCheck2 size={20} />}</span><h2>{drawer === "bank" ? "Bank details" : "Licence & pharmacist"}</h2><button aria-label="Close" onClick={() => { setDrawer(null); void load(); }} type="button"><X size={20} /></button></div>
+      <div className="iv-drawer-body"><VendorSetup section={drawer} /></div>
     </aside></div>}
   </div>;
 

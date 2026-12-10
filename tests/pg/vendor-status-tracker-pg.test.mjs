@@ -18,6 +18,7 @@ registerHooks({
 });
 
 const { createPgPool, createPgPoolDbClient } = await import("../../db/index.ts");
+const setupRoute = await import("../../app/api/vendor/setup/route.ts");
 const statusRoute = await import("../../app/api/vendor/registration/status/route.ts");
 const documentRoute = await import("../../app/api/documents/[id]/route.ts");
 const adminRoute = await import("../../app/api/admin/vendor-compliance/route.ts");
@@ -85,7 +86,8 @@ test("Screen 14 registration status on an isolated PostgreSQL database", {
   process.env.URMED_USE_POSTGRES = "1";
   process.env.DATABASE_URL = connectionString;
   delete process.env.URMED_PG_DATABASE_URL;
-  globalThis.__URMED_RUNTIME__ = { APP_STAGE: "testing", SUPABASE_URL, SUPABASE_ANON_KEY: "test-anon-key" };
+  process.env.DATA_ENCRYPTION_KEY = "test-only-encryption-key-0123456789";
+  globalThis.__URMED_RUNTIME__ = { APP_STAGE: "testing", SUPABASE_URL, SUPABASE_ANON_KEY: "test-anon-key", DATA_ENCRYPTION_KEY: process.env.DATA_ENCRYPTION_KEY };
   const users = { a: ["auth-a", "a@urmed.test", "+919000000001"], b: ["auth-b", "b@urmed.test", "+919000000002"] };
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith(`${SUPABASE_URL}/auth/v1/user`)) {
@@ -134,6 +136,32 @@ test("Screen 14 registration status on an isolated PostgreSQL database", {
     const response = await adminRoute.POST(new Request("https://urmed.test/api/admin/vendor-compliance", { method: "POST", headers: auth("a"), body: JSON.stringify({ entity: "licence", id: 100, decision: "verified" }) }));
     assert.equal(response.status, 403);
     assert.equal((await status()).body.licences[0].verificationStatus, "pending");
+  });
+
+  const post = (body, token) => setupRoute.POST(new Request("https://urmed.test/api/vendor/setup", { method: "POST", headers: auth(token), body: JSON.stringify(body) }));
+  // Made-up test value only.
+  const bankBody = { action: "bank", bankName: "Test Bank", accountName: "Owner B", accountNumber: "500100200300400", ifscCode: "HDFC0001234" };
+
+  await t.test("a pharmacy waiting for approval can add its own bank account, which stays pending", async () => {
+    const response = await post({ ...bankBody, vendorId: 10, verificationStatus: "verified" }, "b");
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.ok(!(await response.text()).includes(bankBody.accountNumber));
+    const { body } = await status("b");
+    assert.deepEqual([body.bank.accountLast4, body.bank.verificationStatus], ["0400", "pending"]);
+    assert.equal((await status("a")).body.bank.accountLast4, "4321", "the other pharmacy is untouched");
+    assert.equal(await isVendorOperational(db, 11), false, "bank details grant nothing");
+    assert.equal((await post(bankBody, "")).status, 401);
+    // Other approved-pharmacy actions stay closed.
+    assert.equal((await post({ action: "profile", businessName: "X" }, "b")).status, 403);
+  });
+
+  await t.test("drafts and suspended applicants cannot add bank details", async () => {
+    await db.execute("UPDATE vendors SET registration_status = 'draft' WHERE id = 11");
+    assert.equal((await post(bankBody, "b")).status, 403);
+    await db.execute("UPDATE vendors SET registration_status = 'submitted', suspended_at = NOW() WHERE id = 11");
+    assert.equal((await post(bankBody, "b")).status, 403);
+    await db.execute("UPDATE vendors SET suspended_at = NULL WHERE id = 11");
+    assert.equal(Number((await db.queryOne("SELECT COUNT(*)::int AS c FROM vendor_bank_accounts WHERE vendor_id = 11")).c), 1);
   });
 
   await t.test("a rejected licence appears with the administrator's remark", async () => {

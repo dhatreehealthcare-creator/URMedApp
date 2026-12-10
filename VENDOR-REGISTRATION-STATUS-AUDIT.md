@@ -15,5 +15,5 @@
 
 - Approval is set by the licence and pharmacist reviews (`lib/vendor-compliance-review.ts`). A verified pharmacist is mandatory, so it has its own checklist line.
 - Bank verification is **not** required for approval or operation.
-- Bank details can only be saved by an operational pharmacy (`/api/vendor/setup` requires operational access for the bank action).
+- Bank details can be saved by an operational pharmacy, or by the owner while a submitted registration awaits review.
 - There is no GST certificate upload, so there is no GST row.

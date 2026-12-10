@@ -3816,3 +3816,4 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
   .vrs-step-text { align-items: center; }
   .vrs-step-text b { max-width: none; font-size: 14px; }
 }
+.ac-drawer .portal-secondary { min-height: 44px; font-size: 14px; }
