@@ -101,3 +101,5 @@ Commit `16bdb67`, version `0e42d306-bbf5-427e-ad40-9358f01ee59b`. 2 stores: 1 ac
 ## Street map added (owner decision), 11 December 2026
 
 Unit 567 passed, 1 skipped; stores PostgreSQL 7 checks; integration, TypeScript, lint (0 errors) and build passed. Headless Chrome with sample data at 1672 to 360 px: no overflow; markers, list/marker selection, zoom, fit-all, search and view switching worked; no tiles requested on narrow screens until the map was opened; tile requests carried only tile numbers and the site address.
+
+Staging (commit `7472b7b`, version `83d69902-a98a-4b14-9e00-d4708dffb2d2`): street tiles loaded around the one located store, its marker and popup worked, no tile error and no horizontal overflow.
