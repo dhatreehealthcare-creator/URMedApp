@@ -118,3 +118,7 @@ Staging (commit `7472b7b`, version `83d69902-a98a-4b14-9e00-d4708dffb2d2`): stre
 Headless Chrome with sample data: 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow on the directory or the full ledger. Selecting stores, a store with no entries, search, store and period filters, Reset, full ledger, account filter, View All, breadcrumb, Expense entry, empty and error states worked; no script errors.
 
 Found and fixed: after saving an expense or assigning a delivery rider, the form raised an error although the record was saved.
+
+## Staging, signed in as administrator (Page 05)
+
+Commit `b5a8a8b`, version `08b78ab1-ba9c-42cc-a283-0198c07d110a`. 2 stores, 1 with entries: 10 entries, debits and credits ₹71.80, matching a direct read of the database; account totals matched; cash on hand ran to ₹27.00 (the two test counter sales). The empty store, period filter (no entries from 11 December), full ledger and account filter worked, with no errors or horizontal overflow. Expense entry was not submitted on staging.
