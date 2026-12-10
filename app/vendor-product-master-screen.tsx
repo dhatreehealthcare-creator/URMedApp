@@ -221,9 +221,9 @@ function ViewDrawer({ product, stock, onClose, onEdit, onWithdrawn }: { product:
   </aside></div>;
 }
 
-export function VendorProductMasterScreen({ onOpenStockEntry, onOpenManufacturers }: { onOpenStockEntry: () => void; onOpenManufacturers: () => void }) {
+export function VendorProductMasterScreen({ onOpenStockEntry, onOpenManufacturers, initialSearch = "" }: { onOpenStockEntry: () => void; onOpenManufacturers: () => void; initialSearch?: string }) {
   const [tab, setTab] = useState<Tab>("products");
-  const [qInput, setQInput] = useState(""); const [q, setQ] = useState("");
+  const [qInput, setQInput] = useState(initialSearch); const [q, setQ] = useState(initialSearch);
   const [category, setCategory] = useState(""); const [manufacturer, setManufacturer] = useState(""); const [status, setStatus] = useState("all");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Data | null>(null);

@@ -148,7 +148,7 @@ async function listNotificationPreferencesQueryable(db: DbQueryable, profileId: 
        version,
        updated_at AS "updatedAt"
      FROM notification_preferences
-     WHERE profile_id = $1
+     WHERE profile_id = $1 AND category IN ('transactional','safety','reminder','marketing')
      ORDER BY CASE category WHEN 'transactional' THEN 1 WHEN 'safety' THEN 2 WHEN 'reminder' THEN 3 ELSE 4 END`,
     [profileId],
   );
@@ -166,7 +166,7 @@ export async function listNotificationPreferences(
   const result = await d1.prepare(`SELECT category,in_app_enabled AS inAppEnabled,
     email_enabled AS emailEnabled,sms_enabled AS smsEnabled,time_zone AS timeZone,
     version,updated_at AS updatedAt FROM notification_preferences
-    WHERE profile_id=? ORDER BY CASE category WHEN 'transactional' THEN 1 WHEN 'safety' THEN 2 WHEN 'reminder' THEN 3 ELSE 4 END`)
+    WHERE profile_id=? AND category IN ('transactional','safety','reminder','marketing') ORDER BY CASE category WHEN 'transactional' THEN 1 WHEN 'safety' THEN 2 WHEN 'reminder' THEN 3 ELSE 4 END`)
     .bind(profileId).all<Record<string, unknown>>();
   return mapPreferenceRows(result.results);
 }

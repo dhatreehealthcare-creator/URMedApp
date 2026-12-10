@@ -1,4 +1,5 @@
 import type { DbClient, DbTransaction } from "../db/client.ts";
+import { nearExpiryEnd } from "./expiry-window.ts";
 import { currentOperationalVendorPredicate } from "./operational-vendor.ts";
 
 export type VendorInventoryAlertsDb = D1Database | DbClient | DbTransaction;
@@ -23,13 +24,26 @@ export type VendorInventoryAlertResult = {
     stock: number;
     total: number;
   };
+  /** Stock alerts closed because their condition ended. */
+  resolved: number;
 };
 
 export type GenerateVendorInventoryAlertsInput = {
   db: VendorInventoryAlertsDb;
   processingDate: string;
   limit?: number;
+  /** Limits the run to one pharmacy (used by "Check now" on the Stock Alerts screen). */
+  vendorId?: number;
 };
+
+// A pharmacy can switch a reminder off; the choice is stored against its owner's profile.
+function reminderOn(category: "inventory_near_expiry" | "inventory_zero_stock", off: "FALSE" | "0") {
+  return `NOT EXISTS (SELECT 1 FROM notification_preferences preference
+    WHERE preference.profile_id = vendor.profile_id AND preference.category = '${category}' AND preference.in_app_enabled = ${off})`;
+}
+
+const RESTORED_REASON = "Stock is available again";
+const EMPTIED_REASON = "Stock has now reached zero";
 
 function isPgAlertsDb(db: VendorInventoryAlertsDb): db is DbClient | DbTransaction {
   return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
@@ -65,6 +79,9 @@ export async function generateVendorInventoryAlerts(
   const processingDate = normalizedProcessingDate(input.processingDate);
   const createdAt = `${processingDate}T00:00:00.000Z`;
   const limit = boundedLimit(input.limit);
+  const windowEnd = nearExpiryEnd(processingDate);
+  // An integer checked here, so it is safe inside the SQL text.
+  const onlyVendor = input.vendorId === undefined ? "" : `AND vendor.id = ${Math.trunc(Number(input.vendorId)) || 0}`;
 
   if (isPgAlertsDb(input.db)) {
     const operationalVendor = currentOperationalVendorPredicate("vendor", {
@@ -74,12 +91,37 @@ export async function generateVendorInventoryAlerts(
     return runInOptionalPgTransaction(input.db, async (tx) => {
       await tx.execute("SELECT pg_advisory_xact_lock($1, 0)", [VENDOR_ALERT_LOCK_NAMESPACE]);
 
+      // Close stock alerts whose condition has ended, so the next occurrence can alert again.
+      const resolvedRes = await tx.execute(
+        `
+          UPDATE notifications SET lifecycle_status = 'resolved', resolved_at = CURRENT_TIMESTAMP,
+            resolution_reason = CASE WHEN notifications.notification_type = 'inventory_zero_stock' THEN '${RESTORED_REASON}' ELSE '${EMPTIED_REASON}' END,
+            snoozed_until = NULL, lifecycle_version = lifecycle_version + 1, updated_at = CURRENT_TIMESTAMP
+          FROM (
+            SELECT inventory.vendor_id, inventory.product_id,
+              SUM(CASE WHEN inventory.active = TRUE AND inventory.quarantine_status = 'available'
+                AND inventory.cold_chain_status IN ('not_applicable', 'within_range')
+                AND inventory.expiry_date IS NOT NULL AND inventory.expiry_date >= $1::date
+                THEN GREATEST(0, inventory.quantity - inventory.reserved_quantity) ELSE 0 END) AS available
+            FROM pharmacy_inventory inventory JOIN vendors vendor ON vendor.id = inventory.vendor_id
+            WHERE TRUE ${onlyVendor}
+            GROUP BY inventory.vendor_id, inventory.product_id
+          ) stock
+          WHERE notifications.vendor_id = stock.vendor_id AND notifications.reference_id = stock.product_id
+            AND notifications.reference_type = '${VENDOR_ALERT_REFERENCE_TYPES.reorderProduct}'
+            AND notifications.lifecycle_status <> 'resolved'
+            AND ((notifications.notification_type = 'inventory_zero_stock' AND stock.available > 0)
+              OR (notifications.notification_type = 'inventory_low_stock' AND stock.available = 0))
+        `,
+        [processingDate],
+      );
+
       const nearExpiryRes = await tx.execute(
         `
           INSERT INTO notifications
             (profile_id, vendor_id, notification_type, severity, title, message, reference_type, reference_id, created_at)
           SELECT NULL, candidate.vendor_id, 'inventory_near_expiry', 'warning',
-            'Batch expires within 90 days',
+            'Batch expires within 3 months',
             candidate.product_name || ' batch ' || candidate.batch_number || ' expires on ' || candidate.expiry_date::text ||
               '. Review sell-through, transfer, or supplier return options.',
             '${VENDOR_ALERT_REFERENCE_TYPES.nearExpiryBatch}', candidate.inventory_id, $1::timestamptz
@@ -89,10 +131,12 @@ export async function generateVendorInventoryAlerts(
             FROM pharmacy_inventory inventory
             JOIN products product ON product.id = inventory.product_id
             JOIN vendors vendor ON vendor.id = inventory.vendor_id
-            WHERE inventory.active = TRUE AND product.active = TRUE AND ${operationalVendor}
+            WHERE inventory.active = TRUE AND product.active = TRUE AND ${operationalVendor} ${onlyVendor}
+              AND ${reminderOn("inventory_near_expiry", "FALSE")}
+              AND inventory.quantity > 0
               AND inventory.expiry_date IS NOT NULL
               AND inventory.expiry_date >= $2::date
-              AND inventory.expiry_date <= ($2::date + 90)
+              AND inventory.expiry_date <= $4::date
               AND NOT EXISTS (
                 SELECT 1 FROM notifications existing
                 WHERE existing.vendor_id = inventory.vendor_id
@@ -106,7 +150,7 @@ export async function generateVendorInventoryAlerts(
           ) candidate
           ON CONFLICT DO NOTHING
         `,
-        [createdAt, processingDate, limit],
+        [createdAt, processingDate, limit, windowEnd],
       );
 
       const stockRes = await tx.execute(
@@ -138,10 +182,12 @@ export async function generateVendorInventoryAlerts(
               FROM pharmacy_inventory inventory
               JOIN products product ON product.id = inventory.product_id
               JOIN vendors vendor ON vendor.id = inventory.vendor_id
-              WHERE product.active = TRUE AND ${operationalVendor}
+              WHERE product.active = TRUE AND ${operationalVendor} ${onlyVendor}
               GROUP BY inventory.vendor_id, inventory.product_id, product.name
             ) agg
+            JOIN vendors vendor ON vendor.id = agg.vendor_id
             WHERE agg.available_quantity <= agg.reorder_level
+              AND (agg.available_quantity > 0 OR ${reminderOn("inventory_zero_stock", "FALSE")})
               AND NOT EXISTS (
                 SELECT 1 FROM notifications existing
                 WHERE existing.vendor_id = agg.vendor_id
@@ -164,16 +210,29 @@ export async function generateVendorInventoryAlerts(
       return {
         processingDate,
         generated: { nearExpiry, stock, total: nearExpiry + stock },
+        resolved: resolvedRes.rowCount,
       };
     });
   }
 
   const operationalVendor = currentOperationalVendorPredicate("vendor", processingDate);
   const d1 = input.db as D1Database;
+  const available = `COALESCE((SELECT SUM(CASE WHEN i.active=1 AND i.quarantine_status='available'
+      AND i.cold_chain_status IN ('not_applicable','within_range') AND i.expiry_date IS NOT NULL AND date(i.expiry_date)>=date(?)
+      AND i.quantity>i.reserved_quantity THEN i.quantity-i.reserved_quantity ELSE 0 END)
+    FROM pharmacy_inventory i WHERE i.vendor_id=notifications.vendor_id AND i.product_id=notifications.reference_id),0)`;
   const results = await d1.batch([
+    d1.prepare(`UPDATE notifications SET lifecycle_status='resolved',resolved_at=CURRENT_TIMESTAMP,
+        resolution_reason=CASE WHEN notification_type='inventory_zero_stock' THEN '${RESTORED_REASON}' ELSE '${EMPTIED_REASON}' END,
+        snoozed_until=NULL,lifecycle_version=lifecycle_version+1,updated_at=CURRENT_TIMESTAMP
+      WHERE reference_type='${VENDOR_ALERT_REFERENCE_TYPES.reorderProduct}' AND lifecycle_status<>'resolved'
+        ${input.vendorId === undefined ? "" : `AND vendor_id=${Math.trunc(Number(input.vendorId)) || 0}`}
+        AND ((notification_type='inventory_zero_stock' AND ${available}>0)
+          OR (notification_type='inventory_low_stock' AND ${available}=0))`)
+      .bind(processingDate, processingDate),
     d1.prepare(`INSERT OR IGNORE INTO notifications
       (profile_id,vendor_id,notification_type,severity,title,message,reference_type,reference_id,created_at)
-      SELECT NULL,candidate.vendor_id,'inventory_near_expiry','warning','Batch expires within 90 days',
+      SELECT NULL,candidate.vendor_id,'inventory_near_expiry','warning','Batch expires within 3 months',
         candidate.product_name||' batch '||candidate.batch_number||' expires on '||candidate.expiry_date||
           '. Review sell-through, transfer, or supplier return options.',
         '${VENDOR_ALERT_REFERENCE_TYPES.nearExpiryBatch}',candidate.inventory_id,?
@@ -183,10 +242,12 @@ export async function generateVendorInventoryAlerts(
         FROM pharmacy_inventory inventory
         JOIN products product ON product.id=inventory.product_id
         JOIN vendors vendor ON vendor.id=inventory.vendor_id
-        WHERE inventory.active=1 AND product.active=1 AND ${operationalVendor}
+        WHERE inventory.active=1 AND product.active=1 AND ${operationalVendor} ${onlyVendor}
+          AND ${reminderOn("inventory_near_expiry", "0")}
+          AND inventory.quantity>0
           AND inventory.expiry_date IS NOT NULL
           AND date(inventory.expiry_date)>=date(?)
-          AND date(inventory.expiry_date)<=date(?,'+90 day')
+          AND date(inventory.expiry_date)<=date(?)
           AND NOT EXISTS (
             SELECT 1 FROM notifications existing
             WHERE existing.vendor_id=inventory.vendor_id
@@ -198,7 +259,7 @@ export async function generateVendorInventoryAlerts(
         ORDER BY date(inventory.expiry_date),inventory.vendor_id,inventory.id
         LIMIT ?
       ) candidate`)
-      .bind(createdAt, processingDate, processingDate, limit),
+      .bind(createdAt, processingDate, windowEnd, limit),
     d1.prepare(`INSERT OR IGNORE INTO notifications
       (profile_id,vendor_id,notification_type,severity,title,message,reference_type,reference_id,created_at)
       SELECT NULL,candidate.vendor_id,
@@ -225,9 +286,10 @@ export async function generateVendorInventoryAlerts(
         FROM pharmacy_inventory inventory
         JOIN products product ON product.id=inventory.product_id
         JOIN vendors vendor ON vendor.id=inventory.vendor_id
-        WHERE product.active=1 AND ${operationalVendor}
+        WHERE product.active=1 AND ${operationalVendor} ${onlyVendor}
         GROUP BY inventory.vendor_id,inventory.product_id,product.name
         HAVING available_quantity<=reorder_level
+          AND (available_quantity>0 OR ${reminderOn("inventory_zero_stock", "0")})
           AND NOT EXISTS (
             SELECT 1 FROM notifications existing
             WHERE existing.vendor_id=inventory.vendor_id
@@ -243,10 +305,11 @@ export async function generateVendorInventoryAlerts(
       .bind(createdAt, processingDate, limit),
   ]);
 
-  const nearExpiry = Number(results[0]?.meta.changes ?? 0);
-  const stock = Number(results[1]?.meta.changes ?? 0);
+  const nearExpiry = Number(results[1]?.meta.changes ?? 0);
+  const stock = Number(results[2]?.meta.changes ?? 0);
   return {
     processingDate,
     generated: { nearExpiry, stock, total: nearExpiry + stock },
+    resolved: Number(results[0]?.meta.changes ?? 0),
   };
 }

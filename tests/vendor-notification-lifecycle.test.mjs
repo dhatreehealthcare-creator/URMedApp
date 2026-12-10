@@ -84,6 +84,9 @@ function fixture(t) {
       (100,1,10,'BATCH-100','2026-11-01',2,0,5,'available','not_applicable',1),
       (200,2,10,'BATCH-200','2026-11-01',2,0,5,'available','not_applicable',1);
     INSERT INTO account_profiles VALUES (11),(22);
+    CREATE TABLE notification_preferences (profile_id INTEGER,category TEXT,in_app_enabled INTEGER);
+    ALTER TABLE vendors ADD COLUMN profile_id INTEGER;
+    UPDATE vendors SET profile_id=id*11;
   `);
   t.after(() => sqlite.close());
   return { sqlite, db: new Database(sqlite) };

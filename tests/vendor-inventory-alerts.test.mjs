@@ -63,7 +63,9 @@ function fixture(t) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,profile_id INTEGER,vendor_id INTEGER,
       notification_type TEXT NOT NULL,severity TEXT NOT NULL,title TEXT NOT NULL,message TEXT NOT NULL,
       reference_type TEXT NOT NULL,reference_id INTEGER,read_at TEXT,
-      lifecycle_status TEXT DEFAULT 'unread' NOT NULL,created_at TEXT NOT NULL
+      lifecycle_status TEXT DEFAULT 'unread' NOT NULL,created_at TEXT NOT NULL,
+      resolved_at TEXT,resolution_reason TEXT DEFAULT '' NOT NULL,snoozed_until TEXT,
+      lifecycle_version INTEGER DEFAULT 0 NOT NULL,updated_at TEXT
     );
     INSERT INTO vendors VALUES
       (1,'submitted','approved','verified',NULL),
@@ -95,13 +97,16 @@ function fixture(t) {
       (113,1,11,'FULLY-RESERVED','2027-01-01',10,10,4,'available','not_applicable',1),
       (114,1,11,'INACTIVE-BATCH','2027-01-01',80,0,4,'available','not_applicable',0),
       (120,1,12,'HEALTHY','2027-01-01',20,2,5,'available','not_applicable',1),
-      (130,1,13,'EXP-90','2026-11-11',9,0,2,'available','not_applicable',1),
-      (131,1,13,'EXP-91','2026-11-12',9,0,2,'available','not_applicable',1),
+      (130,1,13,'EXP-EDGE','2026-11-13',9,0,2,'available','not_applicable',1),
+      (131,1,13,'EXP-PAST-EDGE','2026-11-14',9,0,2,'available','not_applicable',1),
       (132,2,13,'TENANT-TWO','2026-11-01',9,0,2,'available','not_applicable',1),
       (133,3,13,'TESTING-VENDOR','2026-11-01',9,0,2,'available','not_applicable',1),
       (134,4,13,'SUSPENDED-VENDOR','2026-11-01',9,0,2,'available','not_applicable',1),
       (135,5,13,'EXPIRED-LICENCE-VENDOR','2026-11-01',9,0,2,'available','not_applicable',1),
       (140,1,14,'INACTIVE-PRODUCT','2026-11-01',0,0,5,'available','not_applicable',1);
+    CREATE TABLE notification_preferences (profile_id INTEGER,category TEXT,in_app_enabled INTEGER);
+    ALTER TABLE vendors ADD COLUMN profile_id INTEGER;
+    UPDATE vendors SET profile_id=id*11;
   `);
   t.after(() => sqlite.close());
   return { sqlite, db: new Database(sqlite) };
@@ -109,7 +114,7 @@ function fixture(t) {
 
 const processingDate = "2026-08-13";
 
-test("near-expiry alerts are inclusive at 90 days, bounded, tenant-correct, and directly reference batches", async (t) => {
+test("near-expiry alerts are inclusive at three calendar months, bounded, tenant-correct, and directly reference batches", async (t) => {
   const { sqlite, db } = fixture(t);
   const result = await generateVendorInventoryAlerts({ db, processingDate });
   assert.equal(result.generated.nearExpiry, 2);
@@ -119,7 +124,7 @@ test("near-expiry alerts are inclusive at 90 days, bounded, tenant-correct, and 
   assert.deepEqual(alerts.map((row) => [row.vendorId, row.referenceId]), [[1, 130], [2, 132]]);
   assert.ok(alerts.every((row) => row.referenceType === VENDOR_ALERT_REFERENCE_TYPES.nearExpiryBatch));
   assert.ok(alerts.every((row) => row.createdAt === "2026-08-13T00:00:00.000Z"));
-  assert.match(alerts[0].message, /EXP-90.*2026-11-11/);
+  assert.match(alerts[0].message, /EXP-EDGE.*2026-11-13/);
 });
 
 test("stock alerts aggregate eligible available units by product and expose reorder references", async (t) => {

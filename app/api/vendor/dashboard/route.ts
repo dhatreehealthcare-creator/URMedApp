@@ -2,6 +2,8 @@ import { withPgClient } from "../../../../db/client";
 import { getD1 } from "../../../../db/d1";
 import { resolveDomainPgConnectionString } from "../../../../db/runtime";
 import { errorResponse } from "../../../../lib/auth-server";
+import { istDateString } from "../../../../lib/date-controls";
+import { nearExpiryEnd } from "../../../../lib/expiry-window";
 import { requireVendorPermission } from "../../../../lib/vendor-access";
 
 const privateResponseHeaders = { "Cache-Control": "private, no-store" };
@@ -46,6 +48,9 @@ export async function GET(request: Request) {
     const requestedDays = Number(new URL(request.url).searchParams.get("days") ?? 7);
     const days = ALLOWED_DAYS.includes(requestedDays) ? requestedDays : 7;
     const back = days - 1;
+    // Same three-month rule as Stock Alerts. Both are server-made YYYY-MM-DD strings.
+    const today = istDateString();
+    const nearEnd = nearExpiryEnd(today);
 
     if (pgUrl) {
       const payload = await withPgClient(pgUrl, async (pgDb) => {
@@ -72,8 +77,8 @@ export async function GET(request: Request) {
               (SELECT COUNT(*) FROM orders WHERE vendor_id = $1 AND order_type = 'online' AND delivery_status = 'out_for_delivery') AS "outForDelivery",
               (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = $1 AND order_status <> 'cancelled') AS "totalSalesPaise",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE) AS "totalProducts",
-              (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND expiry_date IS NOT NULL
-                AND expiry_date >= (NOW() AT TIME ZONE 'UTC')::date AND expiry_date < ((NOW() AT TIME ZONE 'UTC')::date + INTERVAL '90 days')) AS "nearExpiry",
+              (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity > 0 AND expiry_date IS NOT NULL
+                AND expiry_date >= '${today}'::date AND expiry_date <= '${nearEnd}'::date) AS "nearExpiry",
               (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = $1 AND active = TRUE AND quantity = 0) AS "zeroStock"`,
             [vendorId],
           ),
@@ -105,7 +110,7 @@ export async function GET(request: Request) {
             `SELECT i.id, p.name AS "productName", i.batch_number AS "batchNumber", i.expiry_date::text AS "expiryDate", i.quantity
             FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
             WHERE i.vendor_id = $1 AND i.active = TRUE AND i.quantity > 0 AND i.expiry_date IS NOT NULL
-              AND i.expiry_date >= (NOW() AT TIME ZONE 'UTC')::date AND i.expiry_date < ((NOW() AT TIME ZONE 'UTC')::date + INTERVAL '90 days')
+              AND i.expiry_date >= '${today}'::date AND i.expiry_date <= '${nearEnd}'::date
             ORDER BY i.expiry_date ASC, i.id ASC LIMIT 5`,
             [vendorId],
           ),
@@ -136,8 +141,8 @@ export async function GET(request: Request) {
           (SELECT COUNT(*) FROM orders WHERE vendor_id = ? AND order_type = 'online' AND delivery_status = 'out_for_delivery') AS outForDelivery,
           (SELECT COALESCE(SUM(total_paise), 0) FROM orders WHERE vendor_id = ? AND order_status <> 'cancelled') AS totalSalesPaise,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1) AS totalProducts,
-          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND expiry_date IS NOT NULL
-            AND date(expiry_date) >= date('now') AND date(expiry_date) < date('now', '+90 days')) AS nearExpiry,
+          (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity > 0 AND expiry_date IS NOT NULL
+            AND date(expiry_date) >= '${today}' AND date(expiry_date) <= '${nearEnd}') AS nearExpiry,
           (SELECT COUNT(*) FROM pharmacy_inventory WHERE vendor_id = ? AND active = 1 AND quantity = 0) AS zeroStock`,
       ).bind(vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId, vendorId).first<KpiRow>(),
       db.prepare(
@@ -172,7 +177,7 @@ export async function GET(request: Request) {
         `SELECT i.id, p.name AS productName, i.batch_number AS batchNumber, i.expiry_date AS expiryDate, i.quantity
         FROM pharmacy_inventory i JOIN products p ON p.id = i.product_id
         WHERE i.vendor_id = ? AND i.active = 1 AND i.quantity > 0 AND i.expiry_date IS NOT NULL
-          AND date(i.expiry_date) >= date('now') AND date(i.expiry_date) < date('now', '+90 days')
+          AND date(i.expiry_date) >= '${today}' AND date(i.expiry_date) <= '${nearEnd}'
         ORDER BY i.expiry_date ASC, i.id ASC LIMIT 5`,
       ).bind(vendorId).all<ExpiryAlertRow>(),
       db.prepare(`SELECT business_name AS businessName, address FROM vendors WHERE id = ?`).bind(vendorId).first<{ businessName: string; address: string }>(),
