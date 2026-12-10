@@ -25,3 +25,19 @@ received → accepted → packed → ready for pickup / out for delivery → del
 ## Security checks
 
 Another customer gets 404 for orders and prescription files, cannot cancel an order, cannot use another's address, and signed-out requests get 401. Pharmacy cost prices are not in public responses. No consent or prescription rule was loosened.
+
+## Staging verification (11 December 2026)
+
+Commit `f60119a`, version `810252a6-5bc8-4d23-9f70-b3b90ef14607`, https://staging.medby.in.
+
+| Check (signed out) | Result |
+|---|---|
+| 14 pages at 6 widths | no layout problem or script error |
+| Search "paracetamol", medicine details | results shown; no cost price exposed |
+| Add to cart → cart → checkout | item in cart; checkout asks to sign in |
+| My Purchases, Pill Reminders, My Addresses, Change Password links | each opens its section |
+| Old `?section=orders` / `prescriptions` links | redirect to cart / prescription status |
+| 7 private APIs without sign-in | all 401 |
+| Server log, 358 requests | 0 exceptions |
+
+Not checked on staging: anything that needs a customer sign-in (placing an order, uploading a prescription, reminders). Covered by the PostgreSQL journey test.
