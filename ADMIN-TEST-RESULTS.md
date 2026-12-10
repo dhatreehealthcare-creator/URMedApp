@@ -24,3 +24,7 @@ The dashboard failed on PostgreSQL because the product count opens its own trans
 ## Not tested
 
 Signed in as an administrator on staging. PostgreSQL is tested locally only.
+
+## Staging (11 December 2026)
+
+Commit `f1c7fdf`, version `fd9a0f5b-c9de-42ce-ad79-74fa9dbc6404`. `/admin`, `/`, `/vendor`, `/customer` load; `/api/admin/dashboard` refuses signed-out requests (401). The signed-in dashboard has **not** yet been checked there: it needs an administrator to sign in.
