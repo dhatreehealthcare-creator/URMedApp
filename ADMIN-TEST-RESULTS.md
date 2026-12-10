@@ -137,3 +137,9 @@ Commit `b5a8a8b`, version `08b78ab1-ba9c-42cc-a283-0198c07d110a`. 2 stores, 1 wi
 Headless Chrome with sample data: both views at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. Batch expand, combined filters, filters kept across views, export, Reset, pagination, empty and error states worked; no script errors.
 
 Found and fixed: the CSV export held only the current page (at most 100 rows); "low stock" counted empty batches; batch numbers were blank on PostgreSQL in the new detail view.
+
+## Staging, signed in as administrator (Page 06)
+
+Commit `f459b45`, version `417ec829-2a58-44bf-829c-38350e3728c9`. 6 medicines, 825 units (all available), 1 low, 1 near expiry, matching a direct read of the database (6 products, 11 active batches, 825 units, 1 low, 1 near expiry). Manufacturer view and chart totalled 825; the low filter, batch detail and the CSV export (6 of 6 rows) worked, with no errors or horizontal overflow.
+
+Note on demo data: "DEMO Cough Syrup 100ml" is filed under the Tablet category.
