@@ -93,3 +93,7 @@ Commit `50c3c88`, version `aebb6553-ca6f-4039-9b7a-471b76a5168e`. The eight stor
 Headless Chrome with sample data: list and map views at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. List-to-map and marker-to-list selection, zoom, search, filters (kept across views), Reset, More filters, pagination, details, the actions menu, empty and error states worked; no script errors and no requests to outside hosts.
 
 Found and fixed: a store with blank coordinates was plotted at 0,0.
+
+## Staging, signed in as administrator (Page 04)
+
+Commit `16bdb67`, version `0e42d306-bbf5-427e-ad40-9358f01ee59b`. 2 stores: 1 active, 1 inactive (registration not submitted, no coordinates, listed as "Map location unavailable"), 1 location. Cards, status filter, search, list and map views, marker popup and both stores' details worked, with no horizontal overflow. No map tiles were requested; the only outside hosts were the sign-in provider and Cloudflare analytics.
