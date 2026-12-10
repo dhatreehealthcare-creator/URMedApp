@@ -6,7 +6,7 @@
 |---|---|---|
 | C1 | Keep two sign-in screens? | `/customer` (register, sign in, phone OTP) and `/customer/login` |
 | C2 | The document asks for the OTP on the registration form. | Asked after email verification, as for vendors (owner decision D1 there); ordering is locked until it is done |
-| C3 | The public home page footer has an "Admin Login" link. Remove it? | Still there |
+| C3 | Decided 11 December 2026: remove the "Admin Login" link from the public footer | Removed. Administrators open `/admin` directly. |
 
 ## Blockers
 
