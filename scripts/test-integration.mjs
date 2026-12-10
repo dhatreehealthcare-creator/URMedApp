@@ -621,7 +621,7 @@ try {
           FROM notifications
           WHERE vendor_id=(SELECT vendor_id FROM notifications WHERE id=?)
             AND notification_type='inventory_near_expiry'
-            AND reference_type='inventory_batch' AND reference_id=900040`, context.vendorNotificationId),
+            AND reference_type='inventory_batch' AND reference_id=900042`, context.vendorNotificationId),
         vendorNotificationAuditActions: all(`SELECT action FROM audit_events
           WHERE entity_type='notification' AND entity_id=? ORDER BY id`, String(context.vendorNotificationId))
           .map((row) => row.action),

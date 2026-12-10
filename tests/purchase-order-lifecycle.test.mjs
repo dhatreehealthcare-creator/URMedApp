@@ -335,7 +335,7 @@ test("purchase lifecycle HTTP routes and UI preserve tenant auth and legacy imme
     readFile(new URL("../app/api/purchases/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/purchases/[id]/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/purchase-lifecycle.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/procurement-center.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/vendor-purchase-upload.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(collectionRoute, /requireVendorPermission\(request, "purchase\.write"\)/);
   assert.match(detailRoute, /requireVendorPermission\(request, "purchase\.write"\)/);

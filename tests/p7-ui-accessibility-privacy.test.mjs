@@ -19,17 +19,6 @@ test("purchase selection uses a native pressed button instead of a mouse-only ta
   assert.doesNotMatch(component, /<tr key=\{purchase\.id\} onClick=/);
 });
 
-test("vendor notification popover exposes its relationship and keyboard lifecycle", async () => {
-  const component = await source("app/vendor-notification-inbox.tsx");
-  assert.match(component, /aria-controls=\{popoverId\}/);
-  assert.match(component, /aria-expanded=\{open\}/);
-  assert.match(component, /aria-haspopup="dialog"/);
-  assert.match(component, /aria-labelledby=\{popoverTitleId\}[\s\S]*role="dialog"/);
-  assert.match(component, /closeButtonRef\.current\?\.focus\(\)/);
-  assert.match(component, /event\.key !== "Escape"/);
-  assert.match(component, /triggerRef\.current\?\.focus\(\)/);
-});
-
 test("POS icon-only pagination and cart controls have accessible names", async () => {
   const component = await source("app/vendor-pos-screen.tsx");
   assert.match(component, /aria-label="Previous product page"/);

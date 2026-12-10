@@ -546,6 +546,8 @@ export async function searchCatalogPaginated(
         p.legacy_id ASC
       `;
 
+    // Not every search mode refers to all three values, and PostgreSQL cannot
+    // type a bound value that is never used, so the count query names $1 and $2.
     const countParams = query ? [query, `${query}%`, `%${query}%`] : [];
     const params = query
       ? [query, `${query}%`, `%${query}%`, pinParam, pageSize, offset]
@@ -558,6 +560,7 @@ export async function searchCatalogPaginated(
       LEFT JOIN manufacturer_canonical_state manufacturer_state
         ON manufacturer_state.manufacturer_id = canonical_manufacturer.id AND manufacturer_state.status = 'active'
       WHERE p.active = TRUE AND ${whereQuery}
+        ${query ? "AND $1::text IS NOT NULL AND $2::text IS NOT NULL" : ""}
     `;
 
     const sqlText = `

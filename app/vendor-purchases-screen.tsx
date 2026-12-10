@@ -119,7 +119,7 @@ export function VendorPurchasesScreen({ onOpenSuppliers }: { onOpenSuppliers: ()
 
   if (view.name === "new") return <NewPurchase onBack={back} onCreated={() => setVersion((v) => v + 1)} onOpenSuppliers={onOpenSuppliers} />;
   if (view.name === "detail") return <div className="vo-wrap"><Crumbs current={view.number} onBack={back} /><div className="po-embed"><PurchaseLifecycleCenter initialSelectedId={view.id} onChanged={() => setVersion((v) => v + 1)} /></div></div>;
-  if (view.name === "classic") return <div className="vo-wrap"><Crumbs current="Manual entry and accounts" onBack={back} /><ProcurementCenter mode="purchase" /></div>;
+  if (view.name === "classic") return <div className="vo-wrap"><Crumbs current="Receiving and accounts" onBack={back} /><ProcurementCenter /></div>;
 
   const rows = data?.purchases ?? [];
   const pg = data?.pagination;
@@ -129,7 +129,7 @@ export function VendorPurchasesScreen({ onOpenSuppliers }: { onOpenSuppliers: ()
   return <div className="vo-wrap">
     <div className="vo-head"><div><h1>Purchase Orders</h1><p>Record supplier purchases and manage received stock.</p></div>
       <div className="vo-head-actions"><button className="od-btn primary iv-add" onClick={() => setView({ name: "new" })} type="button"><Plus size={18} /> New Purchase Order</button>
-        <button className="vo-btn" onClick={() => setView({ name: "classic" })} type="button"><FileText size={18} /> Manual entry &amp; accounts</button></div></div>
+        <button className="vo-btn" onClick={() => setView({ name: "classic" })} type="button"><FileText size={18} /> Receiving &amp; accounts</button></div></div>
 
     <section className="vo-card">
       <div className="vo-tabs" role="tablist">{TABS.map(([key, label, short]) => <button aria-selected={status === key} className={status === key ? "active" : ""} key={key} onClick={() => change(() => setStatus(key))} role="tab" type="button">

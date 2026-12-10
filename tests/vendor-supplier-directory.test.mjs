@@ -56,10 +56,12 @@ test("supplier list and detail routes authenticate and scope every read to the r
 });
 
 test("supplier UI preserves create/edit and adds live directory, balance, history, and ledger surfaces", () => {
-  const procurement = read("../app/procurement-center.tsx");
+  const screen = read("../app/vendor-suppliers-screen.tsx");
   const directory = read("../app/supplier-directory.tsx");
-  assert.match(procurement, /action: "supplier", id: editingSupplier\?\.id/);
-  assert.match(procurement, /<SupplierDirectory onEdit=\{setEditingSupplier\}/);
+  assert.match(screen, /action: "supplier"/);
+  assert.match(screen, /<SupplierDirectory onEdit=/);
+  // There is exactly one supplier form: the receiving screen no longer has its own.
+  assert.doesNotMatch(read("../app/procurement-center.tsx"), /action: "supplier"|\/api\/vendor\/masters/);
   assert.match(directory, /\/api\/vendor\/suppliers\?\$\{parameters\}/);
   assert.match(directory, /\/api\/vendor\/suppliers\/\$\{supplierId\}\?page=/);
   assert.match(directory, /Recorded payable/);

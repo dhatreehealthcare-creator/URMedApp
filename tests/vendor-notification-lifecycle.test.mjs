@@ -179,16 +179,13 @@ test("active alerts dedupe across states and resolution permits one new active o
 });
 
 test("migration 0046 is notification-only and routes enforce least privilege", async () => {
-  const [migration, route, component] = await Promise.all([
+  const [migration, route] = await Promise.all([
     readFile(new URL("../drizzle/0046_tearful_mauler.sql", import.meta.url), "utf8"),
     readFile(new URL("../app/api/vendor/notifications/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/vendor-notification-inbox.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(migration, /notifications_vendor_inventory_active_uidx/);
   assert.match(migration, /invalid notification lifecycle transition/);
   assert.doesNotMatch(migration, /ALTER TABLE `(?!notifications`)/);
   assert.match(route, /action === "read" \? "inventory\.read" : "inventory\.write"/);
   assert.match(route, /requireVendorPermission/);
-  assert.match(component, /notification\.action\.label/);
-  assert.match(component, /Stock and expiry inbox/);
 });

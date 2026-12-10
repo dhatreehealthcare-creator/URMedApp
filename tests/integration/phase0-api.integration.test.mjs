@@ -189,13 +189,13 @@ export async function runPhase0IntegrationSuite() {
     context.tokens.deliveryTwo = await login("delivery-two@urmed.test");
 
     const verificationReturnPage = await expectStatus(api("/vendor/verification-return?type=signup&token=must-not-render"), 200, "vendor verification return page");
-    assert.match(verificationReturnPage.text, /Checking(?: the)? verification return/i);
+    assert.match(verificationReturnPage.text, /Verifying your email/);
     assert.doesNotMatch(verificationReturnPage.text, /must-not-render/);
     const verificationProblemPage = await expectStatus(api("/vendor/verification-return?error=access_denied&error_description=must-not-render"), 200, "vendor verification problem page");
     assert.match(verificationProblemPage.text, /Verification needs attention/);
     assert.doesNotMatch(verificationProblemPage.text, /must-not-render/);
     const registrationStatusPage = await expectStatus(api("/vendor/registration/status"), 200, "vendor registration status page");
-    assert.match(registrationStatusPage.text, /Loading secured registration status/);
+    assert.match(registrationStatusPage.text, /Loading your registration status/);
     await expectStatus(api("/api/vendor/registration/status"), 401, "unauthenticated registration status API");
     await expectStatus(api("/api/orders"), 401, "unauthenticated order list");
     await expectStatus(api("/api/admin/operations", { token: context.tokens.customer }), 403, "customer admin access");
@@ -251,21 +251,21 @@ export async function runPhase0IntegrationSuite() {
     const target = ownerInbox.payload.notifications.find((notification) =>
       notification.notificationType === "inventory_near_expiry"
         && notification.referenceType === "inventory_batch"
-        && notification.referenceId === 900040);
+        && notification.referenceId === 900042);
     assert.ok(target, "the scheduled handler must create the primary vendor near-expiry alert");
     assert.equal(ownerInbox.payload.notifications.filter((notification) =>
       notification.notificationType === "inventory_near_expiry"
         && notification.referenceType === "inventory_batch"
-        && notification.referenceId === 900040).length, 1, "scheduled retries must keep one active occurrence");
-    assert.equal(ownerInbox.payload.notifications.some((notification) => notification.referenceId === 900041), false,
+        && notification.referenceId === 900042).length, 1, "scheduled retries must keep one active occurrence");
+    assert.equal(ownerInbox.payload.notifications.some((notification) => notification.referenceId === 900043), false,
       "the primary vendor inbox must not expose the other vendor fixture");
     context.vendorNotificationId = target.id;
 
     const otherVendorInbox = await expectStatus(api("/api/vendor/notifications?includeResolved=true&limit=100", {
       token: context.tokens.vendorOperationalTwo,
     }), 200, "other vendor notification inbox");
-    assert.ok(otherVendorInbox.payload.notifications.some((notification) => notification.referenceId === 900041));
-    assert.equal(otherVendorInbox.payload.notifications.some((notification) => notification.referenceId === 900040), false);
+    assert.ok(otherVendorInbox.payload.notifications.some((notification) => notification.referenceId === 900043));
+    assert.equal(otherVendorInbox.payload.notifications.some((notification) => notification.referenceId === 900042), false);
     await expectStatus(api("/api/vendor/notifications", {
       token: context.tokens.vendorOperationalTwo,
       json: { id: target.id, version: target.version, action: "read" },
@@ -351,7 +351,7 @@ export async function runPhase0IntegrationSuite() {
     const occurrences = withResolved.payload.notifications.filter((notification) =>
       notification.notificationType === "inventory_near_expiry"
         && notification.referenceType === "inventory_batch"
-        && notification.referenceId === 900040);
+        && notification.referenceId === 900042);
     assert.equal(occurrences.length, 2);
     assert.equal(occurrences.filter((notification) => notification.lifecycleStatus === "resolved").length, 1);
     const replacement = occurrences.find((notification) => notification.lifecycleStatus !== "resolved");
@@ -366,7 +366,7 @@ export async function runPhase0IntegrationSuite() {
     assert.equal(afterRepeatedReAlert.payload.notifications.filter((notification) =>
       notification.notificationType === "inventory_near_expiry"
         && notification.referenceType === "inventory_batch"
-        && notification.referenceId === 900040).length, 2);
+        && notification.referenceId === 900042).length, 2);
   });
 
   await scenario("saved customer addresses are verified, editable, defaulted, and tenant scoped", async () => {

@@ -3817,3 +3817,7 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
   .vrs-step-text b { max-width: none; font-size: 14px; }
 }
 .ac-drawer .portal-secondary { min-height: 44px; font-size: 14px; }
+
+.po-date { display: grid; gap: 2px; min-width: 0; font-size: 11px; color: #627D98; }
+
+.po-date > input { width: 100%; min-width: 0; box-sizing: border-box; }

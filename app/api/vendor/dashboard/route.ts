@@ -1,10 +1,12 @@
 import { withPgClient } from "../../../../db/client";
 import { getD1 } from "../../../../db/d1";
-import { resolveDomainPgConnectionString } from "../../../../db/runtime";
+import { resolveDomainPgConnectionString, withDomainDb } from "../../../../db/runtime";
 import { errorResponse } from "../../../../lib/auth-server";
 import { istDateString } from "../../../../lib/date-controls";
 import { nearExpiryEnd } from "../../../../lib/expiry-window";
 import { requireVendorPermission } from "../../../../lib/vendor-access";
+import { resolveVendorBranchContext } from "../../../../lib/vendor-branches";
+import { loadStockSummary } from "../../../../lib/vendor-stock-alerts";
 
 const privateResponseHeaders = { "Cache-Control": "private, no-store" };
 
@@ -43,13 +45,19 @@ type RecentOrderRow = {
 
 export async function GET(request: Request) {
   try {
-    const { vendorId } = await requireVendorPermission(request, "reports.read");
+    const { vendorId, profile } = await requireVendorPermission(request, "reports.read");
     const pgUrl = resolveDomainPgConnectionString();
     const requestedDays = Number(new URL(request.url).searchParams.get("days") ?? 7);
     const days = ALLOWED_DAYS.includes(requestedDays) ? requestedDays : 7;
     const back = days - 1;
     // Same three-month rule as Stock Alerts. Both are server-made YYYY-MM-DD strings.
     const today = istDateString();
+    const zeroStock = await withDomainDb(async (db) => {
+      const context = await resolveVendorBranchContext(db, { vendorId, actorProfileId: profile.id });
+      const fallback = context.branches.find((branch) => branch.isDefault) ?? context.branches[0];
+      const scope = { vendorId, branchId: context.staffBranchId, defaultBranchId: fallback?.id ?? context.activeBranchId };
+      return (await loadStockSummary(db, scope, today)).zeroStockProducts;
+    });
     const nearEnd = nearExpiryEnd(today);
 
     if (pgUrl) {
@@ -119,7 +127,7 @@ export async function GET(request: Request) {
             [vendorId],
           ),
         ]);
-        return { kpis, dailyTrend: dailyTrend.rows, weeklyOrders: weeklyOrders.rows, recentOrders: recentOrders.rows, expiryAlerts: expiryAlerts.rows, store: store ?? null, days };
+        return { kpis: kpis && { ...kpis, zeroStock }, dailyTrend: dailyTrend.rows, weeklyOrders: weeklyOrders.rows, recentOrders: recentOrders.rows, expiryAlerts: expiryAlerts.rows, store: store ?? null, days };
       });
       return Response.json(payload, { headers: privateResponseHeaders });
     }
@@ -187,7 +195,7 @@ export async function GET(request: Request) {
     const toDayLabel = (isoDay: string) => dayNames[new Date(`${isoDay}T00:00:00Z`).getUTCDay()] ?? isoDay;
 
     return Response.json({
-      kpis: kpis ?? null,
+      kpis: kpis ? { ...kpis, zeroStock } : null,
       dailyTrend: dailyTrendResult.results.map((row) => ({ day: toDayLabel(row.day), revenuePaise: row.revenuePaise })),
       weeklyOrders: weeklyOrdersResult.results.map((row) => ({ day: toDayLabel(row.day), onlineCount: row.onlineCount, offlineCount: row.offlineCount })),
       recentOrders: recentOrdersResult.results.map((row) => ({ ...row, itemPreview: row.itemPreview ?? "" })),

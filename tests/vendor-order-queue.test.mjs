@@ -61,16 +61,13 @@ test("vendor order APIs authenticate first and scope every order read to the res
   assert.doesNotMatch(detailRoute, /razorpayOrderId|razorpayPaymentId/);
 });
 
-test("live vendor queue replaces static examples and reuses the controlled tracking command", () => {
-  const component = read("../app/vendor-order-queue.tsx");
-  assert.match(component, /authenticatedFetch\(`\/api\/vendor\/orders\?\$\{parameters\}`/);
-  assert.match(component, /authenticatedFetch\(`\/api\/vendor\/orders\/\$\{orderId\}`/);
-  assert.match(component, /authenticatedFetch\(`\/api\/orders\/\$\{detail\.id\}\/tracking`/);
-  assert.match(component, /authenticatedFetch\(`\/api\/prescriptions\/\$\{detail\.prescriptionId\}\/review`/);
-  assert.match(component, /authenticatedFetch\(`\/api\/documents\/\$\{detail\.prescription\.documentId\}`/);
-  assert.match(component, /Order, customer, phone or medicine/);
-  assert.match(component, /queue\.pagination\.totalPages/);
-  assert.match(component, /detail\.items\.map/);
-  assert.match(component, /detail\.trackingEvents/);
-  assert.doesNotMatch(component, /UR1048|Ananya Reddy|Rohan Mehta/);
+test("live vendor order screens use real APIs and reuse the controlled tracking command", () => {
+  const list = read("../app/vendor-orders-screen.tsx");
+  const detail = read("../app/vendor-order-detail-screen.tsx");
+  assert.match(list, /\/api\/vendor\/orders\/unified/);
+  assert.match(detail, /\/api\/vendor\/orders\/\$\{orderId\}/);
+  assert.match(detail, /\/api\/orders\/\$\{order\.id\}\/tracking/);
+  assert.match(detail, /\/api\/prescriptions\/\$\{rx\.id\}\/review/);
+  assert.match(detail, /\/api\/documents\/\$\{documentId\}/);
+  assert.doesNotMatch(list + detail, /UR1048|Ananya Reddy|Rohan Mehta/);
 });

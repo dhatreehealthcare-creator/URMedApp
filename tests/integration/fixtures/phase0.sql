@@ -350,6 +350,39 @@ SELECT 900012, vendor.id, product.id, 'P4-OTC-BATCH-2', date('now', '+720 day'),
 FROM vendors vendor JOIN products product ON product.legacy_id=900012
 WHERE vendor.profile_id=(SELECT id FROM account_profiles WHERE auth_user_id='test:vendor');
 
+-- Near-expiry alerts are raised only for batches that still hold stock, so each
+-- tenant also has one stocked batch expiring within three months.
+INSERT INTO products
+  (legacy_id, name, normalized_name, composition, manufacturer, prescription_required,
+   gst_percent, hsn_code, packaging, source, governance_status, drug_schedule, active)
+VALUES
+  (900042, 'P503 Primary Expiring Stock', 'p503 primary expiring stock',
+   'Notification lifecycle fixture', 'P503 Manufacturer', 0, 5, '3004', '10 tablets',
+   'p503_integration_fixture', 'approved', 'OTC', 1),
+  (900043, 'P503 Other Expiring Stock', 'p503 other expiring stock',
+   'Notification tenant fixture', 'P503 Manufacturer', 0, 5, '3004', '10 tablets',
+   'p503_integration_fixture', 'approved', 'OTC', 1);
+
+INSERT INTO pharmacy_inventory
+  (id, vendor_id, product_id, batch_number, expiry_date, manufacturing_date, dosage,
+   purchase_price_paise, sale_price_paise, mrp_paise, quantity, reserved_quantity,
+   gst_percent, reorder_level, quarantine_status, cold_chain_status, active)
+SELECT 900042, vendor.id, product.id, 'P503-PRIMARY-EXPIRING', date('now', '+60 day'),
+  date('now', '-60 day'), 'Alert integration fixture', 1000, 1200, 1500, 20, 0,
+  5, 5, 'available', 'not_applicable', 1
+FROM vendors vendor JOIN products product ON product.legacy_id=900042
+WHERE vendor.profile_id=(SELECT id FROM account_profiles WHERE auth_user_id='test:vendor');
+
+INSERT INTO pharmacy_inventory
+  (id, vendor_id, product_id, batch_number, expiry_date, manufacturing_date, dosage,
+   purchase_price_paise, sale_price_paise, mrp_paise, quantity, reserved_quantity,
+   gst_percent, reorder_level, quarantine_status, cold_chain_status, active)
+SELECT 900043, vendor.id, product.id, 'P503-OTHER-EXPIRING', date('now', '+60 day'),
+  date('now', '-60 day'), 'Alert tenant fixture', 1000, 1200, 1500, 20, 0,
+  5, 5, 'available', 'not_applicable', 1
+FROM vendors vendor JOIN products product ON product.legacy_id=900043
+WHERE vendor.profile_id=(SELECT id FROM account_profiles WHERE auth_user_id='test:vendor-operational-two');
+
 -- Dedicated P5-03 alert fixtures. Each product has exactly one zero-stock batch
 -- expiring within 90 days so the real scheduled handler deterministically
 -- creates both a near-expiry and zero-stock alert for each vendor tenant.

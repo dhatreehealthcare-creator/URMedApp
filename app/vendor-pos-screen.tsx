@@ -647,7 +647,7 @@ export function VendorPosScreen({ onOpenReports }: { onOpenReports: () => void }
     <div hidden={tab !== "pos"}>{ready ? <Counter branchId={branchId} branchName={branchName} clearSignal={clearSignal} onDirty={setDirty} onReceipt={onFresh} /> : <div aria-busy="true" className="vd-skeleton vo-skeleton" />}</div>
     {tab === "receipts" && <Receipts branchId={branchId} onOpen={(detail) => setReceipt({ detail, fresh: false })} />}
     {tab === "credit" && <Credit />}
-    {tab === "tools" && <VendorOperationsCenter hidePos />}
+    {tab === "tools" && <VendorOperationsCenter />}
     {receipt && <ReceiptDialog fresh={receipt.fresh} onClose={() => setReceipt(null)} receipt={receipt.detail} />}
     {nextBranch !== null && <Confirm confirmLabel="Change branch" onCancel={() => setNextBranch(null)} onConfirm={() => { setBranchId(nextBranch); setClearSignal((v) => v + 1); setNextBranch(null); }} title="Change selling branch?">
       <p>The current bill will be cleared because stock is different in each branch.</p>

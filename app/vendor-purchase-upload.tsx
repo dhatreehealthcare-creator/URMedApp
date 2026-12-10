@@ -985,7 +985,7 @@ export function VendorPurchaseUpload({
             <thead>
               <tr>
                 <th>Medicine &amp; Catalogue Match</th>
-                <th>Batch &amp; Expiry</th>
+                <th>Batch, Mfg &amp; Expiry</th>
                 <th>Ordered Packs &amp; Qty</th>
                 <th>Received Qty</th>
                 <th>Rate / Sale / MRP ₹</th>
@@ -1058,7 +1058,7 @@ export function VendorPurchaseUpload({
                         </div>
                       )}
                     </td>
-                    <td data-label="Batch & expiry">
+                    <td data-label="Batch, mfg & expiry">
                       <div className="cell-stack">
                         <input
                           aria-label="Batch number"
@@ -1067,13 +1067,21 @@ export function VendorPurchaseUpload({
                           required
                           value={line.batchNumber}
                         />
-                        <input
+                        <label className="po-date"><span>Mfg</span><input
+                          aria-label="Manufacturing date"
+                          max={line.expiryDate || undefined}
+                          onChange={(e) => updateLine(line.key, { manufacturingDate: e.target.value })}
+                          type="date"
+                          value={line.manufacturingDate}
+                        /></label>
+                        <label className="po-date"><span>Expiry</span><input
                           aria-label="Expiry date"
+                          min={line.manufacturingDate || undefined}
                           onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
                           required
                           type="date"
                           value={line.expiryDate}
-                        />
+                        /></label>
                       </div>
                     </td>
                     <td data-label="Ordered packs × units">

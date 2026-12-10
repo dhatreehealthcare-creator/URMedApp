@@ -2,6 +2,32 @@
 
 Decisions already made, and unresolved blockers requiring approval before implementation proceeds.
 
+## End-to-end audit, 10 December 2026
+
+### Decisions for the owner (current behaviour kept until decided)
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D1 | The document puts phone OTP, licence and address on the first registration form. Is it acceptable to collect them right after email verification? | Collected after verification, because the phone can only be verified and a file safely uploaded once signed in. |
+| D2 | Should vendors add products and manufacturers directly, or with administrator approval? The document says Add and Edit. | Vendor submits, administrator approves. Approved products cannot be edited by the vendor. |
+| D3 | The document lists purchase price, sale price and batch number under Product Master. | Recorded per stock batch, since they differ between batches. |
+| D4 | The old analytics charts are not in the document. Remove them for good? | Hidden; Reports opens the sales reports. The data API is kept. |
+
+### Blockers and open items
+
+| # | Item | Needed |
+|---|---|---|
+| B1 | Real SMS OTP, verification email and password reset have never been tried | one real sign-up with a phone and inbox |
+| B2 | Online payment is not configured | Razorpay keys |
+| B3 | Staging runs no daily job, so new stock reminders appear only after "Check for new alerts" | scheduled job (infrastructure) |
+| B4 | The bell counts notifications but opens Stock Alerts; there is no inbox for other notification types | decide whether an inbox is wanted |
+| B5 | Uploaded files are type-checked but not virus-scanned | scanning service |
+| B6 | The staging pharmacy has no GSTIN, so it cannot sell items that carry GST | add it in Profile |
+| B7 | Staging sample order DEMO-STG-ORD-014 is marked as not needing a prescription although it should | correct or delete the sample row |
+| B8 | PostgreSQL is verified locally only; staging runs on D1 | the planned migration |
+
+---
+
 ## Decisions made during Phase 0
 
 ### D1 — Authoritative reference set is narrowed to two folders

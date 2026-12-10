@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Eye, Mail, MapPin, Pencil, Phone, Plus, Search, Store, User, Wallet, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
-import { ProcurementCenter } from "./procurement-center";
+import { SupplierDirectory } from "./supplier-directory";
 import { formatSupplierPhone, normalizeSupplierPhone, validateSupplierForm } from "../lib/vendor-supplier-form";
 
 type Supplier = {
@@ -115,7 +115,7 @@ export function VendorSuppliersScreen() {
 
   const onSearch = (value: string) => { setQInput(value); if (debounce.current) clearTimeout(debounce.current); debounce.current = setTimeout(() => { setQ(value.trim()); setPage(1); }, 350); };
 
-  if (accounts) return <div className="vo-wrap"><nav aria-label="Breadcrumb" className="od-crumbs"><button aria-label="Back" onClick={() => { setAccounts(false); setVersion((v) => v + 1); }} type="button"><ArrowLeft size={18} /></button><button onClick={() => { setAccounts(false); setVersion((v) => v + 1); }} type="button">Suppliers</button><ChevronRight size={14} /><span>Accounts and payments</span></nav><div className="po-embed"><ProcurementCenter mode="masters" /></div></div>;
+  if (accounts) return <div className="vo-wrap"><nav aria-label="Breadcrumb" className="od-crumbs"><button aria-label="Back" onClick={() => { setAccounts(false); setVersion((v) => v + 1); }} type="button"><ArrowLeft size={18} /></button><button onClick={() => { setAccounts(false); setVersion((v) => v + 1); }} type="button">Suppliers</button><ChevronRight size={14} /><span>Accounts and payments</span></nav><div className="po-embed"><SupplierDirectory onEdit={(supplier) => { setAccounts(false); setEditing(supplier as Supplier); }} refreshVersion={version} /></div></div>;
 
   const rows = data?.suppliers ?? [];
   const pg = data?.pagination;

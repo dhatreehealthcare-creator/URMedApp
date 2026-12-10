@@ -1,3 +1,46 @@
+# Vendor test results (end-to-end audit, 10 December 2026)
+
+| Suite | Result |
+|---|---|
+| Unit and source tests (`tests/*.test.mjs`) | 542 tests: 541 passed, 0 failed, 1 skipped |
+| PostgreSQL (all 27 files in `tests/pg`, local scratch databases) | 180 passed, 0 failed |
+| API integration against the production build (`npm run test:integration:built`) | passed |
+| TypeScript | clean |
+| Lint | 0 errors (37 older warnings) |
+| Production build | passed |
+
+## End-to-end vendor workflow (`tests/pg/vendor-end-to-end-pg.test.mjs`, `PG_E2E_TEST=1`)
+
+| Step | Result |
+|---|---|
+| 1 Verified sign-up creates a pharmacy that cannot operate | passed |
+| 2 Registration, bank details, administrator approval | passed |
+| 3 Profile update, published pickup location | passed |
+| 4 Manufacturer and products with approval; catalogue search | passed |
+| 5 Supplier; purchase totals; stock with manufacturing date | passed |
+| 6 Near-expiry reminder | passed |
+| 7 Counter sale with customer name; zero stock; dashboard agrees | passed |
+| 8 Customer order: accepted, packed, ready, delivered | passed |
+| 9 Offline and online sales reports | passed |
+| 10 Another pharmacy sees nothing | passed |
+
+## Failures found during the audit, then fixed
+
+| Failure | Cause | Fix |
+|---|---|---|
+| PostgreSQL catalogue test (2) | real bug: text search failed on PostgreSQL | query fixed |
+| Integration: page wording (2) | expectations older than Screens 13 and 14 | updated |
+| Integration: near-expiry alert missing | sample batch held no units; Screen 11 alerts only on stock | stocked sample batches added |
+| Unit tests (5) | referred to screens removed by this cleanup | pointed at the replacements |
+
+## Not tested
+
+Real SMS, email and online payment. Layout of the changed screens was checked in the browser with sample data at desktop and 375 px.
+
+---
+
+# Earlier results
+
 # VENDOR-TEST-RESULTS.md
 
 Test and evidence log for the vendor module redesign. This is the Phase 0 baseline entry only — **no implementation, no test runs, and no screenshots have been produced yet**, per the brief's explicit instruction never to mark a result Passed without evidence.

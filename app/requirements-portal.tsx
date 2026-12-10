@@ -45,19 +45,14 @@ import { VendorPurchasesScreen } from "./vendor-purchases-screen";
 import { VendorSuppliersScreen } from "./vendor-suppliers-screen";
 import { VendorManufacturersScreen } from "./vendor-manufacturers-screen";
 import type { DashboardSummary } from "./vendor-dashboard";
-import { VendorSetup } from "./vendor-setup";
-import { VendorOrderQueue } from "./vendor-order-queue";
 import { VendorAccountScreen } from "./vendor-account-screen";
 import { NotificationPreferences } from "./notification-preferences";
 import { VendorPrescriptionDashboard } from "./vendor-prescription-dashboard";
 import { VendorDashboard } from "./vendor-dashboard";
-import { VendorInventory } from "./vendor-inventory";
-import { VendorReports } from "./vendor-reports";
 import { VendorCompliance } from "./vendor-compliance";
 import { AdminRegistrationList } from "./admin-registration-list";
 import { AdminStoreMap } from "./admin-store-map";
 import { AdminOperationalReports } from "./admin-operational-reports";
-import { ProcurementCenter } from "./procurement-center";
 import { RefillCenter } from "./refill-center";
 import { AdminOperationsCenter, CustomerSafetyCenter } from "./operations-centers";
 import { VendorPosScreen } from "./vendor-pos-screen";
@@ -70,7 +65,6 @@ import { CustomerOrderHistory } from "./customer-order-history";
 import { PrescriptionCenter } from "./prescription-center";
 import { VendorBranchManager } from "./vendor-branch-manager";
 import { StockReminderPopup, VendorStockAlerts, type StockAlertTab } from "./vendor-stock-alerts";
-import { ManufacturerMaster } from "./manufacturer-master";
 import { VendorRegistrationStatus } from "./vendor-registration-status";
 import type { CustomerReorderRequest } from "../lib/customer-order-history";
 import { parseCustomerPortalIntent, parseCustomerPrescriptionIntent } from "../lib/storefront-navigation";
@@ -81,13 +75,6 @@ type CustomerSection = "account" | "orders" | "prescriptions" | "history" | "rem
 type AdminSection = "overview" | "architecture" | "registrations" | "categories" | "accounts" | "cod_custody" | "razorpay_settlements" | "reports";
 
 const portalNavigation = {
-  vendor: [
-    ["overview", "Dashboard", LayoutDashboard], ["registration", "Registration & login", MailCheck], ["profile", "Profile & bank", UserRound],
-    ["branches", "Branches & stock ledger", Store],
-    ["prescriptions", "Prescriptions", ShieldCheck],
-    ["orders", "Online orders", ShoppingBag], ["inventory", "Inventory", Boxes], ["sales", "Offline sales", ReceiptIndianRupee], ["purchase", "Add stock / PO upload", PackagePlus],
-    ["products", "Product master", Pill], ["masters", "Suppliers & manufacturers", Building2], ["reports", "Reports & reminders", FileText],
-  ],
   customer: [
     ["account", "Registration & login", UserRound], ["orders", "Place an order", ShoppingBag], ["prescriptions", "Prescriptions & upload", FileText], ["history", "Purchase history", History], ["reminders", "Refill reminders", BellRing],
   ],
@@ -96,35 +83,6 @@ const portalNavigation = {
     ["accounts", "Ledgers & expenses", Landmark], ["cod_custody", "COD custody & remittance", ReceiptIndianRupee], ["razorpay_settlements", "Razorpay settlements & MDR", Landmark], ["reports", "Operational reports", FileText],
   ],
 } as const;
-
-// Flat vendor sidebar nav — matches the 13-item flat list confirmed across all three
-// 04_Complete_Reference_Boards images (no collapsible groups for the vendor role).
-// "masters" (Suppliers) and "manufacturers" are two distinct sections: Suppliers stays on
-// ProcurementCenter's local, pharmacy-private supplier directory; Manufacturers routes to
-// the real governed ManufacturerMaster (new/rename/merge workflow, already used inside
-// Product Master) instead of ProcurementCenter's now-removed duplicate manufacturer pane.
-// See VENDOR-DECISIONS-AND-BLOCKERS.md B21.
-const vendorFlatNav: { section: VendorSection; label: string; icon: typeof LayoutDashboard }[] = [
-  { section: "overview", label: "Dashboard", icon: LayoutDashboard },
-  { section: "orders", label: "Orders", icon: ShoppingBag },
-  { section: "sales", label: "Sales (Offline)", icon: ReceiptIndianRupee },
-  { section: "prescriptions", label: "Prescription Review", icon: ShieldCheck },
-  { section: "inventory", label: "Stock Entry", icon: Boxes },
-  { section: "purchase", label: "Purchase Orders", icon: PackagePlus },
-  { section: "products", label: "Product Master", icon: Pill },
-  { section: "masters", label: "Suppliers (Stockist)", icon: Building2 },
-  { section: "manufacturers", label: "Manufacturers", icon: Factory },
-  { section: "reports", label: "Reports", icon: FileText },
-  { section: "alerts", label: "Alerts", icon: AlertTriangle },
-  { section: "profile", label: "Profile", icon: UserRound },
-  { section: "bankDetails", label: "Bank Details", icon: Landmark },
-  { section: "changePassword", label: "Change Password", icon: LockKeyhole },
-];
-
-// The ~5-item set shown in the 05_Mobile_References bottom tab bar (Dashboard / Orders /
-// Prescriptions / Inventory / More). Everything else collapses into the "More" sheet on
-// narrow widths only — desktop keeps the full flat list. See VENDOR-DECISIONS-AND-BLOCKERS.md B14.
-const vendorMobilePrimarySections: VendorSection[] = ["overview", "orders", "prescriptions", "inventory"];
 
 // Flat customer account-sidebar nav — matches the mockup's account-sidebar layout EXACTLY:
 // My Account / My Purchases / My Addresses / Pill Reminders / Change Password / Logout (6
@@ -141,10 +99,6 @@ const customerFlatNav: { section: CustomerSection; label: string; icon: typeof L
   { section: "reminders", label: "Pill Reminders", icon: BellRing },
   { section: "changePassword", label: "Change Password", icon: LockKeyhole },
 ];
-
-function ReportsView() {
-  return <VendorReports />;
-}
 
 function CustomerPortal({ section, guestMode = false, onProfileChange }: { section: CustomerSection; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
   if (section === "account") {
@@ -272,7 +226,6 @@ function AdminPortal({ section }: { section: AdminSection }) {
 export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut, guestMode = false, onProfileChange }: { initialRole: PortalRole; onBack: () => void; vendorName?: string; onSignOut?: () => void; guestMode?: boolean; onProfileChange?: (profile: WorkspaceProfile | null) => void }) {
   const role = initialRole;
   const [vendorSection, setVendorSection] = useState<VendorSection>(initialRole === "vendor" ? "overview" : "overview");
-  const [vendorMoreOpen, setVendorMoreOpen] = useState(false);
   const [vendorOrderDetail, setVendorOrderDetail] = useState<{ id: number; tab: "details" | "prescription" } | null>(null);
   const [stockAlertTab, setStockAlertTab] = useState<{ tab: StockAlertTab; visit: number }>({ tab: "near", visit: 0 });
   const [productSearch, setProductSearch] = useState("");
@@ -309,7 +262,7 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   const roleTitle = role === "vendor" ? "Vendor workspace" : role === "customer" ? "Customer account" : "Medby administration";
   let content: React.ReactNode;
   if (role === "vendor") {
-    content = vendorSection === "registrationStatus" ? <VendorRegistrationStatus embedded onOpenBank={() => setVendorSection("bankDetails")} /> : vendorSection === "overview" ? <VendorDashboard businessName={vendorName} onNavigate={(key) => setVendorSection(key)} onSummary={handleVendorSummary} /> : vendorSection === "registration" ? <VendorSetup registrationMode /> : vendorSection === "profile" || vendorSection === "bankDetails" || vendorSection === "changePassword" ? <VendorAccountScreen initialTab={vendorSection === "bankDetails" ? "bank" : vendorSection === "changePassword" ? "password" : "profile"} key={vendorSection} /> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrdersScreen onCreateOfflineSale={() => setVendorSection("sales")} onViewOfflineSale={() => setVendorSection("sales")} onViewOrder={(id, tab) => { setVendorOrderDetail({ id, tab: tab ?? "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "orderDetail" ? <VendorOrderDetailScreen initialTab={vendorOrderDetail?.tab} key={vendorOrderDetail?.id} onBack={() => setVendorSection("orders")} orderId={vendorOrderDetail?.id ?? 0} /> : vendorSection === "inventory" ? <VendorInventoryScreen onOpenProductMaster={() => setVendorSection("products")} /> : vendorSection === "sales" ? <VendorPosScreen onOpenReports={() => setVendorSection("salesReports")} /> : vendorSection === "salesReports" ? <VendorSalesReports onOpenPos={() => setVendorSection("sales")} onOpenProducts={() => setVendorSection("products")} onViewOrder={(id) => { setVendorOrderDetail({ id, tab: "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "purchase" ? <VendorPurchasesScreen onOpenSuppliers={() => setVendorSection("masters")} /> : vendorSection === "products" ? <VendorProductMasterScreen initialSearch={productSearch} key={productSearch} onOpenManufacturers={() => setVendorSection("manufacturers")} onOpenStockEntry={() => setVendorSection("inventory")} /> : vendorSection === "masters" ? <VendorSuppliersScreen /> : vendorSection === "manufacturers" ? <VendorManufacturersScreen /> : vendorSection === "alerts" ? <VendorStockAlerts initialTab={stockAlertTab.tab} key={stockAlertTab.visit} onOpenProduct={(name) => { setProductSearch(name); setVendorSection("products"); }} /> : <ReportsView />;
+    content = vendorSection === "registrationStatus" || vendorSection === "registration" ? <VendorRegistrationStatus embedded onOpenBank={() => setVendorSection("bankDetails")} /> : vendorSection === "overview" ? <VendorDashboard businessName={vendorName} onNavigate={(key) => setVendorSection(key)} onSummary={handleVendorSummary} /> : vendorSection === "profile" || vendorSection === "bankDetails" || vendorSection === "changePassword" ? <VendorAccountScreen initialTab={vendorSection === "bankDetails" ? "bank" : vendorSection === "changePassword" ? "password" : "profile"} key={vendorSection} /> : vendorSection === "branches" ? <VendorBranchManager /> : vendorSection === "prescriptions" ? <VendorPrescriptionDashboard /> : vendorSection === "orders" ? <VendorOrdersScreen onCreateOfflineSale={() => setVendorSection("sales")} onViewOfflineSale={() => setVendorSection("sales")} onViewOrder={(id, tab) => { setVendorOrderDetail({ id, tab: tab ?? "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "orderDetail" ? <VendorOrderDetailScreen initialTab={vendorOrderDetail?.tab} key={vendorOrderDetail?.id} onBack={() => setVendorSection("orders")} orderId={vendorOrderDetail?.id ?? 0} /> : vendorSection === "inventory" ? <VendorInventoryScreen onOpenProductMaster={() => setVendorSection("products")} /> : vendorSection === "sales" ? <VendorPosScreen onOpenReports={() => setVendorSection("salesReports")} /> : vendorSection === "salesReports" || vendorSection === "reports" ? <VendorSalesReports onOpenPos={() => setVendorSection("sales")} onOpenProducts={() => setVendorSection("products")} onViewOrder={(id) => { setVendorOrderDetail({ id, tab: "details" }); setVendorSection("orderDetail"); }} /> : vendorSection === "purchase" ? <VendorPurchasesScreen onOpenSuppliers={() => setVendorSection("masters")} /> : vendorSection === "products" ? <VendorProductMasterScreen initialSearch={productSearch} key={productSearch} onOpenManufacturers={() => setVendorSection("manufacturers")} onOpenStockEntry={() => setVendorSection("inventory")} /> : vendorSection === "masters" ? <VendorSuppliersScreen /> : vendorSection === "manufacturers" ? <VendorManufacturersScreen /> : vendorSection === "alerts" ? <VendorStockAlerts initialTab={stockAlertTab.tab} key={stockAlertTab.visit} onOpenProduct={(name) => { setProductSearch(name); setVendorSection("products"); }} /> : null;
   } else if (role === "customer") {
     if (guestMode && customerSection !== "account" && customerSection !== "orders") {
       content = <CustomerSignInRequired onSignIn={() => setCustomerSection("account")} />;
@@ -329,12 +282,13 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   const customerInitials = customerDisplayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "U";
 
   if (isVendor) {
-    const shellKey = (vendorSection === "orderDetail" ? "orders" : vendorSection === "salesReports" ? "sales" : vendorSection) as import("./vendor-portal-shell").VendorNavKey;
+    const shellKey = (vendorSection === "orderDetail" ? "orders" : vendorSection === "salesReports" ? "reports" : vendorSection === "registration" ? "registrationStatus" : vendorSection) as import("./vendor-portal-shell").VendorNavKey;
     return <VendorPortalShell
       active={shellKey}
       meta={vendorMeta}
       onBack={onBack}
-      onSelect={(key) => setVendorSection(key)}
+      onSearch={(term) => { setProductSearch(term); setVendorSection("products"); }}
+      onSelect={(key) => { if (key === "products") setProductSearch(""); setVendorSection(key); }}
       onSignOut={onSignOut}
       userName={vendorName ?? "Vendor"}
     >{content}  <StockReminderPopup onReview={(tab) => { setStockAlertTab((current) => ({ tab, visit: current.visit + 1 })); setVendorSection("alerts"); }} />
@@ -366,24 +320,19 @@ export function RequirementsPortal({ initialRole, onBack, vendorName, onSignOut,
   }
 
   return <main className="requirements-shell">
-    <aside className={isVendor ? `requirements-sidebar vendor-sidebar vendor-portal-shell${vendorMoreOpen ? " vendor-portal-shell--more-open" : ""}` : isCustomer ? "requirements-sidebar customer-sidebar" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
+    <aside className={isCustomer ? "requirements-sidebar customer-sidebar" : darkSidebar ? "requirements-sidebar vendor-sidebar" : "requirements-sidebar"}>
       <button className="brand sidebar-brand" aria-label="Medby home" onClick={onBack} type="button"><BrandLogo onDark={darkSidebar} /></button>
       {role === "admin" && <div className="portal-role-card"><span><ShieldCheck size={18} /></span><div><small>Current workspace</small><strong>{roleTitle}</strong></div></div>}
       {isCustomer && !guestMode && <div className="customer-sidebar-identity"><span className="customer-sidebar-avatar">{customerInitials}</span><strong>{customerDisplayName}</strong></div>}
-      <nav className="requirements-nav">{isVendor ? <>
-        {vendorFlatNav.map((item) => { const active = vendorSection === item.section; const Icon = item.icon; const primary = vendorMobilePrimarySections.includes(item.section); return <button className={`${active ? "active" : ""}${primary ? " vendor-nav-primary" : ""}`} key={item.section} onClick={() => { setVendorSection(item.section); setVendorMoreOpen(false); }} type="button"><Icon size={17} /><span>{item.label}</span></button>; })}
-        <button aria-expanded={vendorMoreOpen} className={`vendor-nav-more${vendorMoreOpen ? " active" : ""}`} onClick={() => setVendorMoreOpen((open) => !open)} type="button"><MoreHorizontal size={17} /><span>More</span></button>
-      </> : isCustomer ? <>
+      <nav className="requirements-nav">{isCustomer ? <>
         {customerFlatNav.map((item) => { const active = customerSection === item.section; const Icon = item.icon; return <button className={active ? "active" : ""} key={item.section} onClick={() => setCustomerSection(item.section)} type="button"><Icon size={17} /><span>{item.label}</span></button>; })}
         {!guestMode && onSignOut && <button onClick={onSignOut} type="button"><LogOut size={17} /><span>Logout</span></button>}
       </> : portalNavigation[role].map(([key, label, Icon]) => <button className={section === key ? "active" : ""} key={key} onClick={() => setSection(key)} type="button"><Icon size={17} /><span>{label}</span></button>)}</nav>
       {role === "admin" && <button className="back-marketplace" onClick={onBack} type="button"><ArrowLeft size={17} /> Back to marketplace</button>}
     </aside>
-    <section className={isVendor ? "requirements-main vendor-portal-main" : "requirements-main"}>
+    <section className="requirements-main">
       {cleanHeader ? (
-        <header className={isVendor ? "vendor-main-header vendor-portal-header" : isCustomer ? "vendor-main-header customer-portal-header" : "vendor-main-header"}>
-          {isVendor && <span className="vendor-portal-header-brand"><BrandLogo onDark={false} /></span>}
-          {isVendor && <label className="vendor-header-search"><Search size={15} /><input aria-label="Search orders, products, customers" placeholder="Search orders, products, customers…" type="search" /></label>}
+        <header className={isCustomer ? "vendor-main-header customer-portal-header" : "vendor-main-header"}>
           {!isCustomer && <span className="vendor-main-header-name">{role === "vendor" ? vendorName ?? "Vendor" : guestMode ? "Guest" : vendorName ?? "Customer"}</span>}
           <span className="vendor-main-header-spacer" />
           <button aria-label="Notifications" type="button"><BellRing size={18} /></button>

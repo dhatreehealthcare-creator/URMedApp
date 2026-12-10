@@ -25,10 +25,12 @@ const ICON = 17;
  * section's content stay with the caller.
  */
 export function VendorPortalShell({
-  active, onSelect, meta, userName, onSignOut, onBack, children,
+  active, onSearch, onSelect, meta, userName, onSignOut, onBack, children,
 }: {
   active: VendorNavKey;
   onSelect: (key: VendorNavKey) => void;
+  /** Opens Product Master filtered by the header search. */
+  onSearch?: (term: string) => void;
   meta: VendorShellMeta;
   userName: string;
   onSignOut?: () => void;
@@ -39,7 +41,7 @@ export function VendorPortalShell({
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [moreOpen, setMoreOpen] = useState(false);
-  const [searchNote, setSearchNote] = useState(false);
+  const [term, setTerm] = useState("");
   const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -83,7 +85,6 @@ export function VendorPortalShell({
     { key: "branches", label: "Branches & Ledger", icon: <Store size={20} /> },
     { key: "alerts", label: "Stock Alerts", icon: <Bell size={20} /> },
     { key: "profile", label: "My Profile", icon: <UserRound size={20} /> },
-    { key: "registration", label: "Pharmacy Details", icon: <Building2 size={20} /> },
     { key: "bankDetails", label: "Bank Details", icon: <Landmark size={20} /> },
     { key: "changePassword", label: "Change Password", icon: <KeyRound size={20} /> },
     { key: "registrationStatus", label: "Registration Status", icon: <BadgeCheck size={20} /> },
@@ -100,10 +101,9 @@ export function VendorPortalShell({
         <button aria-label="Open menu" className="vs-hamburger" onClick={() => setMoreOpen(true)} type="button"><Menu size={22} /></button>
         <Link aria-label="Medby home" className="vs-logo" href="/" onClick={(event) => { event.preventDefault(); onBack(); }}><BrandLogo /></Link>
         <div className="vs-store-desktop">{storeBlock}</div>
-        <form className="vs-search" onSubmit={(event) => { event.preventDefault(); setSearchNote(true); }} role="search">
-          <input aria-label="Search orders, products, customers" onChange={() => setSearchNote(false)} placeholder="Search orders, products, customers..." type="search" />
+        <form className="vs-search" onSubmit={(event) => { event.preventDefault(); if (term.trim()) onSearch?.(term.trim()); }} role="search">
+          <input aria-label="Search products" onChange={(event) => setTerm(event.target.value)} placeholder="Search products..." type="search" value={term} />
           <button aria-label="Search" type="submit"><Search size={18} /></button>
-          {searchNote && <span className="vs-search-note" role="status">Global search is not connected yet. Use search inside Orders or Product Master.</span>}
         </form>
         <div className="vs-actions">
           <button aria-label={`Notifications${meta.unreadNotifications ? `, ${meta.unreadNotifications} unread` : ""}`} className="vs-bell" onClick={() => choose("alerts")} type="button">
@@ -117,7 +117,6 @@ export function VendorPortalShell({
             </button>
             {accountOpen && <div className="vs-menu vs-menu-right" role="menu">
               <button onClick={() => choose("profile")} role="menuitem" type="button"><UserRound size={ICON} /> My Profile</button>
-              <button onClick={() => choose("registration")} role="menuitem" type="button"><Building2 size={ICON} /> Pharmacy Details</button>
               <button onClick={() => choose("bankDetails")} role="menuitem" type="button"><Landmark size={ICON} /> Bank Details</button>
               <button onClick={() => choose("changePassword")} role="menuitem" type="button"><KeyRound size={ICON} /> Change Password</button>
               <button onClick={() => choose("registrationStatus")} role="menuitem" type="button"><BadgeCheck size={ICON} /> Registration Status</button>
