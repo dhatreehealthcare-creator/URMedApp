@@ -3137,3 +3137,15 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .po-table td { padding-left: 6px; padding-right: 6px; }
 .po-table .vo-pill { padding: 5px 10px; font-size: 12px; }
 .po-table .vo-id { white-space: normal; overflow-wrap: anywhere; max-width: 128px; display: inline-block; }
+
+/* ===== Vendor suppliers (sp-) ===== */
+.sp-filters { display: grid; grid-template-columns: minmax(0, 520px) minmax(150px, 200px); gap: 12px; margin-bottom: 18px; }
+.sp-table td:first-child { display: table-cell; color: #5b6f7c; }
+.sp-table th { letter-spacing: 0; }
+.sp-dt { display: inline-flex; align-items: center; gap: 8px; } .sp-dt svg { color: var(--teal); }
+.sp-line { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.sp-card-actions { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.sp-card-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border: 0; background: transparent; color: var(--teal-dark); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.sp-card-actions button + button { border-left: 1px solid var(--line); }
+@media (max-width: 640px) { .sp-filters { grid-template-columns: minmax(0, 1fr); } }
+.sp-phone { white-space: nowrap; }
