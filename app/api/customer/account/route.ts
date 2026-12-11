@@ -10,6 +10,7 @@ export async function DELETE(request: Request) {
     const user = await requireAuthUser(request);
     const profile = await synchronizeProviderIdentity(user);
     if (!profile || profile.status !== "active") return privateJson({ error: "There is no active account to delete" }, 403);
+    if (profile.role !== "customer") return privateJson({ error: "Only customer accounts can be deleted here. Ask a Medby administrator." }, 403);
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     if (body.confirm !== "DELETE") return privateJson({ error: "Type DELETE to confirm" }, 400);
     await withDomainDb((db) => deleteCustomerAccount(db, profile, request.headers.get("cf-ray") ?? ""));

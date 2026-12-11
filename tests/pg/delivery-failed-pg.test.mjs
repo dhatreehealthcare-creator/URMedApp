@@ -124,10 +124,11 @@ INSERT INTO customer_addresses (id,profile_id,label,address,latitude,longitude,i
     assert.equal((await state(first.id)).delivery, "out_for_delivery");
   });
 
-  await t.test("the rider reports it: no money is taken and the stock stays held", async () => {
+  // On PostgreSQL a cash order takes its stock when it is placed, and gives it back only on cancellation.
+  await t.test("the rider reports it: no money is taken and the stock stays with the order", async () => {
     await fail(first.id);
     const now = await state(first.id);
-    assert.deepEqual([now.delivery, now.order, now.inventory], ["delivery_failed", "processing", "reserved"]);
+    assert.deepEqual([now.delivery, now.order, now.inventory], ["delivery_failed", "processing", "committed"]);
     assert.notEqual(now.payment, "paid");
     assert.equal(Number((await db.queryOne("SELECT COUNT(*) AS n FROM cod_collections WHERE order_id = $1", [first.id])).n), 0);
     assert.deepEqual(await stock(), held);
@@ -167,7 +168,7 @@ INSERT INTO customer_addresses (id,profile_id,label,address,latitude,longitude,i
   await t.test("cancel after the parcel is back: the stock returns and the job disappears", async () => {
     const before = await stock();
     const second = await onTheWay();
-    assert.equal((await stock())[1], before[1] + 2);
+    assert.deepEqual(await stock(), [before[0] - 2, before[1]]);
     await fail(second.id);
     const response = await track(second.id, "cancelled", "vendor", { note: "Customer could not be reached" });
     assert.equal(response.status, 200, await response.clone().text());

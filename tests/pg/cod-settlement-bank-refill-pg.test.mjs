@@ -178,6 +178,7 @@ test("PG-IMPL-22 COD Custody & Remittance, Razorpay Settlement Verification/Reje
   await pool.query(readFileSync("db/pg/0002_triggers.sql", "utf8"));
   await pool.query(readFileSync("db/pg/0003_views.sql", "utf8"));
   await pool.query(readFileSync("db/pg/0004_search_indexes.sql", "utf8"));
+  await pool.query(readFileSync("db/pg/0016_cod_cash_receipts.sql", "utf8"));
 
   // Poison D1 binding to guarantee pure PostgreSQL execution
   delete globalThis.__URMED_D1__;
