@@ -49,6 +49,7 @@ import { AdminRegisteredStores } from "./admin-registered-stores";
 import { AdminHomeDelivery } from "./admin-home-delivery";
 import { RefillCenter } from "./refill-center";
 import { AdminRiders } from "./admin-riders";
+import { DeleteMyAccount } from "./delete-my-account";
 import { AdminOperationsCenter, CustomerSafetyCenter } from "./operations-centers";
 import { VendorPosScreen } from "./vendor-pos-screen";
 import { VendorSalesReports } from "./vendor-sales-reports";
@@ -80,7 +81,7 @@ function CustomerPortal({ section, guestMode = false, onProfileChange }: { secti
     if (guestMode) {
       return <div className="portal-stack cs-guest"><AuthPanel onProfileChange={onProfileChange} role="customer" /></div>;
     }
-    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You&apos;re signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /></div>;
+    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You&apos;re signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /><DeleteMyAccount /></div>;
   }
   if (section === "addresses") {
     return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">MY ADDRESSES</span><h2>Saved delivery addresses</h2><p>Manage the addresses used for home delivery. Your default address is pre-selected at checkout.</p></div><MapPin size={22} /></div><CustomerAddressBook onIdentity={() => {}} onSelect={() => {}} /></section></div>;

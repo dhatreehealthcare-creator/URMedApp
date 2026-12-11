@@ -419,6 +419,8 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
                 </>}</ul>
               </div>
 
+              {isCustomer && <p className="va-agree">By registering you agree to our <a href="/terms" rel="noopener" target="_blank">Terms of Use</a> and <a href="/privacy" rel="noopener" target="_blank">Privacy Policy</a>.</p>}
+
               <div className="va-actions">
                 <button className="va-outline" disabled={busy} onClick={() => { setMode("login"); resetAuthView(); }} type="button">{isCustomer ? "I have an account" : "I already have a password"}</button>
                 <button className="va-primary" disabled={busy} type="submit">{busy ? "Please wait…" : isCustomer ? "Register" : "Create password"}</button>

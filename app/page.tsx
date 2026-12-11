@@ -783,7 +783,7 @@ export default function Home() {
         <div className="footer-inner">
           <a className="brand footer-brand" href="#top" aria-label="Medby home"><BrandLogo reversed /></a>
           <p>One trusted marketplace for pharmacies, medicines and local delivery.</p>
-          <div><a href="#medicines">Medicines</a><Link href="/customer">Customer portal</Link><a href="/vendor">Pharmacy Partner Login</a></div>
+          <div><a href="#medicines">Medicines</a><Link href="/customer">Customer portal</Link><a href="/vendor">Pharmacy Partner Login</a><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/refunds">Refunds</Link></div>
         </div>
       </footer>
     </main>

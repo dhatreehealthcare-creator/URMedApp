@@ -2892,6 +2892,8 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .va-next li { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: #486581; }
 .va-next li svg { flex: 0 0 auto; color: #087F5B; }
 .va-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 12px; }
+.va-agree { grid-column: 1 / -1; margin: 0; font-size: 13px; color: #486581; }
+.va-agree a { color: #087F5B; font-weight: 700; }
 .va-actions .va-primary, .va-actions .va-outline { width: auto; min-width: 140px; }
 
 .vendor-registration-live .file-control.va-drop { min-height: 104px; flex-direction: column; justify-content: center; text-align: center; font-size: 14px; }
