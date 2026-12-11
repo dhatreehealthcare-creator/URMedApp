@@ -193,3 +193,7 @@ Commit `3d0e735`, version `44d17412-2482-40e3-8bab-c30d7f8490fb`. `/admin` loads
 | PostgreSQL | not rerun: no server, service or database code changed |
 
 Headless Chrome at 1672, 1440, 1280, 1024, 768, 390 and 360 px: no horizontal overflow, no script errors, no accounting or report requests, only the breadcrumb is clickable.
+
+## Staging (Page 09)
+
+Commit `83b30dd`, version `2cf770d6-2cdc-4d19-91ff-b38dc73aba36`. `/admin` and `/` load; the GL APIs refuse signed-out requests (401); after deployment GL is enabled for 0 entities and there are 0 journal entries. The signed-in pages for 07, 08 and 09 have **not** been checked on staging: no administrator was signed in.
