@@ -4974,6 +4974,23 @@ export async function runPhase0IntegrationSuite() {
         proofDocumentId: proofDocId,
       },
     }), 201, "re-submit unlocked COD-3 via CDM bank deposit");
+
+    // "Cash received": an acknowledgement that posts nothing, so formal verification still works afterwards.
+    const handIn = rem3Good.payload.remittance.id;
+    const receive = (json, status, label, token = context.tokens.admin) => expectStatus(api(`/api/admin/cod-remittances/${handIn}/received`, { token, json }), status, label);
+    const journals = async () => (await expectStatus(api(`/api/admin/cod-remittances/${handIn}`, { token: context.tokens.admin }), 200, "hand-in detail")).payload.remittance;
+    await receive({ receivedAmountPaise: col3.collectedAmountPaise }, 403, "riders cannot confirm their own cash", context.tokens.delivery);
+    await receive({ receivedAmountPaise: col3.collectedAmountPaise + 100 }, 409, "more than handed in is refused");
+    await receive({ receivedAmountPaise: col3.collectedAmountPaise - 100 }, 400, "a shortage needs a note");
+    await receive({ receivedAmountPaise: col3.collectedAmountPaise - 100, notes: "Rider gave one rupee less" }, 201, "admin confirms the cash");
+    await receive({ receivedAmountPaise: col3.collectedAmountPaise }, 409, "it cannot be confirmed twice");
+    await expectStatus(api(`/api/admin/cod-remittances/${handIn}/reject`, { token: context.tokens.admin, json: { idempotencyKey: "int-cash-reject-1", reason: "Trying to reject received cash" } }), 409, "received cash cannot be rejected");
+    assert.equal((await journals()).status, "submitted", "the accounting record is left as it was");
+    for (const [token, path] of [[context.tokens.admin, "/api/admin/cod-custody"], [context.tokens.delivery, "/api/delivery/cod-custody"]]) {
+      const receipt = (await expectStatus(api(path, { token }), 200, "list receipts")).payload.receipts.find((item) => item.remittanceId === handIn);
+      assert.deepEqual([receipt.receivedPaise, receipt.expectedPaise - receipt.receivedPaise, receipt.notes], [col3.collectedAmountPaise - 100, 100, "Rider gave one rupee less"]);
+    }
+    assert.equal((await expectStatus(api("/api/delivery/cod-custody", { token: context.tokens.deliveryTwo }), 200, "other rider")).payload.receipts.length, 0);
     await expectStatus(api(`/api/admin/cod-remittances/${rem3Good.payload.remittance.id}/verify`, {
       token: context.tokens.admin,
       json: {

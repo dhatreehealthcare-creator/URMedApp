@@ -3,6 +3,7 @@ import { requireAdminProfile } from "../../../../lib/admin-access";
 import { errorResponse } from "../../../../lib/auth-server";
 import { getAdminCodCustodyOverview, upsertCodCustodyPolicy } from "../../../../lib/cod-custody";
 import { GlDomainError } from "../../../../lib/gl-shared";
+import { listCashReceipts } from "../../../../lib/cod-receipts";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
 
@@ -24,7 +25,8 @@ export async function GET(request: Request) {
         limit: limitParam ? Number(limitParam) : undefined,
       }),
     );
-    return Response.json({ ...overview, viewerProfileId: admin.id }, { headers: NO_STORE });
+    const receipts = await withDomainDb((db) => listCashReceipts(db));
+    return Response.json({ ...overview, receipts, viewerProfileId: admin.id }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof GlDomainError) {
       return Response.json({ error: error.message, code: error.code }, { status: error.status, headers: NO_STORE });

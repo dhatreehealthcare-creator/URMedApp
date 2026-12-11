@@ -122,7 +122,11 @@ type AdminCodOverview = {
   }>;
   remittances: RemittanceRow[];
   discrepancies: DiscrepancyRow[];
+  receipts?: CashReceipt[];
 };
+
+import { AdminCashReceived } from "./admin-cash-received";
+import type { CashReceipt } from "../lib/cod-receipts";
 
 const inr = (paise: number) => `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -607,7 +611,9 @@ export function AdminCodCustodyCenter() {
                   <td>{r.depositReference}</td>
                   <td>{inr(r.allocatedAmountPaise)}</td>
                   <td>{inr(r.verifiedAmountPaise)}</td>
-                  <td><span className={`portal-status ${r.status === "verified_matched" ? "green" : r.status === "submitted" ? "amber" : "red"}`}>{r.status.replaceAll("_", " ")}</span></td>
+                  <td>{r.status === "submitted" && data.receipts?.some((c) => c.remittanceId === r.id)
+                    ? <span className="portal-status green">cash received</span>
+                    : <span className={`portal-status ${r.status === "verified_matched" ? "green" : r.status === "submitted" ? "amber" : "red"}`}>{r.status.replaceAll("_", " ")}</span>}</td>
                   <td className="panel-actions">
                     <button className="portal-outline" onClick={() => void openRemittance(r.id)} type="button">
                       <Eye size={14} /> Inspect
@@ -658,6 +664,10 @@ export function AdminCodCustodyCenter() {
               </table>
             </div>
 
+            {canVerifyOrReject && (
+              <AdminCashReceived expectedPaise={detail.remittance.allocatedAmountPaise} key={detail.remittance.id} onSaved={load} receipt={data.receipts?.find((c) => c.remittanceId === detail.remittance.id)} remittanceId={detail.remittance.id} />
+            )}
+
             {canVerifyOrReject ? (
               <div className="portal-split">
                 <form className="portal-form-grid one" onSubmit={(event) => void verifySelected(event)}>
@@ -697,7 +707,7 @@ export function AdminCodCustodyCenter() {
                     <span>Rejection reason (min 5 chars) *</span>
                     <textarea onChange={(event) => setRejectReason(event.target.value)} rows={3} value={rejectReason} />
                   </label>
-                  <button className="portal-secondary" disabled={busy || selfVerifyBlocked || rejectReason.trim().length < 5} onClick={() => void rejectSelected()} type="button">
+                  <button className="portal-secondary" disabled={busy || selfVerifyBlocked || rejectReason.trim().length < 5 || data.receipts?.some((c) => c.remittanceId === detail.remittance.id)} onClick={() => void rejectSelected()} type="button">
                     <XCircle size={15} /> Reject remittance batch
                   </button>
                 </div>

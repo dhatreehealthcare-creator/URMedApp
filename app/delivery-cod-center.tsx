@@ -68,7 +68,10 @@ type DeliveryCodData = {
   openCollections: OpenCollectionRow[];
   remittances: RemittanceRow[];
   discrepancies: DiscrepancyRow[];
+  receipts?: CashReceipt[];
 };
+
+import type { CashReceipt } from "../lib/cod-receipts";
 
 const inr = (paise: number) => `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -229,6 +232,7 @@ export function DeliveryCodCenter({ refreshTrigger = 0 }: { refreshTrigger?: num
       </section>
     );
   }
+  const receiptFor = (remittanceId: number) => data?.receipts?.find((receipt) => receipt.remittanceId === remittanceId);
   if (!data) {
     return null;
   }
@@ -423,7 +427,8 @@ export function DeliveryCodCenter({ refreshTrigger = 0 }: { refreshTrigger?: num
               <article key={row.id}>
                 <span><CheckCircle2 size={18} /></span>
                 <div>
-                  <strong>{row.remittanceNumber} · {row.status.replaceAll("_", " ")}</strong>
+                  <strong>{row.remittanceNumber} · {row.status === "submitted" && receiptFor(row.id) ? "cash received" : row.status.replaceAll("_", " ")}</strong>
+                  {receiptFor(row.id) && <small>Received {inr(receiptFor(row.id)!.receivedPaise)} on {receiptFor(row.id)!.receivedDate}{receiptFor(row.id)!.receivedPaise < receiptFor(row.id)!.expectedPaise ? ` · short by ${inr(receiptFor(row.id)!.expectedPaise - receiptFor(row.id)!.receivedPaise)}: ${receiptFor(row.id)!.notes}` : ""}</small>}
                   <small>
                     {row.depositMode.replaceAll("_", " ")} (GL {row.bankAccountCode}) · Ref: {row.depositReference} · {row.orderCount} order(s)
                   </small>

@@ -50,7 +50,7 @@ test("free staging custom domain targets only staging.medby.in and retains worke
 
 test("free staging migration set omits legacy imports and fixed-password test identities", async () => {
   const { files, statements } = await prepareFreeStagingMigrations();
-  assert.equal(files.length, 95);
+  assert.equal(files.length, 96);
   assert.ok(files.includes("0001_synthetic_staging_catalog.sql"));
   assert.ok(files.includes("0059_medby_phase2_phase3_staging.sql"));
   assert.ok(files.includes("0060_medby_group1_catalogue_matching.sql"));
