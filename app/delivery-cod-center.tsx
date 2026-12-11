@@ -1,480 +1,199 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, IndianRupee, Landmark, RefreshCw, ShieldAlert, Upload } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Landmark, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { parseStoredTime } from "../lib/india-time";
+import type { CashReceipt } from "../lib/cod-receipts";
+import styles from "./delivery-screens.module.css";
 
-type OpenCollectionRow = {
-  id: number;
-  collectionNumber: string;
-  orderId: number;
-  orderNumber: string;
-  vendorName: string;
-  collectionDate: string;
-  collectedAt: string;
-  collectedAmountPaise: number;
-  remittedPaise: number;
-  status: string;
+type OpenCollection = { id: number; orderNumber: string; vendorName: string; collectionDate: string; collectedAmountPaise: number };
+type HandIn = {
+  id: number; remittanceNumber: string; submittedDate: string; submittedAt: string; depositMode: string; proofDocumentId: number | null;
+  allocatedAmountPaise: number; verifiedAmountPaise: number; variancePaise: number; status: string; rejectionReason: string | null; orderCount: number;
 };
-
-type RemittanceRow = {
-  id: number;
-  remittanceNumber: string;
-  submittedDate: string;
-  depositMode: string;
-  bankAccountCode: string;
-  depositReference: string;
-  proofDocumentId: number | null;
-  allocatedAmountPaise: number;
-  claimedAmountPaise: number;
-  verifiedAmountPaise: number;
-  variancePaise: number;
-  status: string;
-  rejectionReason: string | null;
-  notes: string;
-  submittedAt: string;
-  verifiedAt: string | null;
-  orderCount: number;
-};
-
-type DiscrepancyRow = {
-  id: number;
-  discrepancyNumber: string;
-  remittanceId: number;
-  discrepancyType: string;
-  amountPaise: number;
-  resolvedPaise: number;
-  resolutionStatus: string;
-  recoveryReference: string | null;
-  approvalReason: string | null;
-  createdAt: string;
-  resolvedAt: string | null;
-};
-
-type DeliveryCodData = {
-  agent: { id: number; name: string; vehicleType: string; vehicleNumber: string; availabilityStatus: string };
-  policy: { maxCodCustodyPaise: number; maxRemittanceAgeHours: number; autoBlockDispatch: boolean; isAgentSpecific: boolean };
-  summary: {
-    unremittedPaise: number;
-    pendingVerificationPaise: number;
-    openShortagePaise: number;
-    verifiedMonthToDatePaise: number;
-    gl1120BalancePaise: number;
-    oldestUnremittedCollectedAt: string | null;
-    oldestUnremittedAgeHours: number;
-    custodyLimitBreached: boolean;
-    remittanceSlaBreached: boolean;
-  };
-  openCollections: OpenCollectionRow[];
-  remittances: RemittanceRow[];
-  discrepancies: DiscrepancyRow[];
+type Shortage = { id: number; amountPaise: number; resolvedPaise: number };
+type CashData = {
+  policy: { maxCodCustodyPaise: number };
+  summary: { unremittedPaise: number; custodyLimitBreached: boolean; remittanceSlaBreached: boolean };
+  openCollections: OpenCollection[];
+  remittances: HandIn[];
+  discrepancies: Shortage[];
   receipts?: CashReceipt[];
 };
+type DepositMode = "company_cash_office" | "bank_deposit" | "upi_transfer" | "neft_imps";
 
-import type { CashReceipt } from "../lib/cod-receipts";
-
-const inr = (paise: number) => `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const PLACES: [DepositMode, string][] = [["company_cash_office", "Office"], ["bank_deposit", "Bank deposit"], ["upi_transfer", "UPI"], ["neft_imps", "Bank transfer"]];
+const placeName = (mode: string) => PLACES.find(([key]) => key === mode)?.[1] ?? "Hand-in";
+const money = (paise: number) => `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: Number(paise) % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const day = (value: string) => {
+  const date = parseStoredTime(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+};
 
 async function readJson<T>(response: Response): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(body.error || "COD custody request failed");
+  if (!response.ok) throw new Error(body.error || "Something went wrong. Try again.");
   return body;
 }
 
-export function DeliveryCodCenter({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
-  const [data, setData] = useState<DeliveryCodData | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
-  const [depositMode, setDepositMode] = useState<"bank_deposit" | "upi_transfer" | "neft_imps" | "company_cash_office">("bank_deposit");
-  const [depositReference, setDepositReference] = useState("");
-  const [notes, setNotes] = useState("");
-  const [proofFile, setProofFile] = useState<File | null>(null);
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
-  const [busy, setBusy] = useState(false);
+/** The status of one hand-in, in the rider's words. */
+function outcome(row: HandIn, receipt?: CashReceipt) {
+  if (row.status === "rejected") return { label: "Rejected", tone: styles.bad!, note: `${row.rejectionReason || "Not accepted"}. Hand it in again.` };
+  const short = receipt ? receipt.expectedPaise - receipt.receivedPaise : row.status === "verified_short" ? Math.abs(row.variancePaise) : 0;
+  if (receipt || row.status.startsWith("verified")) {
+    return { label: "Received", tone: styles.good!, note: short > 0 ? `Short by ${money(short)}${receipt?.notes ? `: ${receipt.notes}` : ""}` : "" };
+  }
+  return { label: "Waiting", tone: styles.wait!, note: "" };
+}
+
+export function DeliveryCodCenter() {
+  const [data, setData] = useState<CashData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-
-  const fetchCustody = useCallback(async () => {
-    const response = await authenticatedFetch("/api/delivery/cod-custody", { cache: "no-store" });
-    return readJson<DeliveryCodData>(response);
-  }, []);
+  const [handingIn, setHandingIn] = useState(false);
+  const [leftOut, setLeftOut] = useState<Record<number, boolean>>({});
+  const [mode, setMode] = useState<DepositMode>("company_cash_office");
+  const [reference, setReference] = useState("");
+  const [slip, setSlip] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  // One key per hand-in, so a retry after a dropped connection cannot create a second one.
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const submitting = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const body = await fetchCustody();
-      setData(body);
+      setData(await readJson<CashData>(await authenticatedFetch("/api/delivery/cod-custody", { cache: "no-store" })));
       setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load COD custody ledger");
+      setError((reason as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [fetchCustody]);
-
+  }, []);
   useEffect(() => {
-    let active = true;
-    void fetchCustody()
-      .then((body) => {
-        if (!active) return;
-        setData(body);
-        setError("");
-      })
-      .catch((reason) => {
-        if (!active) return;
-        setError(reason instanceof Error ? reason.message : "Could not load COD custody ledger");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [fetchCustody, refreshTrigger]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
 
-  const selectedCollections = useMemo(
-    () => (data?.openCollections ?? []).filter((row) => selectedIds[row.id]),
-    [data, selectedIds],
-  );
-  const selectedTotalPaise = useMemo(
-    () => selectedCollections.reduce((sum, row) => sum + Number(row.collectedAmountPaise || 0), 0),
-    [selectedCollections],
-  );
-  const claimedRupees = selectedTotalPaise > 0 ? (selectedTotalPaise / 100).toFixed(2) : "";
+  const open = data?.openCollections ?? [];
+  const chosen = open.filter((row) => !leftOut[row.id]);
+  const total = chosen.reduce((sum, row) => sum + Number(row.collectedAmountPaise || 0), 0);
+  const needsSlip = mode !== "company_cash_office";
+  const shortage = (data?.discrepancies ?? []).reduce((sum, row) => sum + Math.max(0, row.amountPaise - row.resolvedPaise), 0);
+  const receiptFor = (id: number) => data?.receipts?.find((receipt) => receipt.remittanceId === id);
 
-  const toggleCollection = (id: number, checked: boolean) => {
-    setSelectedIds((current) => ({ ...current, [id]: checked }));
-  };
-
-  const viewProof = async (documentId: number, refNumber: string) => {
-    setBusy(true);
+  const viewSlip = async (documentId: number, name: string) => {
     setError("");
     try {
       const response = await authenticatedFetch(`/api/documents/${documentId}`, { cache: "no-store" });
-      if (!response.ok) throw new Error("Deposit proof download failed");
+      if (!response.ok) throw new Error("The slip could not be downloaded.");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = `COD-proof-${refNumber}`;
+      link.download = `COD-proof-${name}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Deposit proof download failed");
-    } finally {
-      setBusy(false);
+      setError((reason as Error).message);
     }
   };
 
-  const submitRemittance = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedCollections.length) {
-      setError("Select one or more whole COD orders to remit.");
-      return;
-    }
-    const needsBankProof = depositMode !== "company_cash_office";
-    if (needsBankProof && !proofFile) {
-      setError("Upload the bank CDM slip, UPI receipt, or NEFT/IMPS proof before submitting.");
-      return;
-    }
-    const claimedAmountPaise = Math.round(Number(claimedRupees || 0) * 100);
-    if (!Number.isInteger(claimedAmountPaise) || claimedAmountPaise <= 0) {
-      setError("Enter a valid positive deposit amount.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setMessage("");
+    if (submitting.current) return;
+    if (!chosen.length) { setError("Choose at least one order."); return; }
+    if (needsSlip && !slip) { setError("Add a photo of the slip or receipt."); return; }
+    submitting.current = true; setBusy(true); setError(""); setMessage("");
     try {
       let proofDocumentId: number | undefined;
-      if (proofFile) {
+      if (slip) {
         const form = new FormData();
         form.set("purpose", "cod_deposit_proof");
-        form.set("file", proofFile);
-        const docRes = await authenticatedFetch("/api/documents", { method: "POST", body: form });
-        const docBody = await readJson<{ document?: { id: number } }>(docRes);
-        if (!docBody.document?.id) throw new Error("Deposit proof upload did not return a document ID");
-        proofDocumentId = docBody.document.id;
+        form.set("file", slip);
+        const uploaded = await readJson<{ document?: { id: number } }>(await authenticatedFetch("/api/documents", { method: "POST", body: form }));
+        if (!uploaded.document?.id) throw new Error("The photo could not be uploaded.");
+        proofDocumentId = uploaded.document.id;
       }
-
-      const response = await authenticatedFetch("/api/delivery/cod-remittances", {
+      await readJson(await authenticatedFetch("/api/delivery/cod-remittances", {
         method: "POST",
         body: JSON.stringify({
-          idempotencyKey,
-          collectionIds: selectedCollections.map((row) => row.id),
-          claimedAmountPaise,
-          depositMode,
-          depositReference: depositReference.trim(),
+          idempotencyKey: key,
+          collectionIds: chosen.map((row) => row.id),
+          claimedAmountPaise: total,
+          depositMode: mode,
+          depositReference: reference.trim(),
           ...(proofDocumentId ? { proofDocumentId } : {}),
-          notes: notes.trim(),
+          notes: "",
         }),
-      });
-      const result = await readJson<{ remittance: { remittanceNumber: string; bankAccountCode: string }; replayed?: boolean }>(response);
-      setMessage(
-        `${result.remittance.remittanceNumber} submitted (${selectedCollections.length} whole order(s), target GL ${result.remittance.bankAccountCode})${result.replayed ? " (idempotent replay)" : ""}. GL 1120 clears only after Finance Admin verification.`,
-      );
-      setSelectedIds({});
-      setDepositReference("");
-      setNotes("");
-      setProofFile(null);
-      setIdempotencyKey(crypto.randomUUID());
+      }));
+      setMessage(`${money(total)} handed in. It shows as Waiting until the office confirms it.`);
+      setHandingIn(false); setLeftOut({}); setReference(""); setSlip(null); setKey(crypto.randomUUID());
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Remittance submission failed");
+      setError((reason as Error).message);
     } finally {
-      setBusy(false);
+      submitting.current = false; setBusy(false);
     }
   };
 
-  if (loading && !data) {
-    return (
-      <section className="portal-panel">
-        <div className="recovery-loading"><span className="catalogue-loader" /> Loading rider COD custody ledger…</div>
-      </section>
-    );
-  }
-  const receiptFor = (remittanceId: number) => data?.receipts?.find((receipt) => receipt.remittanceId === remittanceId);
-  if (!data) {
-    return null;
-  }
-
-  return (
-    <div className="portal-stack">
-      <section className="portal-panel">
-        <div className="portal-panel-heading">
-          <div>
-            <span className="portal-kicker">PLATFORM COD CUSTODY (GL 1120)</span>
-            <h2>Cash custody & deposit remittance</h2>
-            <p>
-              Whole-order remittance only. Uploading proof submits a deposit batch (`submitted`) — Account `1120` is credited only after Finance Admin verification.
-            </p>
-          </div>
-          <button className="portal-outline" disabled={loading || busy} onClick={() => void load()} type="button">
-            <RefreshCw size={15} /> Refresh COD ledger
-          </button>
+  return <>
+    <header className={styles.header}><h1>Cash</h1></header>
+    <div className={styles.body}>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {message && <p className={styles.success} role="status">{message}</p>}
+      {!data ? (loading ? <p className={styles.empty} role="status">Loading your cash…</p>
+        : <button className={styles.outline} onClick={() => void load()} type="button"><RefreshCw size={18} /> Try again</button>) : <>
+        <div className={`${styles.card} ${styles.hero}`}>
+          <span className={styles.muted}>Cash with you</span>
+          <strong>{money(data.summary.unremittedPaise)}</strong>
+          <span className={styles.muted}>{open.length ? `from ${open.length} order${open.length === 1 ? "" : "s"}` : "Nothing to hand in"}</span>
         </div>
+        {(data.summary.custodyLimitBreached || data.summary.remittanceSlaBreached) && <p className={styles.notice} role="status">
+          {data.summary.custodyLimitBreached ? `You are holding more than the ${money(data.policy.maxCodCustodyPaise)} limit. ` : "You have been holding this cash too long. "}Please hand it in.
+        </p>}
+        {shortage > 0 && <p className={styles.notice} role="status">Cash short: {money(shortage)} still to be settled with the office.</p>}
 
-        {error && <div className="auth-message error" role="alert">{error}</div>}
-        {message && <div className="auth-message success" role="status">{message}</div>}
+        {open.length > 0 && !handingIn && <button className={styles.primary} onClick={() => { setHandingIn(true); setMessage(""); setError(""); }} type="button"><Landmark size={18} /> Hand in cash</button>}
+        {open.length > 0 && handingIn && <form className={`${styles.card} ${styles.form}`} onSubmit={(event) => void submit(event)}>
+          <fieldset>
+            <legend>Orders</legend>
+            {open.map((row) => <label className={styles.choice} key={row.id}>
+              <input checked={!leftOut[row.id]} onChange={(event) => setLeftOut((current) => ({ ...current, [row.id]: !event.target.checked }))} type="checkbox" />
+              <span>{row.orderNumber}<br /><small className={styles.muted}>{row.vendorName}</small></span>
+              <strong>{money(row.collectedAmountPaise)}</strong>
+            </label>)}
+          </fieldset>
+          <fieldset>
+            <legend>Where did you hand it in?</legend>
+            {PLACES.map(([value, label]) => <label className={styles.choice} key={value}>
+              <input checked={mode === value} name="cash-place" onChange={() => setMode(value)} type="radio" /><span>{label}</span>
+            </label>)}
+          </fieldset>
+          <label className={styles.field}>{needsSlip ? "Slip or transaction number" : "Receipt number (optional)"}
+            <input maxLength={100} onChange={(event) => setReference(event.target.value)} required={needsSlip} value={reference} />
+          </label>
+          <label className={styles.field}>{needsSlip ? "Photo of the slip or receipt" : "Photo of the receipt (optional)"}
+            <input accept=".jpg,.jpeg,.png,.pdf" onChange={(event) => setSlip(event.target.files?.[0] ?? null)} type="file" />
+          </label>
+          <button className={styles.primary} disabled={busy || !chosen.length} type="submit">{busy ? "Sending…" : `Hand in ${money(total)}`}</button>
+          <button className={styles.outline} disabled={busy} onClick={() => { setHandingIn(false); setError(""); }} type="button">Cancel</button>
+        </form>}
 
-        {(data.summary.custodyLimitBreached || data.summary.remittanceSlaBreached) && (
-          <div className="portal-note warning">
-            <ShieldAlert size={19} />
-            <span>
-              <strong>
-                {data.summary.custodyLimitBreached ? "Custody cap exceeded" : "Remittance SLA overdue"}
-              </strong>
-              <small>
-                {data.summary.custodyLimitBreached && `Unremitted cash (${inr(data.summary.unremittedPaise)}) exceeds limit (${inr(data.policy.maxCodCustodyPaise)}). `}
-                {data.summary.remittanceSlaBreached && `Oldest unremitted order is ${data.summary.oldestUnremittedAgeHours.toFixed(1)}h old (SLA ${data.policy.maxRemittanceAgeHours}h). `}
-                Please remit collected COD cash promptly.
-              </small>
-            </span>
-          </div>
-        )}
-
-        <div className="portal-metrics">
-          <article>
-            <span className={data.summary.custodyLimitBreached ? "red" : "amber"}><IndianRupee size={19} /></span>
-            <div>
-              <small>Cash in hand (unremitted)</small>
-              <strong>{inr(data.summary.unremittedPaise)}</strong>
-              <em>Limit {inr(data.policy.maxCodCustodyPaise)} · {data.summary.oldestUnremittedAgeHours.toFixed(1)}h oldest</em>
-            </div>
-          </article>
-          <article>
-            <span className="blue"><Clock3 size={19} /></span>
-            <div>
-              <small>Pending Finance verify</small>
-              <strong>{inr(data.summary.pendingVerificationPaise)}</strong>
-              <em>Submitted batches awaiting review</em>
-            </div>
-          </article>
-          <article>
-            <span className={data.summary.openShortagePaise > 0 ? "red" : "green"}><AlertTriangle size={19} /></span>
-            <div>
-              <small>Open cash shortages</small>
-              <strong>{inr(data.summary.openShortagePaise)}</strong>
-              <em>Remains in GL 1120 until settled</em>
-            </div>
-          </article>
-          <article>
-            <span className="green"><Landmark size={19} /></span>
-            <div>
-              <small>Total custody (GL 1120)</small>
-              <strong>{inr(data.summary.gl1120BalancePaise)}</strong>
-              <em>Verified MTD: {inr(data.summary.verifiedMonthToDatePaise)}</em>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">WHOLE-ORDER DEPOSIT BATCH</span>
-            <h2>Submit COD remittance</h2>
-            <p>Select complete COD orders collected at doorstep. Bank/UPI deposits require a unique UTR/slip reference and receipt proof.</p>
-          </div>
-        </div>
-
-        {!data.openCollections.length ? (
-          <p className="procurement-empty">No unremitted COD collections are currently held by you.</p>
-        ) : (
-          <form className="portal-stack" onSubmit={(event) => void submitRemittance(event)}>
-            <div className="portal-table-wrap">
-              <table className="portal-table">
-                <thead>
-                  <tr>
-                    <th>Select</th>
-                    <th>Collection #</th>
-                    <th>Order #</th>
-                    <th>Pharmacy</th>
-                    <th>Date</th>
-                    <th>Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.openCollections.map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <input
-                          aria-label={`Select COD order ${row.orderNumber}`}
-                          checked={Boolean(selectedIds[row.id])}
-                          onChange={(event) => toggleCollection(row.id, event.target.checked)}
-                          type="checkbox"
-                        />
-                      </td>
-                      <td><strong>{row.collectionNumber}</strong></td>
-                      <td>{row.orderNumber}</td>
-                      <td>{row.vendorName}</td>
-                      <td>{row.collectionDate}</td>
-                      <td><strong>{inr(row.collectedAmountPaise)}</strong></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="portal-form-grid">
-              <label className="portal-field">
-                <span>Selected whole-order total (COD-OD-09)</span>
-                <input readOnly value={inr(selectedTotalPaise)} />
-              </label>
-              <label className="portal-field">
-                <span>Claimed remittance amount (₹)</span>
-                <input readOnly value={claimedRupees || "0.00"} />
-              </label>
-              <label className="portal-field">
-                <span>Deposit mode *</span>
-                <select
-                  onChange={(event) => setDepositMode(event.target.value as typeof depositMode)}
-                  value={depositMode}
-                >
-                  <option value="bank_deposit">Bank CDM / Branch Cash Deposit (→ GL 1012)</option>
-                  <option value="upi_transfer">UPI Transfer (→ GL 1012)</option>
-                  <option value="neft_imps">NEFT / IMPS (→ GL 1012)</option>
-                  <option value="company_cash_office">Company Cash Office Handover (→ GL 1011)</option>
-                </select>
-              </label>
-              <label className="portal-field">
-                <span>{depositMode === "company_cash_office" ? "Cash receipt / slip ref (optional)" : "Unique UTR / CDM slip reference *"}</span>
-                <input
-                  maxLength={100}
-                  onChange={(event) => setDepositReference(event.target.value)}
-                  placeholder={depositMode === "company_cash_office" ? "OFF-RCPT-..." : "UTR / CDM slip number"}
-                  required={depositMode !== "company_cash_office"}
-                  value={depositReference}
-                />
-              </label>
-              <label className="portal-field">
-                <span>Deposit proof (JPG, PNG, PDF){depositMode !== "company_cash_office" ? " *" : " (optional)"}</span>
-                <input
-                  accept=".jpg,.jpeg,.png,.pdf"
-                  aria-label="COD deposit proof file"
-                  onChange={(event) => setProofFile(event.target.files?.[0] ?? null)}
-                  type="file"
-                />
-              </label>
-              <label className="portal-field">
-                <span>Notes</span>
-                <input
-                  maxLength={250}
-                  onChange={(event) => setNotes(event.target.value)}
-                  placeholder="Branch location or deposit remarks"
-                  value={notes}
-                />
-              </label>
-            </div>
-
-            <div className="panel-actions">
-              <button
-                className="portal-primary"
-                disabled={busy || !selectedCollections.length}
-                type="submit"
-              >
-                <Upload size={15} /> {busy ? "Submitting remittance…" : `Submit ${selectedCollections.length} order(s) (${inr(selectedTotalPaise)})`}
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
-
-      <div className="portal-split">
-        <section className="portal-panel">
-          <h2>My remittance batches</h2>
-          <div className="history-cards">
-            {data.remittances.map((row) => (
-              <article key={row.id}>
-                <span><CheckCircle2 size={18} /></span>
-                <div>
-                  <strong>{row.remittanceNumber} · {row.status === "submitted" && receiptFor(row.id) ? "cash received" : row.status.replaceAll("_", " ")}</strong>
-                  {receiptFor(row.id) && <small>Received {inr(receiptFor(row.id)!.receivedPaise)} on {receiptFor(row.id)!.receivedDate}{receiptFor(row.id)!.receivedPaise < receiptFor(row.id)!.expectedPaise ? ` · short by ${inr(receiptFor(row.id)!.expectedPaise - receiptFor(row.id)!.receivedPaise)}: ${receiptFor(row.id)!.notes}` : ""}</small>}
-                  <small>
-                    {row.depositMode.replaceAll("_", " ")} (GL {row.bankAccountCode}) · Ref: {row.depositReference} · {row.orderCount} order(s)
-                  </small>
-                  <em>
-                    Allocated {inr(row.allocatedAmountPaise)} · Claimed {inr(row.claimedAmountPaise)} · Verified {inr(row.verifiedAmountPaise)}
-                    {row.variancePaise !== 0 ? ` · Variance ${inr(row.variancePaise)}` : ""}
-                    {row.rejectionReason ? ` · Rejected: ${row.rejectionReason}` : ""}
-                  </em>
-                </div>
-                {row.proofDocumentId && (
-                  <button
-                    className="portal-outline"
-                    disabled={busy}
-                    onClick={() => void viewProof(row.proofDocumentId!, row.remittanceNumber)}
-                    type="button"
-                  >
-                    Proof
-                  </button>
-                )}
-              </article>
-            ))}
-            {!data.remittances.length && <p className="procurement-empty">No COD remittances submitted yet.</p>}
-          </div>
-        </section>
-
-        <section className="portal-panel">
-          <h2>Shortage & discrepancy notices</h2>
-          <div className="history-cards">
-            {data.discrepancies.map((row) => (
-              <article key={row.id}>
-                <span><AlertTriangle size={18} /></span>
-                <div>
-                  <strong>{row.discrepancyNumber} · {inr(row.amountPaise)}</strong>
-                  <small>
-                    {row.resolutionStatus.replaceAll("_", " ")} · Resolved {inr(row.resolvedPaise)} · Balance {inr(row.amountPaise - row.resolvedPaise)}
-                  </small>
-                  <em>
-                    {row.recoveryReference ? `Ref: ${row.recoveryReference}` : row.approvalReason || "Awaiting recovery or Admin resolution"}
-                  </em>
-                </div>
-              </article>
-            ))}
-            {!data.discrepancies.length && <p className="procurement-empty">No open or historical COD shortages.</p>}
-          </div>
-        </section>
-      </div>
+        <p className={styles.label}>Past hand-ins</p>
+        {!data.remittances.length && <p className={styles.empty}>Cash you hand in appears here.</p>}
+        <ul>{data.remittances.map((row) => {
+          const status = outcome(row, receiptFor(row.id));
+          return <li className={styles.card} key={row.id}>
+            <div className={styles.row}><strong>{money(row.allocatedAmountPaise)}</strong><span className={`${styles.pill} ${status.tone}`}>{status.label}</span></div>
+            <div className={styles.muted}>{placeName(row.depositMode)} · {day(row.submittedAt || row.submittedDate)} · {row.orderCount} order{row.orderCount === 1 ? "" : "s"}</div>
+            {status.note && <div className={styles.muted}>{status.note}</div>}
+            {row.proofDocumentId && <button className={styles.link} onClick={() => void viewSlip(row.proofDocumentId!, row.remittanceNumber)} type="button">View slip</button>}
+          </li>;
+        })}</ul>
+      </>}
     </div>
-  );
+  </>;
 }

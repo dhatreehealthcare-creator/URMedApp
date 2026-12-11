@@ -3058,5 +3058,5 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 
 /* Signed-in delivery partner: the workspace fills the screen; the account card shows on its own tab. */
 .protected-route[data-rider-view] .delivery-route-main { width: 100%; padding: 0; }
-.protected-route[data-rider-view]:not([data-rider-view="account"]) > .protected-session { display: none; }
-.protected-route[data-rider-view="account"] > .protected-session { padding-bottom: 96px; }
+/* A signed-in rider has their own Account screen, so the sign-in card is not shown. */
+.protected-route[data-rider-view] > .protected-session { display: none; }

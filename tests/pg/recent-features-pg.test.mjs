@@ -95,7 +95,6 @@ INSERT INTO customer_addresses (id,profile_id,label,address,latitude,longitude,i
   const gps = () => ({ latitude: "17.4351", longitude: "78.4101", accuracy: 8, capturedAt: new Date().toISOString() });
   const step = async (id, status, extra = {}) => { await new Promise((resolve) => setTimeout(resolve, 20)); const response = await track(id, status, "r1", { ...gps(), ...extra }); assert.equal(response.status, 200, `${status}: ${await response.clone().text()}`); };
   const details = (id, token = "r1") => riderRoute.GET(request(`/api/delivery?orderId=${id}`, token));
-  const read = async (id) => { const response = await details(id); assert.equal(response.status, 200, await response.clone().text()); return (await response.json()).delivery; };
   const placeReadyOrder = async () => {
     const placed = await ordersRoute.POST(request("/api/orders", "cust", "POST", { items: [{ inventoryId: 1, quantity: 2 }], customerAddressId: 1, paymentMethod: "cod", deliveryMethod: "urmed", placeOfSupplyStateCode: "36" }));
     const order = (await placed.json()).order;

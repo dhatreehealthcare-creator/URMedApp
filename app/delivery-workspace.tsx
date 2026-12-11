@@ -6,6 +6,8 @@ import { authenticatedFetch } from "./marketplace-client";
 import { BrandLogo } from "./brand-logo";
 import { DeliveryCodCenter } from "./delivery-cod-center";
 import { DeliveryDetails } from "./delivery-details";
+import { DeliveryHistory } from "./delivery-history";
+import { DeliveryAccount } from "./delivery-account";
 import { parseStoredTime } from "../lib/india-time";
 import styles from "./delivery-workspace.module.css";
 
@@ -16,7 +18,6 @@ type Assignment = {
   assignedAt: string | null; deliveredAt: string | null; proofDocumentId: number | null;
 };
 type DeliveryData = { profile: { name: string; email: string }; agent: { vehicleType: string; vehicleNumber: string; availabilityStatus: string }; assignments: Assignment[] };
-/** "account" shows the sign-in card that surrounds this workspace. */
 export type RiderView = "deliveries" | "cash" | "account";
 type List = "active" | "completed";
 
@@ -229,6 +230,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
   const online = Boolean(data && (liveTracking || data.agent.availabilityStatus !== "offline"));
   const showList = (next: List) => { setList(next); setOpenOrderId(null); onViewChange("deliveries"); };
   const openDetails = (orderId: number) => { setError(""); setMessage(""); setOpenOrderId(orderId); };
+  const toggleOnline = () => { if (online) setLiveTracking(false); void availability(online ? "offline" : "available"); };
 
   const tabs = [
     { key: "deliveries", label: "Deliveries", icon: Home, current: view === "deliveries" && list === "active", open: () => showList("active") },
@@ -257,7 +259,10 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
   }
 
   return <div className={styles.app}>
-    {view === "deliveries" && <>
+    {view === "deliveries" && list === "completed" && (data ? <DeliveryHistory jobs={completed} onOpen={openDetails} />
+      : <p className={styles.state} role="status">{loading && !loadError ? "Loading your history…" : loadError || "Your history could not be loaded"}</p>)}
+
+    {view === "deliveries" && list === "active" && <>
       <header className={styles.brand}><BrandLogo reversed /><p>Delivery Partner</p></header>
       <div className={styles.sheet}>
         {!data ? (
@@ -275,7 +280,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
               <h1>Hi {data.profile.name.trim().split(/\s+/)[0]},</h1>
               <p className={online ? styles.online : styles.offline}><i />{locating ? "Getting your location…" : online ? "You’re Online" : "You’re Offline"}</p>
             </div>
-            <button aria-checked={online} aria-label="Available for deliveries" className={styles.switch} disabled={locating} onClick={() => { if (online) setLiveTracking(false); void availability(online ? "offline" : "available"); }} role="switch" type="button"><span /></button>
+            <button aria-checked={online} aria-label="Available for deliveries" className={styles.switch} disabled={locating} onClick={toggleOnline} role="switch" type="button"><span /></button>
           </section>
 
           <section aria-label="Delivery summary" className={styles.summary}>
@@ -301,7 +306,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
           <div className={styles.toolbar}>
             <div aria-label="My deliveries" className={styles.tabs} role="group">
               <button aria-pressed={list === "active"} onClick={() => showList("active")} type="button">Active ({active.length})</button>
-              <button aria-pressed={list === "completed"} onClick={() => showList("completed")} type="button">Completed ({completed.length})</button>
+              <button aria-pressed={false} onClick={() => showList("completed")} type="button">Completed ({completed.length})</button>
             </div>
             <button aria-expanded={filtersOpen} aria-label={filtering ? "Filters (on)" : "Filters"} className={`${styles.icon} ${filtering ? styles.iconOn : ""}`} onClick={() => setFiltersOpen((open) => !open)} type="button"><ListFilter size={20} /></button>
             <button aria-label="Refresh deliveries" className={styles.icon} disabled={loading} onClick={() => void load()} type="button"><RefreshCw className={loading ? styles.spin : undefined} size={20} /></button>
@@ -342,6 +347,9 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
     </>}
 
     {view === "cash" && <div className={styles.cash}><DeliveryCodCenter /></div>}
+
+    {view === "account" && <DeliveryAccount busy={locating} error={error} onToggleOnline={toggleOnline} online={online}
+      rider={data ? { name: data.profile.name, email: data.profile.email, vehicleType: data.agent.vehicleType, vehicleNumber: data.agent.vehicleNumber } : null} />}
 
     <nav aria-label="Delivery sections" className={styles.nav}>
       {tabs.map(({ key, label, icon: Icon, current, open }) =>
