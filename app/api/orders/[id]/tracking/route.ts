@@ -13,6 +13,7 @@ import {
 import { nextDeliveryStatuses, orderStatusForDeliveryStatus, workflowStatusLabels, type DeliveryMethod, type WorkflowRole } from "../../../../../lib/order-workflow";
 import { prepareCodSelfDeliveryGlStatements, prepareCodUrmedDeliveryGlStatements } from "../../../../../lib/cod-gl";
 import { prepareOnlineOrderDeliveryGlStatements } from "../../../../../lib/sales-gl";
+import { riderSafeEvent } from "../../../../../lib/rider-privacy";
 import { allocateEntityId } from "../../../../../lib/sequence";
 import {
   enqueueTransactionalEmail,
@@ -131,7 +132,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         FROM delivery_events e LEFT JOIN account_profiles actor ON actor.id = e.actor_profile_id
         WHERE e.order_id = ? ORDER BY e.created_at, e.id`).bind(orderId).all();
     });
-    return privateJson({ events: events.results });
+    const seen = events.results as object[];
+    return privateJson({ events: profile.role === "delivery" ? seen.map(riderSafeEvent) : seen });
   } catch (error) {
     if (error instanceof TrackingRouteError) {
       return privateJson(error.body ?? { error: error.message }, { status: error.status });

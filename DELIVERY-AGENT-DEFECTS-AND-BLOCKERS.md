@@ -59,5 +59,6 @@ If approved later: DA-03 would need new delivery and assignment status values, a
 ## After the My Deliveries redesign (11 December 2026)
 
 - Fixed on this screen: DA-10 (pharmacy name always shown), DA-14, DA-15 (this screen only; the Cash tab is unchanged), DA-18.
-- **DA-19, Medium, open:** `GET /api/orders` still returns the customer's name, delivery address and items to a rider **after delivery** (cancelled orders are now refused). The rider screen does not use it. Fix needs approval.
+- **DA-19, fixed** (was Medium): `GET /api/orders` still returns the customer's name, delivery address and items to a rider **after delivery** (cancelled orders are now refused). The rider screen does not use it. Fix needs approval.
 - DA-13 is now more visible: if the cash API fails, the Cash tab is blank. The delivery list is not affected.
+- **DA-20, fixed** (was Low): `GET /api/orders/[id]/tracking` gives the rider the customer's name on the "order placed" event. Found while validating Delivery Details; see `DELIVERY-AGENT-TEST-REPORT.md`.

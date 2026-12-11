@@ -22,9 +22,9 @@ test("generic order and tracking responses are explicitly private and non-cachea
   const list = read("../app/api/orders/route.ts");
   const tracking = read("../app/api/orders/[id]/tracking/route.ts");
   assert.match(list, /"Cache-Control": "private, no-store"/);
-  assert.match(list, /Response\.json\(\{ orders \}, \{ headers: privateResponseHeaders \}\)/);
+  assert.match(list, /Response\.json\(\{ orders: profile\.role === "delivery" \? orders\.map\(riderSafeOrder\) : orders \}, \{ headers: privateResponseHeaders \}\)/);
   assert.match(tracking, /headers\.set\("Cache-Control", "private, no-store"\)/);
-  assert.match(tracking, /return privateJson\(\{ events: events\.results \}\)/);
+  assert.match(tracking, /return privateJson\(\{ events: profile\.role === "delivery" \? seen\.map\(riderSafeEvent\) : seen \}\)/);
 });
 
 test("online delivery journal credits medicine, GST, and delivery income against the full receipt", () => {

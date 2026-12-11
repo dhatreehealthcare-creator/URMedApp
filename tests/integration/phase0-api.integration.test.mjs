@@ -4672,6 +4672,16 @@ export async function runPhase0IntegrationSuite() {
     }), 200, "deliver URMed COD-1 with exact cash");
     assert.equal(del1.payload.paymentStatus, "paid");
 
+    // After delivery the rider's other two order APIs give nothing about the customer (D1).
+    const delivered = (await expectStatus(api("/api/orders", { token: context.tokens.delivery }), 200, "rider order list after delivery")).payload.orders.find((order) => order.id === cod1.orderId);
+    assert.deepEqual([delivered.customerName, delivered.deliveryAddress, delivered.items], ["", "", ""]);
+    const deliveredHistory = (await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, { token: context.tokens.delivery }), 200, "rider history after delivery")).payload.events;
+    for (const events of [deliveredHistory, delivered.trackingEvents]) {
+      assert.ok(events.filter((event) => event.actorRole === "customer").every((event) => event.actorName === "Customer"));
+    }
+    const asAdmin = (await expectStatus(api("/api/orders", { token: context.tokens.admin }), 200, "admin order list")).payload.orders.find((order) => order.id === cod1.orderId);
+    assert.ok(asAdmin.customerName && asAdmin.deliveryAddress && asAdmin.items, "administrators still see the order in full");
+
     await expectStatus(api(`/api/orders/${cod2.orderId}/tracking`, {
       token: context.tokens.delivery,
       json: {

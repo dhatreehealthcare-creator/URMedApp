@@ -134,6 +134,19 @@ INSERT INTO customer_addresses (id,profile_id,label,address,latitude,longitude,i
     for (const bad of ["0", "-1", "abc", "999999", "1.5"]) assert.equal((await details(bad)).status, 404, bad);
   });
 
+  // The two other places a rider can read an order: the shared order list and the status history.
+  const orderRow = async (id, token = "r1") => (await (await ordersRoute.GET(request("/api/orders", token))).json()).orders.find((row) => row.id === id);
+  const history = async (id, token = "r1") => (await (await trackingRoute.GET(request(`/api/orders/${id}/tracking`, token), params(id))).json()).events;
+
+  await t.test("while the job is live, the order list has what the rider needs, and history says only 'Customer'", async () => {
+    const row = await orderRow(order.id);
+    assert.deepEqual([row.customerName, row.deliveryAddress], ["Asha Customer", "Plot 12 Jubilee Hills"]);
+    assert.match(row.items, /Sampacet/);
+    for (const events of [await history(order.id), row.trackingEvents]) {
+      assert.deepEqual(events.filter((event) => event.actorRole === "customer").map((event) => event.actorName), ["Customer"]);
+    }
+  });
+
   await t.test("picked up, then on the way: statuses and times are the recorded ones", async () => {
     await step(order.id, "picked_up");
     let delivery = await read(order.id);
@@ -160,6 +173,23 @@ INSERT INTO customer_addresses (id,profile_id,label,address,latitude,longitude,i
     assert.deepEqual([delivery.customerName, delivery.customerPhone, delivery.deliveryAddress, delivery.latitude, delivery.longitude, delivery.items], ["", "", "", "", "", []]);
     assert.equal(delivery.deliveryStatus, "delivered");
     assert.ok(delivery.deliveredAt);
+  });
+
+  await t.test("delivered: no rider request returns the customer's name, address or medicines", async () => {
+    const row = await orderRow(order.id);
+    assert.ok(row, "the order is still listed");
+    assert.deepEqual([row.customerName, row.deliveryAddress, row.items], ["", "", ""]);
+    const seen = JSON.stringify([row, await history(order.id), await read(order.id), await (await riderRoute.GET(request("/api/delivery", "r1"))).json()]);
+    for (const value of ["Asha", "Plot 12", "Sampacet", "9000000003", "c@x.test", "17.4350", "78.4100"]) assert.equal(seen.includes(value), false, value);
+  });
+
+  await t.test("the customer, the pharmacy and the administrator still see everything they did", async () => {
+    for (const token of ["cust", "vendor", "admin"]) {
+      const row = await orderRow(order.id, token);
+      assert.deepEqual([row.customerName, row.deliveryAddress], ["Asha Customer", "Plot 12 Jubilee Hills"], token);
+      assert.match(row.items, /Sampacet/, token);
+      assert.ok((await history(order.id, token)).some((event) => event.actorName === "Asha Customer"), token);
+    }
   });
 
   await t.test("cancelled: nothing at all, even if the assignment was left open", async () => {

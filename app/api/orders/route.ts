@@ -6,6 +6,7 @@ import { errorResponse, requireLocalProfile } from "../../../lib/auth-server";
 import { asPositiveInteger, orderNumber } from "../../../lib/money";
 import { hasTableColumn } from "../../../lib/gl-shared";
 import { allocateFefo, calculateGst } from "../../../lib/order-controls";
+import { riderSafeOrder } from "../../../lib/rider-privacy";
 import { nextDeliveryStatuses, type DeliveryMethod, type WorkflowRole } from "../../../lib/order-workflow";
 import { detectStockLedgerCapabilities, insertStockLedgerFromInventoryPg } from "../../../lib/stock-ledger";
 import {
@@ -246,7 +247,7 @@ export async function GET(request: Request) {
         }),
       }));
     });
-    return Response.json({ orders }, { headers: privateResponseHeaders });
+    return Response.json({ orders: profile.role === "delivery" ? orders.map(riderSafeOrder) : orders }, { headers: privateResponseHeaders });
   } catch (error) {
     return errorResponse(error);
   }
