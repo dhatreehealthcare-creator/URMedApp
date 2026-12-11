@@ -2824,8 +2824,16 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 
 /* Vendor Screen 13: registration, verification, login and password recovery */
 .va-page { min-height: 100vh; width: 100%; display: grid; place-items: center; padding: 32px 16px; background: #F6F9F8; color: #102A43; font-family: var(--font-inter, Inter, system-ui, sans-serif); }
-.protected-route-vendor:has(.va-page) .protected-session { width: 100%; padding: 0; gap: 0; }
-.protected-route-vendor:has(.va-page) .protected-session-heading { display: none; }
+.protected-route:has(.va-page) .protected-session { width: 100%; padding: 0; gap: 0; }
+.protected-route:has(.va-page) .protected-session-heading { display: none; }
+/* The same card inside the storefront, where the page already has a header. */
+.va-page.va-inline { min-height: 0; background: transparent; padding-block: 20px; }
+.va-shared .auth-switch { width: 100%; margin: 0; }
+.va-shared .auth-switch button { min-height: 40px; font-size: 14px; }
+.va-shared .portal-field > span { font-size: 13px; }
+.va-shared .portal-field input { min-height: 48px; border-radius: 10px; font-size: 15px; }
+.va-shared .portal-primary { min-height: 48px; border-radius: 10px; font-size: 15px; }
+.va-shared .portal-link-button, .va-shared button.va-text-link { align-self: center; min-height: 40px; border: 0; background: none; font-size: 14px; cursor: pointer; }
 .va-card { width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 34px 32px; background: #fff; border: 1px solid #DCE8E2; border-radius: 18px; box-shadow: 0 12px 32px rgba(16, 42, 67, .07); }
 .va-card.wide { width: min(980px, 100%); padding: 0; overflow: hidden; }
 .va-card h1 { margin: 6px 0 0; font-weight: 800; font-size: 24px; line-height: 1.25; text-align: center; color: #102A43; letter-spacing: -.02em; }

@@ -32,7 +32,7 @@ test("customer onboarding requires an active account plus both provider-verified
 test("customer registration is one email, password, confirmation, name, and required mobile journey", () => {
   const panel = read("../app/auth-panel.tsx");
   assert.match(panel, /role === "customer" && password !== confirmPassword/);
-  assert.match(panel, /Confirm password \*/);
+  assert.match(panel, /label="Confirm password"[^\n]*required type="password"/);
   assert.match(panel, /role === "vendor" \|\| role === "customer"/);
   assert.match(panel, /customerVerificationReturnUrl\(window\.location\.origin\)/);
   assert.match(panel, /options: \{ emailRedirectTo, data: \{ role, name:/);

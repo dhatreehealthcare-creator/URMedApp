@@ -1,7 +1,8 @@
 "use client";
 
+import { CustomerArt, RiderArt, VendorAuthBrand, VendorAuthField, VendorMailArt } from "./vendor-auth-ui";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, KeyRound, LogOut, MailCheck, MessageSquareText, ShieldCheck } from "lucide-react";
+import { Bike, CheckCircle2, FileText, KeyRound, Lock, LogIn, LogOut, Mail, MailCheck, MapPin, MessageSquareText, ShieldCheck, Smartphone, Truck, UserRound } from "lucide-react";
 import { isRoleSessionAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
 import { isProviderIdentityConflict, SAFE_EMAIL_REGISTRATION_NOTICE, verifiedContactConflictMessage } from "../lib/auth-identity-messages";
 import { customerVerificationReturnUrl, getCustomerOnboardingStatus } from "../lib/customer-registration";
@@ -82,7 +83,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
   const [mode, setMode] = useState<"register" | "login">(provisionedRole ? "login" : "register");
   const [method, setMethod] = useState<"email" | "phone">("email");
   const [name, setName] = useState("");
-  const [businessName, setBusinessName] = useState("");
+  const [businessName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -362,94 +363,97 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
   }
 
   if (registrationSubmitted) {
-    return <section className="portal-panel auth-panel-live auth-success-panel">
-      <div className="auth-success-icon"><CheckCircle2 size={48} /></div>
-      <h2>Registration submitted</h2>
-      <p>{message || SAFE_EMAIL_REGISTRATION_NOTICE}</p>
-      <button className="portal-primary wide" onClick={() => { setRegistrationSubmitted(false); setMode("login"); setMessage(""); setError(""); }} type="button">Go to Login</button>
-    </section>;
+    return <div className={`va-page${role === "customer" ? " va-inline" : ""}`}><section className="va-card va-shared">
+      <VendorAuthBrand label={role === "delivery" ? "Delivery Partner" : "Customer Account"} />
+      <VendorMailArt />
+      <h1>Registration Submitted!</h1>
+      <p className="va-lead">{message || SAFE_EMAIL_REGISTRATION_NOTICE}</p>
+      <button className="va-primary" onClick={() => { setRegistrationSubmitted(false); setMode("login"); setMessage(""); setError(""); }} type="button">Go to Login</button>
+    </section></div>;
   }
 
   const resetAuthView = () => { setRegistrationSubmitted(false); setEmailVerificationPending(false); setMessage(""); setError(""); };
   const showVerifyPanel = emailVerificationPending && mode === "login";
   const isCustomer = role === "customer";
-  const showCustomerRegisterAside = isCustomer && mode === "register" && !provisionedRole && !config?.localTestAuth;
-  const showCustomerLoginAside = isCustomer && mode === "login" && !provisionedRole && !config?.localTestAuth && !showVerifyPanel;
+  const portalName = role === "admin" ? "Admin Portal" : role === "delivery" ? "Delivery Partner" : "Customer Account";
+  const title = mode === "register"
+    ? (isCustomer ? "Create Your Medby Account" : role === "delivery" ? "Create Your Password" : `Create ${role} account`)
+    : isCustomer ? "Welcome Back!" : role === "admin" ? "Admin Login" : "Delivery Login";
+  const lead = config?.localTestAuth ? "Sign in with a provisioned local test account."
+    : role === "delivery" ? "Use the email your administrator added you with."
+      : role === "admin" ? "Login to your Medby Admin Portal."
+        : mode === "register" ? "Register with your email and mobile number." : "Sign in to your Medby account.";
 
-  return <section className={`portal-panel auth-panel-live${showVerifyPanel ? " auth-panel-split" : ""}${showCustomerRegisterAside || showCustomerLoginAside ? " auth-panel-split customer-register-split" : ""}`}>
-    {showCustomerRegisterAside && <CustomerRegisterAside />}
-    {showCustomerLoginAside && <CustomerLoginAside />}
-    <div className="auth-panel-primary">
-      <div className="portal-panel-heading"><div>{!isCustomer && <span className="portal-kicker">LIVE {role.toUpperCase()} ACCESS</span>}<h2>{mode === "register" ? (isCustomer ? "Create Your Medby Account" : `Create ${role} account`) : isCustomer ? "Welcome Back!" : `${roleLabels[role]} login`}</h2>{isCustomer && mode === "login" ? <p>Sign in to your Medby account</p> : !isCustomer && <p>{config?.localTestAuth ? "Sign in with a provisioned local test account." : role === "delivery" ? "Use the email your administrator added you with." : provisionedRole ? `${roleLabels[role]} access requires a pre-provisioned active profile. Public registration cannot create this role.` : "Supabase secures the account, Twilio sends phone OTPs, and verified email links return the user to Medby."}</p>}</div><ShieldCheck size={23} /></div>
-      {!config?.supabase.ready && <div className="integration-warning"><KeyRound size={18} /><span><strong>{config?.localTestAuth ? "Local test account access" : "Private integration setup"}</strong><small>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "The screens are ready. Connect the test keys to send real OTPs and verification emails."}</small></span></div>}
+  if (mode === "register" && (isCustomer || role === "delivery")) {
+    return <div className={`va-page${isCustomer ? " va-inline" : ""}`}>
+      <section className="va-card wide va-shared">
+        <div className="va-register">
+          <aside className="va-intro">
+            <VendorAuthBrand label={portalName} />
+            <h2>{isCustomer ? "Customer Registration" : "Rider Sign-up"}</h2>
+            <p>{isCustomer ? "Join Medby and get your medicines from verified pharmacies near you." : "Set your password and start delivering medicines with Medby."}</p>
+            {isCustomer ? <CustomerArt /> : <RiderArt />}
+          </aside>
+          <div className="va-main">
+            <div className="va-mobile-brand"><VendorAuthBrand label={portalName} /></div>
+            <h1>{title}</h1>
+            <p className="va-lead">{isCustomer ? "Provide your details to create your account." : "Use the email your administrator added you with."}</p>
+            {message && <div className="va-notice success" role="status">{message}</div>}{error && <div className="va-notice error" role="alert">{error}</div>}
+            <form className="va-grid" onSubmit={submitEmail}>
+              {isCustomer && <VendorAuthField autoComplete="name" icon={<UserRound size={18} />} label="Full Name" maxLength={120} onChange={(event) => setName(event.target.value)} placeholder="Enter your name" required value={name} />}
+              {isCustomer && <VendorAuthField autoComplete="tel-national" hint="You will confirm this number with an OTP after verifying your email." icon={<Smartphone size={18} />} inputMode="numeric" label="Phone Number" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" placeholder="10-digit mobile number" prefix="+91" required value={phone} />}
+              <VendorAuthField autoComplete="email" icon={<Mail size={18} />} label="Email" maxLength={180} onChange={(event) => setEmail(event.target.value)} placeholder="Enter email address" required type="email" value={email} />
+              <VendorAuthField autoComplete="new-password" hint="At least 8 characters." icon={<Lock size={18} />} label="Password" minLength={8} onChange={(event) => setPassword(event.target.value)} placeholder="Enter password" required type="password" value={password} />
+              <VendorAuthField autoComplete="new-password" icon={<ShieldCheck size={18} />} label="Confirm password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Re-enter password" required type="password" value={confirmPassword} />
+
+              <div className="va-next">
+                <strong>After you verify your email</strong>
+                <ul>{isCustomer ? <>
+                  <li><Smartphone aria-hidden="true" size={17} /> Confirm your phone with an OTP</li>
+                  <li><FileText aria-hidden="true" size={17} /> Upload a prescription when a medicine needs one</li>
+                  <li><Truck aria-hidden="true" size={17} /> Order for home delivery or pickup</li>
+                </> : <>
+                  <li><LogIn aria-hidden="true" size={17} /> Log in with your email and new password</li>
+                  <li><Bike aria-hidden="true" size={17} /> Go online to receive deliveries</li>
+                  <li><MapPin aria-hidden="true" size={17} /> Allow location when you pick up and deliver</li>
+                </>}</ul>
+              </div>
+
+              <div className="va-actions">
+                <button className="va-outline" disabled={busy} onClick={() => { setMode("login"); resetAuthView(); }} type="button">{isCustomer ? "I have an account" : "I already have a password"}</button>
+                <button className="va-primary" disabled={busy} type="submit">{busy ? "Please wait…" : isCustomer ? "Register" : "Create password"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </div>;
+  }
+
+  return <div className={`va-page${isCustomer ? " va-inline" : ""}`}>
+    <section className="va-card va-shared">
+      <VendorAuthBrand label={portalName} />
+      <h1>{title}</h1>
+      <p className="va-lead">{lead}</p>
+      {!config?.supabase.ready && <div className="va-tip"><KeyRound aria-hidden="true" size={24} /><p>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "Sign-in is not connected yet."}</p></div>}
       {!provisionedRole && !config?.localTestAuth && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); resetAuthView(); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); resetAuthView(); }} type="button">Login</button></div>}
       {!provisionedRole && !config?.localTestAuth && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
-      {message && !showVerifyPanel && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}
-      {provisionedRole || method === "email" ? <form className="portal-form-grid one" onSubmit={submitEmail}>
-        {mode === "register" && role !== "delivery" && <><label className="portal-field"><span>{role === "vendor" ? "Owner name" : "Full Name"} *</span><input autoComplete="name" onChange={(event) => setName(event.target.value)} required value={name} /></label>{role === "vendor" && <label className="portal-field"><span>Shop / business name *</span><input onChange={(event) => setBusinessName(event.target.value)} required value={businessName} /></label>}{(role === "vendor" || role === "customer") && <label className="portal-field"><span>{isCustomer ? "Phone Number" : "10-digit mobile number"} *</span><div className="phone-entry"><b>+91</b><input autoComplete="tel" inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" placeholder={isCustomer ? "10-digit mobile number" : undefined} required value={phone} /></div></label>}</>}
-        <label className="portal-field"><span>Email *</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} /></label>
-        <label className="portal-field"><span>Password *</span><input autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
-        {mode === "register" && role === "customer" && <label className="portal-field"><span>Confirm password *</span><input autoComplete="new-password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>}
-        {mode === "register" && role === "delivery" && <label className="portal-field"><span>Confirm password *</span><input autoComplete="new-password" minLength={8} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>}
+      {message && !showVerifyPanel && <div className="va-notice success" role="status">{message}</div>}{error && <div className="va-notice error" role="alert">{error}</div>}
+      {provisionedRole || method === "email" ? <form className="va-form" onSubmit={submitEmail}>
+        <VendorAuthField autoComplete="email" icon={<Mail size={18} />} label="Email address" onChange={(event) => setEmail(event.target.value)} placeholder="Email address" quiet required type="email" value={email} />
+        <VendorAuthField autoComplete={mode === "login" ? "current-password" : "new-password"} icon={<Lock size={18} />} label="Password" minLength={8} onChange={(event) => setPassword(event.target.value)} placeholder="Password" quiet required type="password" value={password} />
         {isCustomer && mode === "login" && <button className="portal-link-button auth-forgot-password" disabled={busy} onClick={() => void sendPasswordReset()} type="button">Forgot Password?</button>}
-        <button className="portal-primary wide" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "register" ? (isCustomer ? "Register" : role === "delivery" ? "Create password" : "Register and verify email") : "Sign in securely"}</button>
+        <button className="va-primary" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "register" ? (isCustomer ? "Register" : role === "delivery" ? "Create password" : "Register and verify email") : "Login"}</button>
         {role === "delivery" && !config?.localTestAuth && <button className="portal-link-button" disabled={busy} onClick={() => { setMode(mode === "login" ? "register" : "login"); resetAuthView(); }} type="button">{mode === "login" ? "First time here? Create your password" : "I already have a password"}</button>}
-      </form> : <div className="portal-form-grid one">
-        <label className="portal-field"><span>Indian mobile number *</span><div className="phone-entry"><b>+91</b><input inputMode="numeric" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} value={phone} /></div></label>
+      </form> : <div className="va-form">
+        <VendorAuthField autoComplete="tel-national" icon={<Smartphone size={18} />} inputMode="numeric" label="Indian mobile number" maxLength={10} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} placeholder="10-digit mobile number" prefix="+91" quiet value={phone} />
         {!otpSent ? <button className="portal-primary wide" disabled={busy} onClick={() => void sendOtp()} type="button">{busy ? "Sending…" : "Send OTP"}</button> : <><label className="portal-field"><span>6-digit OTP *</span><OtpBoxInput disabled={busy} onChange={setOtp} value={otp} /></label><button className="portal-primary wide" disabled={busy || otp.length !== 6} onClick={() => void verifyOtp()} type="button">{busy ? "Verifying…" : "Verify and continue"}</button><button className="portal-link-button" disabled={busy} onClick={() => void sendOtp()} type="button">Resend OTP</button></>}
       </div>}
-    </div>
-    {showVerifyPanel && <div className="auth-verify-panel">
-      <MailCheck size={32} />
-      <h3>Email Verification Required</h3>
-      <p>{message}</p>
-      <button className="portal-primary wide" disabled={busy} onClick={() => void resendVerificationEmail()} type="button">{busy ? "Sending…" : "Resend Verification Link"}</button>
-      <button className="portal-link-button" onClick={() => setEmailVerificationPending(false)} type="button">Back to Login</button>
-    </div>}
-  </section>;
-}
-
-const CUSTOMER_REGISTER_BENEFITS = [
-  "Order medicines online",
-  "Upload prescriptions securely",
-  "Choose pickup or home delivery",
-  "Track your purchases",
-  "Set pill reminders",
-];
-
-function CustomerRegisterAside() {
-  return <div className="auth-verify-panel customer-register-aside">
-    <svg aria-hidden="true" className="customer-register-illustration" viewBox="0 0 160 140" xmlns="http://www.w3.org/2000/svg">
-      <ellipse cx="80" cy="122" fill="#E8F5EF" rx="62" ry="12" />
-      <rect fill="#087F5B" height="70" rx="14" width="46" x="40" y="38" />
-      <rect fill="#ffffff" height="14" rx="4" width="46" x="40" y="38" />
-      <rect fill="#ffffff" height="42" opacity=".92" rx="6" width="30" x="48" y="60" />
-      <path d="M63 68v26M50 81h26" stroke="#087F5B" strokeLinecap="round" strokeWidth="5" />
-      <circle cx="112" cy="54" fill="#102A43" opacity=".08" r="20" />
-      <path d="M104 54a8 8 0 1 1 16 0 8 8 0 0 1-16 0Z" fill="#D97706" opacity=".85" />
-      <rect fill="#102A43" height="4" opacity=".15" rx="2" width="30" x="22" y="26" />
-    </svg>
-    <h3>Create Your Medby Account</h3>
-    <ul className="customer-register-benefits">
-      {CUSTOMER_REGISTER_BENEFITS.map((item) => <li key={item}><CheckCircle2 size={16} /> {item}</li>)}
-    </ul>
-  </div>;
-}
-
-function CustomerLoginAside() {
-  return <div className="auth-verify-panel customer-register-aside">
-    <svg aria-hidden="true" className="customer-register-illustration" viewBox="0 0 160 140" xmlns="http://www.w3.org/2000/svg">
-      <ellipse cx="80" cy="122" fill="#E8F5EF" rx="62" ry="12" />
-      <rect fill="#102A43" height="46" rx="6" width="84" x="38" y="46" />
-      <rect fill="#ffffff" height="36" rx="3" width="74" x="43" y="51" />
-      <rect fill="#102A43" height="6" rx="3" width="100" x="30" y="92" />
-      <rect fill="#087F5B" height="30" rx="8" width="26" x="96" y="70" />
-      <path d="M103 78h12M103 84h12" stroke="#ffffff" strokeLinecap="round" strokeWidth="3" />
-      <circle cx="109" cy="104" fill="#D97706" opacity=".85" r="6" />
-    </svg>
-    <h3>Welcome Back!</h3>
-    <ul className="customer-register-benefits">
-      {CUSTOMER_REGISTER_BENEFITS.map((item) => <li key={item}><CheckCircle2 size={16} /> {item}</li>)}
-    </ul>
+      {showVerifyPanel && <div className="va-tip"><MailCheck aria-hidden="true" size={24} /><div><p>{message}</p>
+        <button className="va-outline" disabled={busy} onClick={() => void resendVerificationEmail()} type="button">{busy ? "Sending…" : "Resend Verification Link"}</button>
+        <button className="va-text-link" onClick={() => setEmailVerificationPending(false)} type="button">Back to Login</button>
+      </div></div>}
+      {!showVerifyPanel && provisionedRole && <div className="va-tip"><ShieldCheck aria-hidden="true" size={24} /><p>{role === "delivery" ? "Your administrator adds you as a rider. Verify your email before you first log in." : "Only administrator accounts can open this portal."}</p></div>}
+    </section>
   </div>;
 }

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, KeyRound, LogIn, LogOut, Lock, Mail, MailCheck, RotateCw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Lock, Mail, RotateCw, ShieldCheck } from "lucide-react";
 import {
   accountAccessPaths,
   accountPasswordPolicyMessage,
@@ -20,7 +20,6 @@ import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
 import { vendorVerificationProfileSeed, type VendorVerificationUser } from "../lib/vendor-verification-return";
 import type { WorkspaceProfile } from "../lib/role-access";
 import { getAuthClient } from "./marketplace-client";
-import { BrandLogo } from "./brand-logo";
 import { useResendCooldown, VendorAuthBrand, VendorAuthField, VendorAuthShell, VendorMailArt } from "./vendor-auth-ui";
 
 type Notice = { tone: "success" | "error"; message: string } | null;
@@ -220,85 +219,19 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
     if (stored) setEmail(stored);
   }, [mode, role]);
 
-  const Icon = mode === "login" ? LogIn : mode === "verification-pending" ? MailCheck : mode === "sign-out" ? LogOut : KeyRound;
-
-  if (role === "customer") {
-    const heading = mode === "login" ? "Welcome back"
-      : mode === "verification-pending" ? "Verify your email"
-        : mode === "forgot-password" ? "Forgot your password?"
-          : mode === "reset-password" ? "Set a new password"
-            : "You have been signed out";
-    const lead = mode === "login" ? "Sign in to order medicines, track deliveries and manage your prescriptions."
-      : mode === "verification-pending" ? "Enter the email you registered with and we will send the verification link again."
-        : mode === "forgot-password" ? "Enter your account email and we will send you a link to reset your password."
-          : mode === "reset-password" ? "Choose a strong password you have not used before."
-            : busy ? "Signing you out…" : signedOut ? "You have been signed out on this device." : "Sign-out finished.";
-    return <main className="ca-page">
-      <header className="ca-top">
-        <Link aria-label="Medby home" className="ca-logo" href="/"><BrandLogo /></Link>
-        <Link className="ca-home" href="/"><ArrowLeft size={16} /> Back to store</Link>
-      </header>
-      <section className="ca-shell">
-        <aside className="ca-side" aria-hidden="true">
-          <h2>Your neighbourhood pharmacy, online</h2>
-          <ul>
-            <li><ShieldCheck size={18} /> Genuine medicines from verified pharmacies</li>
-            <li><MailCheck size={18} /> Upload prescriptions securely</li>
-            <li><KeyRound size={18} /> Pickup or home delivery</li>
-          </ul>
-        </aside>
-        <div className="ca-card">
-          <span className="ca-icon"><Icon size={26} /></span>
-          <h1>{heading}</h1>
-          <p className="ca-lead">{lead}</p>
-          {notice && <div className={`ca-notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</div>}
-
-          {mode === "login" && <form className="ca-form" onSubmit={submitLogin}>
-            <label><span>Email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
-            <label><span>Password</span><input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} placeholder="Your password" required type="password" value={password} /></label>
-            <Link className="ca-forgot" href={paths.forgotPassword}>Forgot password?</Link>
-            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Signing in…" : "Sign in"}</button>
-          </form>}
-
-          {mode === "verification-pending" && <form className="ca-form" onSubmit={resendVerification}>
-            <label><span>Registered email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
-            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Sending…" : "Resend verification email"}</button>
-          </form>}
-
-          {mode === "forgot-password" && <form className="ca-form" onSubmit={requestRecovery}>
-            <label><span>Account email</span><input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} /></label>
-            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Sending…" : "Send reset link"}</button>
-          </form>}
-
-          {mode === "reset-password" && recoveryReady && <form className="ca-form" onSubmit={resetPassword}>
-            <label><span>New password</span><input autoComplete="new-password" minLength={12} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /><small>At least 12 characters with upper and lower case, a number and a symbol.</small></label>
-            <label><span>Confirm new password</span><input autoComplete="new-password" minLength={12} onChange={(event) => setConfirmPassword(event.target.value)} required type="password" value={confirmPassword} /></label>
-            <button className="ca-primary" disabled={busy} type="submit">{busy ? "Saving…" : "Change password"}</button>
-          </form>}
-
-          {mode === "reset-password" && busy && <p className="ca-hint">Checking your reset link…</p>}
-          {mode === "sign-out" && !busy && <Link className="ca-primary ca-linkbtn" href={paths.login}>Sign in again</Link>}
-
-          <div className="ca-links">
-            {mode === "login" && <><span>New to Medby? <Link href="/customer">Create an account</Link></span><Link href={paths.verificationPending}>Did not get the verification email?</Link></>}
-            {(mode === "forgot-password" || mode === "verification-pending" || mode === "reset-password") && <Link href={paths.login}>Back to sign in</Link>}
-            {mode === "forgot-password" && <Link href={paths.verificationPending}>Did not get the verification email?</Link>}
-          </div>
-        </div>
-      </section>
-    </main>;
-  }
+  const customer = role === "customer";
+  const registerPath = customer ? "/customer" : "/vendor/register";
 
   const notices = notice && <div className={`va-notice ${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</div>;
   const backToLogin = <Link className="va-back-link" href={paths.login}><ArrowLeft size={16} /> Back to Login</Link>;
   const emailField = <VendorAuthField autoComplete="email" icon={<Mail size={18} />} label="Email address" onChange={(event) => setEmail(event.target.value)} placeholder="Email address" quiet required type="email" value={email} />;
 
   return <VendorAuthShell embedded={embedded}>
-    <VendorAuthBrand />
+    <VendorAuthBrand label={customer ? "Customer Account" : "Vendor Portal"} />
 
     {mode === "login" && <>
-      <h1>Vendor Login</h1>
-      <p className="va-lead">Login to your Medby Vendor Portal.</p>
+      <h1>{customer ? "Welcome Back!" : "Vendor Login"}</h1>
+      <p className="va-lead">{customer ? "Sign in to your Medby account." : "Login to your Medby Vendor Portal."}</p>
       {notices}
       <form className="va-form" onSubmit={submitLogin}>
         {emailField}
@@ -306,8 +239,9 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
         <button className="va-primary" disabled={busy} type="submit">{busy ? "Logging in…" : "Login"}</button>
       </form>
       <Link className="va-text-link" href={paths.forgotPassword}>Forgot Password?</Link>
+      {customer && <Link className="va-text-link" href={paths.verificationPending}>Did not get the verification email?</Link>}
       <div className="va-tip"><ShieldCheck aria-hidden="true" size={24} /><p>Use your verified email to login. Please verify your email if you have not completed the verification yet.</p></div>
-      <p className="va-foot">New pharmacy? <Link href="/vendor/register">Register as a vendor</Link></p>
+      {customer ? <p className="va-foot">New to Medby? <Link href="/customer">Create an account</Link></p> : <p className="va-foot">New pharmacy? <Link href="/vendor/register">Register as a vendor</Link></p>}
     </>}
 
     {mode === "verification-pending" && <>
@@ -322,7 +256,7 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
         <button className="va-primary" disabled={busy || cooldown.left > 0} type="submit"><RotateCw aria-hidden="true" size={17} /> {busy ? "Sending…" : cooldown.left > 0 ? `Resend in ${cooldown.left}s` : "Resend Verification Link"}</button>
       </form>
       {email && !otherEmail && <button className="va-outline" onClick={() => { setOtherEmail(true); setEmail(""); setNotice(null); }} type="button">Use a Different Email</button>}
-      {(otherEmail || !email) && <p className="va-foot">Registered with the wrong email? <Link href="/vendor/register">Register again with the correct one</Link></p>}
+      {(otherEmail || !email) && <p className="va-foot">Registered with the wrong email? <Link href={registerPath}>Register again with the correct one</Link></p>}
       {backToLogin}
     </>}
 
@@ -339,7 +273,7 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
 
     {mode === "reset-password" && <>
       <h1>Reset Password</h1>
-      <p className="va-lead">Choose a new password for your vendor account.</p>
+      <p className="va-lead">{customer ? "Choose a new password for your account." : "Choose a new password for your vendor account."}</p>
       {notices}
       {busy && !recoveryReady && <p className="va-lead" role="status">Checking your reset link…</p>}
       {recoveryReady && <form className="va-form" onSubmit={resetPassword}>
@@ -355,7 +289,7 @@ export function AccountAccessPage({ role, mode, embedded = false }: { role: Publ
       <h1>{busy ? "Signing out…" : "Signed out"}</h1>
       <p className="va-lead">{busy ? "Ending your session." : signedOut ? "You have been signed out on this device." : "Sign-out finished."}</p>
       {notices}
-      {!busy && <Link className="va-primary" href={paths.login}>Return to Vendor Login</Link>}
+      {!busy && <Link className="va-primary" href={paths.login}>{customer ? "Return to Login" : "Return to Vendor Login"}</Link>}
     </>}
   </VendorAuthShell>;
 }
