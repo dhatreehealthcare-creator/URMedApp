@@ -71,13 +71,13 @@ function buildTimeline(o: Order) {
   const reviewing = ["pending_review", "under_review", "uploaded", "clarification_required"].includes(o.prescriptionStatus);
   const ds = o.deliveryStatus;
   // Number of finished steps, from the status meanings in the existing workflow (placed is always finished).
-  const completed = ds === "delivered" ? 5 : ds === "ready_for_pickup" && pickup ? 4 : ["assigned", "picked_up", "out_for_delivery", "ready_for_pickup"].includes(ds) ? 3 : ds === "packed" ? 3 : ds === "confirmed" ? 2 : 1;
+  const completed = ds === "delivered" ? 5 : ds === "ready_for_pickup" && pickup ? 4 : ["assigned", "picked_up", "out_for_delivery", "delivery_failed", "ready_for_pickup"].includes(ds) ? 3 : ds === "packed" ? 3 : ds === "confirmed" ? 2 : 1;
   const ts = (statuses: string[]) => dt(firstEventTime(o.trackingEvents, statuses));
   const defs = [
     { label: "Order Placed", done: dt(o.createdAt), active: "" },
     { label: "Processing", done: ts(["confirmed"]) || "Completed", active: reviewing ? "(Pharmacist review)" : o.prescriptionStatus === "rejected" ? "Prescription rejected" : "Awaiting pharmacy" },
     { label: "Packed", done: ts(["packed"]) || "Completed", active: "In progress" },
-    { label: pickup ? "Ready for Pickup" : "Out for Delivery", done: ts(["ready_for_pickup", "assigned", "picked_up", "out_for_delivery"]) || "Completed", active: ds === "ready_for_pickup" && !pickup ? "Awaiting rider" : "In progress" },
+    { label: pickup ? "Ready for Pickup" : "Out for Delivery", done: ts(["ready_for_pickup", "assigned", "picked_up", "out_for_delivery"]) || "Completed", active: ds === "delivery_failed" ? "Delivery failed. The pharmacy will contact you" : ds === "ready_for_pickup" && !pickup ? "Awaiting rider" : "In progress" },
     { label: pickup ? "Collected" : "Delivered", done: ts(["delivered"]) || "Completed", active: "In progress" },
   ];
   return defs.map((d, i) => {

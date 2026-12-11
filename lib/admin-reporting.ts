@@ -694,7 +694,7 @@ const NOT_YET_PICKED_UP = ["awaiting_confirmation", "pharmacist_review", "confir
 export function deliveryStatusGroup(deliveryStatus: string, orderStatus = ""): DeliveryStatusGroup {
   if (deliveryStatus === "cancelled" || orderStatus === "cancelled") return "cancelled";
   if (deliveryStatus === "delivered") return "delivered";
-  if (deliveryStatus === "picked_up" || deliveryStatus === "out_for_delivery") return "in_transit";
+  if (["picked_up", "out_for_delivery", "delivery_failed"].includes(deliveryStatus)) return "in_transit";
   return NOT_YET_PICKED_UP.includes(deliveryStatus) ? "pending" : "other";
 }
 

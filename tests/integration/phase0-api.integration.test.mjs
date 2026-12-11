@@ -4643,6 +4643,24 @@ export async function runPhase0IntegrationSuite() {
     assert.ok(riderOrders.some((order) => order.id === cod1.orderId), "live orders are still listed");
     await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.delivery }), 404, "rider can no longer read the cancelled order");
 
+    // A delivery that cannot be made: reported by the rider, then sent again or cancelled by the pharmacy.
+    const missed = await createAndAdvanceUrmedCod(1, "COD-FAILED");
+    const move = (token, json, status, label) => expectStatus(api(`/api/orders/${missed.orderId}/tracking`, { token, json }), status, label);
+    await move(context.tokens.delivery, { status: "delivery_failed", ...nextGpsProof() }, 400, "a reason is required");
+    await move(context.tokens.delivery, { status: "delivery_failed", ...nextGpsProof(), note: "Could not deliver: Customer not at home" }, 200, "rider reports the failed delivery");
+    const returning = (await expectStatus(api(`/api/delivery?orderId=${missed.orderId}`, { token: context.tokens.delivery }), 200, "rider still sees the job")).payload.delivery;
+    assert.deepEqual([returning.deliveryStatus, returning.customerName, returning.customerPhone, returning.deliveryAddress, returning.items.length], ["delivery_failed", "", "", "", 0]);
+    await move(context.tokens.delivery, { status: "delivered", ...nextGpsProof(), codConfirmation: { confirmedCollected: true, collectedAmountPaise: missed.totalPaise } }, 409, "a failed delivery cannot then be marked delivered");
+    await move(context.tokens.vendor, { status: "ready_for_pickup", note: "Parcel received back" }, 200, "pharmacy sends it again");
+    await expectStatus(api(`/api/delivery?orderId=${missed.orderId}`, { token: context.tokens.delivery }), 404, "the old job is closed");
+    await expectStatus(api("/api/admin/operations", { token: context.tokens.admin, json: { action: "assign_delivery", orderId: missed.orderId, agentId: rider.id } }), 200, "a rider can be assigned again");
+    await move(context.tokens.delivery, { status: "picked_up", ...nextGpsProof() }, 200, "second attempt picked up");
+    await move(context.tokens.delivery, { status: "delivery_failed", ...nextGpsProof(), note: "Could not deliver: Customer refused the order" }, 200, "second attempt fails after pickup");
+    await move(context.tokens.vendor, { status: "cancelled", note: "Customer refused the order" }, 200, "pharmacy cancels once the parcel is back");
+    await expectStatus(api(`/api/delivery?orderId=${missed.orderId}`, { token: context.tokens.delivery }), 404, "the cancelled job is gone");
+    const afterCancel = (await expectStatus(api("/api/orders", { token: context.tokens.admin }), 200, "admin order list")).payload.orders.find((order) => order.id === missed.orderId);
+    assert.deepEqual([afterCancel.deliveryStatus, afterCancel.orderStatus], ["cancelled", "cancelled"]);
+
     // 3. Enforce COD-OD-02 (reject underpayment / overpayment) & COD-OD-03 (immediate paid)
     await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, {
       token: context.tokens.delivery,

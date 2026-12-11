@@ -28,6 +28,7 @@ export const workflowStatusLabels: Record<string, string> = {
   assigned: "Delivery assigned",
   picked_up: "Picked up",
   out_for_delivery: "Out for delivery",
+  delivery_failed: "Delivery failed",
   delivered: "Delivered",
   cancelled: "Cancelled",
 };
@@ -36,6 +37,11 @@ export function nextDeliveryStatuses(state: OrderWorkflowState): string[] {
   if (["completed", "cancelled"].includes(state.orderStatus) || ["delivered", "cancelled"].includes(state.deliveryStatus)) return [];
   const canCancel = !["picked_up", "out_for_delivery"].includes(state.deliveryStatus) && vendorRoles.has(state.role);
   const cancellation = canCancel ? ["cancelled"] : [];
+  // The pharmacy acts only once the parcel is back: send it out again, or cancel.
+  if (state.deliveryStatus === "delivery_failed") {
+    if (!vendorRoles.has(state.role)) return [];
+    return [state.deliveryMethod === "pharmacy" ? "out_for_delivery" : "ready_for_pickup", "cancelled"];
+  }
   if (!["not_required", "approved"].includes(state.prescriptionStatus)) return cancellation;
   if (state.paymentMethod === "online" && state.paymentStatus !== "paid") return cancellation;
 
@@ -51,10 +57,10 @@ export function nextDeliveryStatuses(state: OrderWorkflowState): string[] {
     return [];
   }
   if (state.deliveryStatus === "assigned") return deliveryRoles.has(state.role) ? ["picked_up", ...cancellation] : cancellation;
-  if (state.deliveryStatus === "picked_up") return deliveryRoles.has(state.role) ? ["out_for_delivery"] : [];
+  if (state.deliveryStatus === "picked_up") return deliveryRoles.has(state.role) ? ["out_for_delivery", "delivery_failed"] : [];
   if (state.deliveryStatus === "out_for_delivery") {
-    if (state.deliveryMethod === "pharmacy") return vendorRoles.has(state.role) ? ["delivered"] : [];
-    return deliveryRoles.has(state.role) ? ["delivered"] : [];
+    if (state.deliveryMethod === "pharmacy") return vendorRoles.has(state.role) ? ["delivered", "delivery_failed"] : [];
+    return deliveryRoles.has(state.role) ? ["delivered", "delivery_failed"] : [];
   }
   return [];
 }

@@ -28,11 +28,12 @@ type Props = {
   onUploadProof: () => void;
   onViewProof: (documentId: number, orderNumber: string) => void;
   onCodConfirm: (confirmed: boolean) => void;
-  onAdvance: (delivery: DeliveryDetail, status: string) => void;
+  onAdvance: (delivery: DeliveryDetail, status: string, reason?: string) => void;
 };
 
 const STEPS = [["assigned", "Assigned"], ["picked_up", "Picked Up"], ["out_for_delivery", "On the Way"], ["delivered", "Delivered"]] as const;
 const ACTIONS: Record<string, string> = { picked_up: "Mark Picked Up", out_for_delivery: "Mark On the Way", delivered: "Mark as Delivered" };
+const FAILURE_REASONS = ["Customer not at home", "Customer not answering", "Customer refused the order", "Wrong address"];
 const money = (paise: number) => `₹${(Number(paise) / 100).toLocaleString("en-IN", { minimumFractionDigits: Number(paise) % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 function time(value: string | null | undefined) {
@@ -58,6 +59,8 @@ function directions(delivery: DeliveryDetail) {
 
 export function DeliveryDetails({ orderId, version, busy, error, message, proofChosen, codConfirmed, onBack, onChooseProof, onUploadProof, onViewProof, onCodConfirm, onAdvance }: Props) {
   const [delivery, setDelivery] = useState<DeliveryDetail | null>(null);
+  const [failing, setFailing] = useState(false);
+  const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<{ text: string; gone: boolean } | null>(null);
   const [itemsOpen, setItemsOpen] = useState(false);
@@ -120,7 +123,13 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
   }
 
   const done = delivery.deliveryStatus === "delivered";
-  const reached = STEPS.findIndex(([status]) => status === delivery.deliveryStatus);
+  // The parcel is going back to the pharmacy, which decides what happens next.
+  const failed = delivery.deliveryStatus === "delivery_failed";
+  const closed = done || failed;
+  const reached = failed
+    ? STEPS.findIndex(([status]) => status === (delivery.events.some((event) => event.status === "out_for_delivery") ? "out_for_delivery" : "picked_up"))
+    : STEPS.findIndex(([status]) => status === delivery.deliveryStatus);
+  const canFail = delivery.deliveryStatus === "picked_up" || delivery.deliveryStatus === "out_for_delivery";
   const stamp: Record<string, string | null | undefined> = {
     assigned: delivery.assignedAt,
     picked_up: delivery.pickedUpAt,
@@ -131,7 +140,7 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
   const needsCash = delivery.paymentMethod === "cod" && next === "delivered";
   const customerPhone = dialable(delivery.customerPhone);
   const storePhone = dialable(delivery.pharmacyPhone);
-  const route = done ? "" : directions(delivery);
+  const route = closed ? "" : directions(delivery);
 
   return <div className={styles.screen}>
     {header}
@@ -139,7 +148,7 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
       <section className={styles.summary}>
         <div>
           <h2>{delivery.orderNumber}</h2>
-          <p>Status: <strong>{STEPS[reached]?.[1] ?? delivery.deliveryStatus.replaceAll("_", " ")}</strong></p>
+          <p>Status: <strong>{failed ? "Couldn't deliver" : STEPS[reached]?.[1] ?? delivery.deliveryStatus.replaceAll("_", " ")}</strong></p>
         </div>
         <span className={delivery.paymentMethod === "cod" ? styles.cod : styles.prepaid}>{delivery.paymentMethod === "cod" ? "COD" : "Prepaid"}</span>
         <span className={styles.amount}>{money(delivery.totalPaise)}</span>
@@ -157,7 +166,9 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
       {error && <p className={styles.error} role="alert">{error}</p>}
       {message && <p className={styles.success} role="status">{message}</p>}
 
-      {done ? <section className={styles.card}><span className={styles.badge}><UserRound size={20} /></span><div><h3>Customer</h3><p>Customer details are hidden after delivery.</p></div></section> : <>
+      {failed && <p className={styles.returnNote} role="status"><Store size={20} /><span><strong>Take the parcel back to {delivery.businessName}.</strong> The pharmacy will confirm when it arrives.</span></p>}
+
+      {closed ? <section className={styles.card}><span className={styles.badge}><UserRound size={20} /></span><div><h3>Customer</h3><p>{done ? "Customer details are hidden after delivery." : "Customer details are hidden now that the parcel is going back."}</p></div></section> : <>
         <section className={styles.card}>
           <span className={styles.badge}><UserRound size={20} /></span>
           <div>
@@ -197,7 +208,7 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
         {itemsOpen && <ul>{delivery.items.map((item, index) => <li key={`${item.name}-${index}`}><span>{item.name}</span><strong>× {item.quantity}</strong></li>)}</ul>}
       </section>}
 
-      {(delivery.proofDocumentId || !done) && <section className={styles.card}>
+      {(delivery.proofDocumentId || !closed) && <section className={styles.card}>
         <span className={styles.badge}><Camera size={20} /></span>
         <div>
           <h3>Proof of Delivery</h3>
@@ -212,13 +223,20 @@ export function DeliveryDetails({ orderId, version, busy, error, message, proofC
       </section>}
 
       {next && <div className={styles.action}>
-        {needsCash && <label className={styles.confirm}>
+        {needsCash && !failing && <label className={styles.confirm}>
           <input checked={codConfirmed} onChange={(event) => onCodConfirm(event.target.checked)} type="checkbox" />
           <span>Exact COD cash collected: <strong>{money(delivery.totalPaise)}</strong> (no partial cash)</span>
         </label>}
-        <button className={styles.primary} disabled={busy || loading || (needsCash && !codConfirmed)} onClick={() => onAdvance(delivery, next)} type="button">
+        {!(canFail && failing) && <button className={styles.primary} disabled={busy || loading || (needsCash && !codConfirmed)} onClick={() => onAdvance(delivery, next)} type="button">
           <Truck size={20} /> {busy ? "Getting your location…" : ACTIONS[next]}
-        </button>
+        </button>}
+        {canFail && !failing && <button className={styles.fail} disabled={busy || loading} onClick={() => setFailing(true)} type="button">Couldn&apos;t deliver</button>}
+        {canFail && failing && <fieldset className={styles.reasons}>
+          <legend>Why couldn&apos;t you deliver?</legend>
+          {FAILURE_REASONS.map((item) => <label key={item}><input checked={reason === item} name="failure-reason" onChange={() => setReason(item)} type="radio" /> {item}</label>)}
+          <button className={styles.fail} disabled={busy || loading || !reason} onClick={() => onAdvance(delivery, "delivery_failed", reason)} type="button">Report and return parcel</button>
+          <button className={styles.secondary} disabled={busy} onClick={() => { setFailing(false); setReason(""); }} type="button">Back</button>
+        </fieldset>}
       </div>}
     </div>
   </div>;

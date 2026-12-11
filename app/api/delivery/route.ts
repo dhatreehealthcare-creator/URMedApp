@@ -62,11 +62,11 @@ export async function GET(request: Request) {
           const assignmentsRes = await tx.query<Record<string, unknown>>(
             `
               SELECT a.id AS "assignmentId", o.id AS "orderId", o.order_number AS "orderNumber",
-                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS "customerName",
-                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS "customerPhone",
-                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS "deliveryAddress",
-                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS "latitude",
-                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS "longitude",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS "customerName",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS "customerPhone",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS "deliveryAddress",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS "latitude",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS "longitude",
                 o.delivery_status AS "deliveryStatus", o.payment_method AS "paymentMethod",
                 o.payment_status AS "paymentStatus", o.total_paise AS "totalPaise", v.business_name AS "businessName",
                 COALESCE(public_location.label,'') AS "pickupLabel",
@@ -102,7 +102,7 @@ export async function GET(request: Request) {
               tx.query<{ name: string; quantity: number }>("SELECT product_name AS name, quantity FROM order_items WHERE order_id = $1 ORDER BY id", [orderId]),
               tx.query<{ status: string; at: string }>("SELECT status, created_at AS at FROM delivery_events WHERE order_id = $1 ORDER BY created_at, id", [orderId]),
             ]);
-            const done = found.deliveryStatus === "delivered";
+            const done = ["delivered", "delivery_failed"].includes(String(found.deliveryStatus));
             const extra: DeliveryExtra = {
               pharmacyPhone: store?.phone ?? "",
               // What was ordered is the customer's business; it goes with their other details once delivered.
@@ -145,11 +145,11 @@ export async function GET(request: Request) {
         FROM delivery_agents WHERE profile_id=?`).bind(profile.id).first<DeliveryAgentState>();
       if (!agent) return privateJson({ error: "Delivery-agent profile not found" }, { status: 404 });
       const assignments = await db.prepare(`SELECT a.id AS assignmentId,o.id AS orderId,o.order_number AS orderNumber,
-        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS customerName,
-        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS customerPhone,
-        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS deliveryAddress,
-        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS latitude,
-        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS longitude,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS customerName,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS customerPhone,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS deliveryAddress,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS latitude,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled','delivery_failed') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS longitude,
         o.delivery_status AS deliveryStatus,o.payment_method AS paymentMethod,
         o.payment_status AS paymentStatus,o.total_paise AS totalPaise,v.business_name AS businessName,
         COALESCE(public_location.label,'') AS pickupLabel,
@@ -177,7 +177,7 @@ export async function GET(request: Request) {
         ]);
         const extra: DeliveryExtra = {
           pharmacyPhone: store?.phone ?? "",
-          items: found.deliveryStatus === "delivered" ? [] : items.results.map((item) => ({ name: item.name, quantity: Number(item.quantity) })),
+          items: ["delivered", "delivery_failed"].includes(String(found.deliveryStatus)) ? [] : items.results.map((item) => ({ name: item.name, quantity: Number(item.quantity) })),
           events: events.results,
         };
         return privateJson({ delivery: { ...found, ...extra } });

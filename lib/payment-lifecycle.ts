@@ -65,7 +65,7 @@ type RefundableOrder = {
 
 const CUSTOMER_REFUNDABLE_DELIVERY_STATUSES = new Set(["awaiting_confirmation"]);
 const OPERATOR_REFUNDABLE_DELIVERY_STATUSES = new Set([
-  "awaiting_confirmation", "confirmed", "packed", "ready_for_pickup", "assigned",
+  "awaiting_confirmation", "confirmed", "packed", "ready_for_pickup", "assigned", "delivery_failed",
 ]);
 
 export class PaymentLifecycleError extends Error {
@@ -420,7 +420,7 @@ async function beginPgOrderRefund(
               AND order_status NOT IN ('completed', 'cancelled')
               AND (${input.actorRole === "customer"
                 ? "delivery_status = 'awaiting_confirmation'"
-                : "delivery_status IN ('awaiting_confirmation', 'confirmed', 'packed', 'ready_for_pickup', 'assigned')"})
+                : "delivery_status IN ('awaiting_confirmation', 'confirmed', 'packed', 'ready_for_pickup', 'assigned', 'delivery_failed')"})
             RETURNING id
           `,
           [refundReceipt, order.totalPaise, reason, input.actorProfileId, order.id],
@@ -783,7 +783,7 @@ export async function beginOrderRefund(input: {
 
   const allowedStatuses = input.actorRole === "customer"
     ? "'awaiting_confirmation'"
-    : "'awaiting_confirmation','confirmed','packed','ready_for_pickup','assigned'";
+    : "'awaiting_confirmation','confirmed','packed','ready_for_pickup','assigned','delivery_failed'";
 
   if (isFullCancellationRefund) {
     const [

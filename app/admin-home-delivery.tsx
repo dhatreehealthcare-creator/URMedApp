@@ -38,7 +38,7 @@ const GROUPS: Record<Group, { label: string; colour: string; pill: string }> = {
   cancelled: { label: "Cancelled", colour: "#C83D43", pill: styles.cancelledPill! },
   other: { label: "Other", colour: "#9AA8B6", pill: styles.otherPill! },
 };
-const STEPS = ["awaiting_confirmation", "pharmacist_review", "confirmed", "packed", "ready_for_pickup", "assigned", "picked_up", "out_for_delivery"];
+const STEPS = ["awaiting_confirmation", "pharmacist_review", "confirmed", "packed", "ready_for_pickup", "assigned", "picked_up", "out_for_delivery", "delivery_failed"];
 const COLLECTION_LABELS: Record<string, string> = {
   collected_by_rider: "Collected by the rider, not yet handed in",
   remitted_pending_verification: "Handed in, waiting to be verified",

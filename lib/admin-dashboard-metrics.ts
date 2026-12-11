@@ -65,6 +65,7 @@ export function orderBadge(orderStatus: string, deliveryStatus: string) {
   if (ORDER_STATUS[orderStatus]) return ORDER_STATUS[orderStatus]!;
   if (deliveryStatus === "pharmacist_review") return { label: "In review", tone: "amber" };
   if (deliveryStatus === "out_for_delivery" || deliveryStatus === "picked_up") return { label: "On the way", tone: "purple" };
+  if (deliveryStatus === "delivery_failed") return { label: "Delivery failed", tone: "amber" };
   if (deliveryStatus === "ready_for_pickup") return { label: "Ready", tone: "purple" };
   if (deliveryStatus === "awaiting_confirmation") return { label: "New", tone: "amber" };
   return { label: "Processing", tone: "amber" };

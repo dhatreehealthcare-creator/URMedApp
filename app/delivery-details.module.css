@@ -71,3 +71,11 @@
   .sheet { padding: 22px 28px 28px; }
   .action { margin: 0 -28px -28px; padding-left: 28px; padding-right: 28px; }
 }
+.fail { min-height: 44px; padding: 10px 14px; border: 1px solid #C83D43; border-radius: 12px; background: #fff; color: #B03238; font-size: 15px; font-weight: 700; cursor: pointer; }
+.fail:disabled { opacity: .5; cursor: not-allowed; }
+.reasons { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; margin: 0; padding: 0; border: 0; }
+.reasons legend { margin-bottom: 6px; font-size: 15px; font-weight: 700; }
+.reasons label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 14px; cursor: pointer; }
+.reasons input { flex-shrink: 0; width: 20px; height: 20px; margin: 0; accent-color: var(--green); }
+.returnNote { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 14px; border-radius: 16px; background: #FDF4E0; font-size: 14px; }
+.returnNote svg { flex-shrink: 0; }

@@ -39,7 +39,7 @@ function statusOf(row: OrderListRow): { label: string; tone: string } {
   if (row.kind === "offline") return { label: "Completed", tone: "ok" };
   if (row.orderStatus === "cancelled" || row.deliveryStatus === "cancelled") return { label: "Cancelled", tone: "bad" };
   const label = workflowStatusLabels[row.deliveryStatus] ?? row.deliveryStatus.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-  const tone = row.deliveryStatus === "delivered" ? "ok" : row.deliveryStatus === "packed" ? "info" : row.deliveryStatus === "out_for_delivery" ? "warn" : row.deliveryStatus === "pharmacist_review" ? "rx" : "neutral";
+  const tone = row.deliveryStatus === "delivery_failed" ? "bad" : row.deliveryStatus === "delivered" ? "ok" : row.deliveryStatus === "packed" ? "info" : row.deliveryStatus === "out_for_delivery" ? "warn" : row.deliveryStatus === "pharmacist_review" ? "rx" : "neutral";
   return { label, tone };
 }
 function rxBadge(row: OrderListRow): { label: string; tone: string } | null {

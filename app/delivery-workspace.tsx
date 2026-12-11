@@ -24,6 +24,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   assigned: { label: "Assigned", tone: styles.assigned! },
   picked_up: { label: "Picked Up", tone: styles.picked! },
   out_for_delivery: { label: "Out for Delivery", tone: styles.transit! },
+  delivery_failed: { label: "Return to Pharmacy", tone: styles.picked! },
   delivered: { label: "Delivered", tone: styles.delivered! },
 };
 const statusOf = (status: string) => STATUS[status] ?? { label: status.replaceAll("_", " "), tone: styles.assigned! };
@@ -181,7 +182,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
     finally { setLocating(false); }
   };
 
-  const advance = async (job: Pick<Assignment, "orderId" | "orderNumber" | "paymentMethod" | "totalPaise" | "proofDocumentId">, status: string) => {
+  const advance = async (job: Pick<Assignment, "orderId" | "orderNumber" | "paymentMethod" | "totalPaise" | "proofDocumentId">, status: string, reason?: string) => {
     const needsCodConfirm = job.paymentMethod === "cod" && status === "delivered";
     if (needsCodConfirm && !codConfirmations[job.orderId]) { setError(`Confirm exact COD cash collected (${money(job.totalPaise)}) before marking delivered.`); return; }
     if (submitting.current) return;
@@ -200,13 +201,13 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
           ...proof,
           ...(proofDocumentId ? { proofDocumentId } : {}),
           ...(needsCodConfirm ? { codConfirmation: { confirmedCollected: true, collectedAmountPaise: job.totalPaise } } : {}),
-          note: `Delivery agent updated order to ${status.replaceAll("_", " ")}`,
+          note: reason ? `Could not deliver: ${reason}` : `Delivery agent updated order to ${status.replaceAll("_", " ")}`,
         }),
       });
       const payload = await response.json() as { error?: string };
       if (!response.ok) throw new Error(payload.error || "Tracking update failed");
       // The same words as the progress steps on Delivery Details.
-      setMessage(`${job.orderNumber}: ${status === "out_for_delivery" ? "On the Way" : statusOf(status).label}.`);
+      setMessage(`${job.orderNumber}: ${status === "out_for_delivery" ? "On the Way" : status === "delivery_failed" ? "Reported. Take the parcel back to the pharmacy" : statusOf(status).label}.`);
       setCodConfirmations((current) => ({ ...current, [job.orderId]: false }));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Tracking update failed"); }
     finally {
@@ -243,7 +244,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
       error={error}
       key={openOrderId}
       message={message}
-      onAdvance={(delivery, status) => void advance(delivery, status)}
+      onAdvance={(delivery, status, reason) => void advance(delivery, status, reason)}
       onBack={() => { setOpenOrderId(null); setError(""); setMessage(""); void load(); }}
       onChooseProof={(file) => setProofFiles((current) => ({ ...current, [openOrderId]: file }))}
       onCodConfirm={(confirmed) => setCodConfirmations((current) => ({ ...current, [openOrderId]: confirmed }))}
@@ -279,7 +280,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
 
           <section aria-label="Delivery summary" className={styles.summary}>
             {([["Assigned", active.filter((job) => job.deliveryStatus === "assigned").length, Package, styles.blue],
-              ["In Progress", active.filter((job) => job.deliveryStatus === "picked_up" || job.deliveryStatus === "out_for_delivery").length, Truck, styles.amber],
+              ["In Progress", active.filter((job) => ["picked_up", "out_for_delivery", "delivery_failed"].includes(job.deliveryStatus)).length, Truck, styles.amber],
               ["Delivered", completed.length, CheckCircle2, styles.green]] as const).map(([label, value, Icon, tone]) =>
               <div className={tone} key={label}><Icon size={22} /><strong>{value}</strong><span>{label}</span></div>)}
           </section>
@@ -330,7 +331,7 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
                     <time>{when(isCompleted(job) ? job.deliveredAt : job.assignedAt)}</time>
                   </span>
                   <span className={styles.line}><Store size={17} /><span>{job.businessName}</span></span>
-                  <span className={styles.line}><MapPin size={17} /><span>{job.deliveryAddress || "Customer details hidden after delivery"}</span></span>
+                  <span className={styles.line}><MapPin size={17} /><span>{job.deliveryAddress || (job.deliveryStatus === "delivery_failed" ? "Take the parcel back to the pharmacy" : "Customer details hidden after delivery")}</span></span>
                   <ChevronRight className={styles.chevron} size={22} />
                 </button>
               </li>;

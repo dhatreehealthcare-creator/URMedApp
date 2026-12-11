@@ -197,6 +197,15 @@ export function VendorOrderDetailScreen({ orderId, initialTab = "details", onBac
   };
   const updateFulfilment = (status: string) => {
     if (!order) return;
+    if (status === "delivery_failed" && fulfilNote.trim().length < 5) { setActionError("Write why the delivery could not be made in the note box."); return; }
+    // A paid online order is cancelled through the refund, which returns the money and the stock together.
+    if (order.deliveryStatus === "delivery_failed" && status === "cancelled" && order.paymentMethod === "online" && order.paymentStatus === "paid") {
+      if (fulfilNote.trim().length < 5) { setActionError("Write a cancellation reason in the note box."); return; }
+      return act(async () => {
+        await readJson(await authenticatedFetch("/api/payments/razorpay/refund", { method: "POST", body: JSON.stringify({ orderId: order.id, reason: fulfilNote.trim() }) }));
+        setFulfilNote("");
+      }, "Refund started and order cancelled.");
+    }
     const cod = order.paymentMethod === "cod" && status === "delivered";
     if (cod && !codConfirmed) { setActionError(`Confirm exact COD cash receipt of ${inr(order.totalPaise)} before marking delivered.`); return; }
     return act(async () => {
@@ -286,7 +295,8 @@ export function VendorOrderDetailScreen({ orderId, initialTab = "details", onBac
           {order.nextStatuses.length ? <>
             {order.paymentMethod === "cod" && order.nextStatuses.includes("delivered") && <label className="od-check"><input checked={codConfirmed} onChange={(e) => setCodConfirmed(e.target.checked)} type="checkbox" /> <span>Confirm exact COD cash collected: <strong>{inr(order.totalPaise)}</strong> (full amount only)</span></label>}
             <input aria-label="Action note" className="od-input" maxLength={300} onChange={(e) => setFulfilNote(e.target.value)} placeholder="Action note (a cancellation reason needs at least 5 characters)" value={fulfilNote} />
-            <div className="od-actions">{order.nextStatuses.map((status) => <button className={status === "cancelled" ? "od-btn danger" : "od-btn primary"} disabled={busy} key={status} onClick={() => updateFulfilment(status)} type="button">{deliveryLabel(status)}</button>)}</div>
+            {order.deliveryStatus === "delivery_failed" && <p className="od-note" role="status"><AlertTriangle size={14} /> The delivery could not be made. Use these only after the parcel is back at your pharmacy.</p>}
+            <div className="od-actions">{order.nextStatuses.map((status) => <button className={status === "cancelled" || status === "delivery_failed" ? "od-btn danger" : "od-btn primary"} disabled={busy} key={status} onClick={() => updateFulfilment(status)} type="button">{order.deliveryStatus === "delivery_failed" ? (status === "cancelled" ? "Parcel is back: cancel order" : "Parcel is back: send again") : status === "delivery_failed" ? "Couldn't deliver" : deliveryLabel(status)}</button>)}</div>
           </> : <p className="od-line muted">{order.prescriptionId && ["uploaded", "pending_review", "under_review", "clarification_required"].includes(order.prescriptionStatus) ? "Fulfilment is on hold until the prescription is approved." : "No further fulfilment actions are available for this order."}</p>}
           <p className="od-note">Stock reservation: {words(order.inventoryStatus)}</p>
         </Section>

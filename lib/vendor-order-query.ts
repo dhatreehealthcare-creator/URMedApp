@@ -69,6 +69,7 @@ export function vendorOrderStatusPredicate(status: VendorOrderQueueStatus) {
           o.delivery_status IN ('awaiting_confirmation', 'confirmed', 'packed')
           OR (o.delivery_method = 'pickup' AND o.delivery_status = 'ready_for_pickup')
           OR (o.delivery_method = 'pharmacy' AND o.delivery_status = 'out_for_delivery')
+          OR o.delivery_status = 'delivery_failed'
         )
       )
     )`;

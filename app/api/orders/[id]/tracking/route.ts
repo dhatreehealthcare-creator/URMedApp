@@ -29,7 +29,7 @@ import {
   type DeliveryLocationProof,
 } from "../../../../../lib/delivery-location";
 
-const allowedStatuses = new Set(["confirmed", "packed", "ready_for_pickup", "picked_up", "out_for_delivery", "delivered", "cancelled"]);
+const allowedStatuses = new Set(["confirmed", "packed", "ready_for_pickup", "picked_up", "out_for_delivery", "delivery_failed", "delivered", "cancelled"]);
 
 function isPgClient(value: D1Database | DbClient | DbTransaction): value is DbClient | DbTransaction {
   return Boolean(value && typeof value === "object" && "engine" in value && value.engine === "postgres");
@@ -161,8 +161,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         if (status === "cancelled" && pgNote.length < 5) {
           throw new TrackingRouteError("Enter a clear cancellation reason", 400);
         }
+        if (status === "delivery_failed" && pgNote.length < 5) {
+          throw new TrackingRouteError("Say why the delivery could not be made", 400);
+        }
         let validatedProof: DeliveryLocationProof | null = null;
-        if (profile.role === "delivery" && ["picked_up", "out_for_delivery", "delivered"].includes(status)) {
+        if (profile.role === "delivery" && ["picked_up", "out_for_delivery", "delivery_failed", "delivered"].includes(status)) {
           try {
             validatedProof = validateDeliveryLocationProof(body);
           } catch (error) {
@@ -530,15 +533,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             throw new TrackingRouteError("The order changed. Refresh before taking the next action.", 409);
           }
 
-          // Whoever cancels the order, the rider's job ends with it.
-          if (status === "cancelled") {
+          // Whoever cancels the order, the rider's job ends with it. So does sending a
+          // returned parcel out again: a rider is assigned afresh.
+          if (status === "cancelled" || (order.deliveryStatus === "delivery_failed" && status === "ready_for_pickup")) {
             await tx.execute(
               "UPDATE delivery_assignments SET status = 'cancelled' WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled')",
               [orderId],
             );
           }
 
-          if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && status === "delivered"))) {
+          if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && ["delivered", "delivery_failed"].includes(status)))) {
             await tx.execute(
               `
                 UPDATE delivery_assignments
@@ -968,8 +972,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     const note = String(body.note ?? "").trim().slice(0, 300);
     if (status === "cancelled" && note.length < 5) return privateJson({ error: "Enter a clear cancellation reason" }, { status: 400 });
+    if (status === "delivery_failed" && note.length < 5) return privateJson({ error: "Say why the delivery could not be made" }, { status: 400 });
     let locationProof: DeliveryLocationProof | null = null;
-    if (profile.role === "delivery" && ["picked_up", "out_for_delivery", "delivered"].includes(status)) {
+    if (profile.role === "delivery" && ["picked_up", "out_for_delivery", "delivery_failed", "delivered"].includes(status)) {
       try {
         locationProof = validateDeliveryLocationProof(body);
       } catch (error) {
@@ -1393,7 +1398,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         WHERE order_id=? AND status NOT IN ('delivered','cancelled')
           AND EXISTS (SELECT 1 FROM orders WHERE id=? AND order_status='cancelled')`).bind(orderId, orderId));
     }
-    if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && status === "delivered"))) {
+    // A returned parcel sent out again is assigned to a rider afresh.
+    if (order.deliveryStatus === "delivery_failed" && status === "ready_for_pickup") {
+      statements.push(db.prepare(`UPDATE delivery_assignments SET status='cancelled'
+        WHERE order_id=? AND status NOT IN ('delivered','cancelled')
+          AND EXISTS (SELECT 1 FROM orders WHERE id=? AND delivery_status='ready_for_pickup')`).bind(orderId, orderId));
+    }
+    if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && ["delivered", "delivery_failed"].includes(status)))) {
       statements.push(db.prepare(`UPDATE delivery_assignments SET status=?,
         accepted_at=CASE WHEN ? IN ('picked_up','out_for_delivery','delivered') THEN COALESCE(accepted_at,CURRENT_TIMESTAMP) ELSE accepted_at END,
         picked_up_at=CASE WHEN ? IN ('picked_up','out_for_delivery','delivered') THEN COALESCE(picked_up_at,CURRENT_TIMESTAMP) ELSE picked_up_at END,
