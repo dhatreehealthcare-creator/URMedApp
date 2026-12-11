@@ -6,7 +6,7 @@ import { authenticatedFetch } from "./marketplace-client";
 import { SalesChart } from "./admin-dashboard";
 import { Donut } from "./admin-donut";
 import { Pager } from "./admin-store-ledgers";
-import { defaultReportDateRange } from "../lib/date-controls";
+import { defaultReportDateRange, storedInstant } from "../lib/date-controls";
 import { workflowStatusLabels } from "../lib/order-workflow";
 import shared from "./admin-registrations.module.css";
 import report from "./admin-sales.module.css";
@@ -54,8 +54,8 @@ const words = (value: string) => value ? value.replaceAll("_", " ").replace(/^./
 const modeLabel = (mode: string) => mode === "cod" || mode === "upi" ? mode.toUpperCase() : words(mode);
 /** For cash on delivery, "paid" is set automatically on delivery, so it is shown as a marking, not as money received. */
 const paymentLabel = (row: Pick<Row, "paymentMethod" | "paymentStatus">) => row.paymentMethod === "cod" && row.paymentStatus === "paid" ? "Marked paid" : words(row.paymentStatus);
-const dayLabel = (value: string) => new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-const timeLabel = (value: string | null) => value ? new Date(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
+const dayLabel = (value: string) => storedInstant(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+const timeLabel = (value: string | null) => value ? storedInstant(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
 
 function Details({ row, onClose }: { row: Row; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);

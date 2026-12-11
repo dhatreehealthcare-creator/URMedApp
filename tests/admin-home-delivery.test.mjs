@@ -62,3 +62,10 @@ test("export asks for every matching row, with the filters on screen, and report
   assert.match(page, /const parameters = filterParameters\(\);\s*parameters\.set\("format", "csv"\)/);
   assert.match(page, /failed: true/);
 });
+
+test("stored times are read as the same instant whichever database wrote them", async () => {
+  const { storedInstant } = await import("../lib/date-controls.ts");
+  for (const value of ["2026-12-03 18:51:13", "2026-12-03 18:51:13+00", "2026-12-04 00:21:13+05:30", "2026-12-03T18:51:13Z", "2026-12-03T18:51:13.000Z"]) {
+    assert.equal(storedInstant(value).toISOString().slice(0, 19), "2026-12-03T18:51:13", value);
+  }
+});
