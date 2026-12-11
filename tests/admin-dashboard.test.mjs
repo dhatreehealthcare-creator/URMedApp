@@ -81,7 +81,7 @@ test("every admin page is still reachable and no placeholder pages were added", 
   }
   assert.match(portal, /<AdminOperationsCenter mode="delivery" \/>/);
   assert.match(portal, /<AdminOperationsCenter mode="system" \/>/);
-  assert.doesNotMatch(shell, /Balance Sheet|Users & Access|href="#"/);
+  assert.doesNotMatch(shell, /Users & Access|href="#"/);
 });
 
 test("the old overview cards are gone and gl stays off", () => {

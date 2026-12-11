@@ -81,3 +81,18 @@
 | D25 | Should expense heads be a fixed list? | Free text, with earlier heads suggested; spellings are not merged |
 | B1 | GL posting of expenses waits for CA-approved account mappings and accrual/ITC rules (CUT-OD-09). | Legacy ledger posting; refused if GL is switched on |
 | N3 | The server does not de-duplicate expense requests: the same request sent twice records two expenses. | The form sends one at a time; a server-side key would need an approved change |
+
+## Page 09: what blocks the Balance Sheet
+
+| # | Blocker | Who |
+|---|---|---|
+| B2 | Exact accounting start date (CUT-OD-01). | Owner with CA |
+| B3 | CA sign-off on the Chart of Accounts, including missing fixed-asset, deposit and loan accounts (CUT-OD-09), and the GST opening method (CUT-OD-05). | CA |
+| B4 | Opening balance schedules: bank, cash, stock, dues, tax, assets, capital (Stage 2C.2F phase 0D). | Owner and CA |
+| B5 | Opening balances, Trial Balance and Balance Sheet are not built or authorised (A-BAL-01, P6-08). | Owner to authorise |
+
+The audit findings TF-020 and TF-022 to TF-025 were repaired in Stage 2B; the ledger foundation for TF-021 exists but is switched off. Repairs do not make earlier records a verified opening position.
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D26 | The mockup lists Profit & Loss as a prerequisite, while the cutover plan (CUT-OD-12) delivers the Balance Sheet first and Profit & Loss later. Which is right? | The page follows the mockup; the records are unchanged |

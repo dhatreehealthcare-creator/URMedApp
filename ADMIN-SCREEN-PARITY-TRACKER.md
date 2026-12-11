@@ -9,8 +9,9 @@
 | 05 | Store Ledgers | Implemented 11 December 2026; approved |
 | 06 | Stock Reports | Implemented 11 December 2026; approved |
 | 07 | Sales Reports | Implemented 11 December 2026; approved |
-| 08 | Expenses | Implemented 11 December 2026; awaiting owner review |
-| 09 onwards | Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
+| 08 | Expenses | Implemented 11 December 2026; approved |
+| 09 | Balance Sheet (readiness notice) | Implemented 11 December 2026; awaiting owner review. The Balance Sheet itself does not exist |
+| 10 onwards | Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -130,3 +131,11 @@
 | Views | Added | Date-wise, Head-wise (required) and Store-wise (kept from the earlier report) |
 | Expense Trend, Expenses by Head | Matches | the ring covers the selected dates (not only this month); four largest heads, the rest counted as "N other heads" |
 | Balance Sheet, Users & Access in the sidebar | Not built | no approved design |
+
+## Page 09 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, unavailable notice, illustration | Matches | |
+| Five prerequisite cards | Matches | statuses follow the records (Pending Approval, Not Validated, Required) instead of "Required" on all; each card adds where it stands today; a "status as of" date |
+| Sidebar | Balance Sheet added after Home Delivery | Users & Access not built (no approved design) |

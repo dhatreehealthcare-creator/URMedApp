@@ -181,3 +181,15 @@ Found and fixed: the CSV export held only the current page (at most 100 rows); w
 ## Staging (Page 08)
 
 Commit `3d0e735`, version `44d17412-2482-40e3-8bab-c30d7f8490fb`. `/admin` loads; the expense report, its export and expense posting refuse signed-out requests (401). A direct read shows the staging database has no expense records, so the report there is expected to be empty. The signed-in pages for 07 and 08 have **not** been checked on staging: no administrator was signed in. No test expense was posted to staging, because posted expenses cannot be removed.
+
+# Page 09 Balance Sheet readiness, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 588 passed, 0 failed, 1 skipped (4 new: menu and access, no figures, no requests or actions, statuses against the records) |
+| API integration on D1 against the production build | passed |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+| PostgreSQL | not rerun: no server, service or database code changed |
+
+Headless Chrome at 1672, 1440, 1280, 1024, 768, 390 and 360 px: no horizontal overflow, no script errors, no accounting or report requests, only the breadcrumb is clickable.

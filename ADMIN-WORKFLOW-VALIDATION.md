@@ -250,3 +250,21 @@ Fields: purpose, head, amount, date, payment mode (Bank transfer, UPI, Cash). On
 ## Export
 
 CSV of the current view and filters, **all** rows, amounts in paise, with a Reference column. Above 10,000 rows it refuses and asks for narrower filters. Date ranges are limited to 366 days.
+
+# Page 09 Balance Sheet readiness
+
+A static notice inside the admin workspace. It calls no API, reads no accounting data, shows no figures and offers no action. There was no earlier Balance Sheet page or placeholder to remove.
+
+| Prerequisite | Shown as | Evidence |
+|---|---|---|
+| Chart of Accounts | Pending Approval | default accounts exist (`lib/chart-of-accounts.ts`); CA sign-off pending (CUT-OD-09) |
+| Verified asset, liability and equity balances | Not Validated | opening schedules 1–14 not collected (Stage 2C.2F, phase 0D) |
+| Trial Balance | Required | no report or endpoint exists (phase 4, not authorised) |
+| Profit & Loss | Required | not built; deferred to Stage 2D (CUT-OD-12) |
+| Opening balances and periods | Pending Approval | cutover date open (CUT-OD-01); no opening balances engine |
+
+Staging database, read on 11 December 2026: GL enabled for 0 entities; 76 accounts; 0 journal entries, 0 opening balances, 0 accounting periods, 0 cutover settings.
+
+The statuses are written into the page. They do not update themselves: change `app/admin-balance-sheet.tsx` when a prerequisite is completed.
+
+**No accounting implementation or GL activation occurred:** no posting code, accounting API, migration, data or `gl_enabled` setting was changed.
