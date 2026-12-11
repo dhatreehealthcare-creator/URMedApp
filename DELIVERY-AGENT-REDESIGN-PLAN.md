@@ -71,3 +71,5 @@ List query: assignments of the signed-in rider where `assignment.status <> 'canc
 **Results:** type check, production build and D1 integration passed; lint 0 errors, 31 existing warnings; the Delivery Details PostgreSQL test 11 of 11. Browser at 360, 390, 430, 768, 1024, 1440 px: no overflow, no control under 40 px, no text under 12 px; call and directions links, items, photo upload, cash confirmation, repeat taps, loading, error, retry and cancelled-while-open worked.
 
 **Full run, after Docker was restarted:** unit 608 passed, 1 skipped; PostgreSQL all 40 files passed. One email-queue test (`transactional-email-outbox-pg`, not touched by this work) failed once in the full run and passed twice on its own.
+
+**Staging (Delivery Details):** commit `c967b9a`, version `1bc8e12e-39ae-4cbf-9e9b-751ddcb1f8cf`, approved and deployed 11 December 2026. `/delivery` loads without errors at 1440 and 390 px; the delivery and detail APIs refuse signed-out requests (401). The signed-in screens have **not** been checked on staging.
