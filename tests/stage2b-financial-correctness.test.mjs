@@ -238,7 +238,8 @@ function setupFinancialDb(t) {
     CREATE TABLE expenses (
       id INTEGER PRIMARY KEY, vendor_id INTEGER, purpose TEXT NOT NULL, expense_head TEXT NOT NULL,
       amount_paise INTEGER NOT NULL, expense_date TEXT NOT NULL, payment_mode TEXT NOT NULL,
-      reference_number TEXT NOT NULL, created_by_profile_id INTEGER NOT NULL
+      reference_number TEXT NOT NULL, created_by_profile_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE categories (id INTEGER PRIMARY KEY);
     CREATE TABLE inventory_adjustment_reason_codes (

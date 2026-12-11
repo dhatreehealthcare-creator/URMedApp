@@ -37,6 +37,15 @@ export type PostAdminExpenseInput = {
   requestId?: string;
 };
 
+export const DUPLICATE_EXPENSE = "This exact expense was saved a moment ago. If it is a second payment, add a reference number or wait a minute.";
+const duplicate = () => new GlDomainError(DUPLICATE_EXPENSE, 409, "admin_expense_duplicate");
+/** The same person saving the same expense twice within a minute is a repeat, not a second expense. */
+const sameExpense = (p: string[], recent: string) => `SELECT id FROM expenses WHERE created_by_profile_id = ${p[0]} AND COALESCE(vendor_id, 0) = ${p[1]}
+  AND purpose = ${p[2]} AND expense_head = ${p[3]} AND amount_paise = ${p[4]} AND expense_date = ${p[5]}
+  AND payment_mode = ${p[6]} AND reference_number = ${p[7]} AND created_at > ${recent} LIMIT 1`;
+const identity = (input: PostAdminExpenseInput) => [input.actorProfileId, input.vendorId ?? 0, input.purpose, input.expenseHead,
+  input.amountPaise, input.expenseDate, input.paymentMode, input.referenceNumber];
+
 export async function postAdminExpense(input: PostAdminExpenseInput) {
   const accountingMode = input.vendorId !== null
     ? await resolveVendorAccountingMode(input.db, input.vendorId, input.expenseDate)
@@ -54,6 +63,9 @@ export async function postAdminExpense(input: PostAdminExpenseInput) {
 
   if (isPgDb(input.db)) {
     return runInOptionalPgTransaction(input.db, async (tx) => {
+      // Two identical requests arriving together queue here, so the second one sees the first.
+      await tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [JSON.stringify(identity(input))]);
+      if (await tx.queryOne(sameExpense(["$1", "$2", "$3", "$4", "$5", "$6::date", "$7", "$8"], "now() - interval '60 seconds'"), identity(input))) throw duplicate();
       const inserted = await tx.queryOne<{ id: number }>(
         `
           INSERT INTO expenses (
@@ -137,10 +149,12 @@ export async function postAdminExpense(input: PostAdminExpenseInput) {
     },
     requestId: input.requestId ?? "",
   }, input.db);
+  const repeat = sameExpense(["?", "?", "?", "?", "?", "?", "?", "?"], "datetime('now', '-60 seconds')");
   const results = await input.db.batch([
+    // If the same expense was just saved, this reuses its id: the insert is refused and the whole batch is undone.
     input.db.prepare(`INSERT INTO expenses
       (id,vendor_id,purpose,expense_head,amount_paise,expense_date,payment_mode,reference_number,created_by_profile_id)
-      VALUES (?,?,?,?,?,?,?,?,?)`).bind(expenseId, input.vendorId, input.purpose, input.expenseHead,
+      VALUES (COALESCE((${repeat}), ?),?,?,?,?,?,?,?,?)`).bind(...identity(input), expenseId, input.vendorId, input.purpose, input.expenseHead,
       input.amountPaise, input.expenseDate, input.paymentMode, input.referenceNumber, input.actorProfileId),
     input.db.prepare(`INSERT INTO ledger_entries
       (vendor_id,account_code,entry_date,description,debit_paise,credit_paise,reference_type,reference_id,created_by_profile_id)
@@ -151,7 +165,10 @@ export async function postAdminExpense(input: PostAdminExpenseInput) {
       VALUES (?,?,?,?,0,?,'expense',?,?)`).bind(input.vendorId, creditAccount, input.expenseDate,
       input.purpose, input.amountPaise, expenseId, input.actorProfileId),
     audit,
-  ]);
+  ]).catch(async (error) => {
+    if (await (input.db as D1Database).prepare(repeat).bind(...identity(input)).first()) throw duplicate();
+    throw error;
+  });
   if (results.some((result) => Number(result.meta.changes ?? 0) !== 1)) {
     throw new Error("Expense accounting batch did not persist all evidence");
   }

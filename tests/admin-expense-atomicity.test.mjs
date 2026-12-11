@@ -37,7 +37,8 @@ function fixture(t) {
     CREATE TABLE expenses (
       id INTEGER PRIMARY KEY,vendor_id INTEGER,purpose TEXT NOT NULL,expense_head TEXT NOT NULL,
       amount_paise INTEGER NOT NULL,expense_date TEXT NOT NULL,payment_mode TEXT NOT NULL,
-      reference_number TEXT NOT NULL,created_by_profile_id INTEGER NOT NULL
+      reference_number TEXT NOT NULL,created_by_profile_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE ledger_entries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,vendor_id INTEGER,account_code TEXT NOT NULL,

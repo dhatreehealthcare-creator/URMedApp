@@ -729,6 +729,10 @@ export async function runPhase0IntegrationSuite() {
     const publicInventory = await expectStatus(api(`/api/inventory?q=${encodeURIComponent(mine.productName)}`), 200, "public inventory privacy");
     const publicStock = inventoryRow(publicInventory.payload, context.inventoryId);
     assert.ok(publicStock, "seeded stock must be discoverable without its private vendor location");
+    for (const key of ["reservedQuantity", "reorderLevel", "damagedQuantity", "expiredQuantity", "quarantineStatus"]) {
+      assert.equal(Object.hasOwn(publicStock, key), false, `public inventory must not contain ${key}`);
+    }
+    assert.ok(Object.hasOwn(mine, "reorderLevel"), "the pharmacy still sees its own figures");
     for (const key of ["address", "latitude", "longitude", "vendorAddress", "vendorLatitude", "vendorLongitude", "pickupAddress", "pickupLatitude", "pickupLongitude", "deliveryRadiusKm"]) {
       assert.equal(Object.hasOwn(publicStock, key), false, `public inventory must not contain ${key}`);
     }
@@ -2346,6 +2350,13 @@ export async function runPhase0IntegrationSuite() {
       }), 201, "concurrent expense B"),
     ]);
     assert.notEqual(expA.payload.expenseId, expB.payload.expenseId);
+
+    // The same expense sent twice, even at the same instant, is saved once.
+    const twice = { action: "expense", purpose: "Duplicate guard check", expenseHead: "Compliance", amount: 12, expenseDate: isoDate(0), paymentMode: "UPI", referenceNumber: "DUP-1" };
+    const pair = await Promise.all([1, 2].map(() => api("/api/admin/operations", { token: context.tokens.admin, json: twice })));
+    assert.deepEqual(pair.map((item) => item.status).sort(), [201, 409], pair.map((item) => item.text).join(" "));
+    await expectStatus(api("/api/admin/operations", { token: context.tokens.admin, json: twice }), 409, "a repeat is refused");
+    await expectStatus(api("/api/admin/operations", { token: context.tokens.admin, json: { ...twice, referenceNumber: "DUP-2" } }), 201, "a second payment with its own reference is saved");
 
     const [catA, catB] = await Promise.all([
       expectStatus(api("/api/admin/operations", {

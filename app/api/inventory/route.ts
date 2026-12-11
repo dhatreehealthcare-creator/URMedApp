@@ -52,6 +52,8 @@ function isPgQueryable(db: D1Database | DbQueryable): db is DbQueryable {
   return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
 }
 
+const PHARMACY_ONLY_FIELDS = ["reservedQuantity", "reorderLevel", "damagedQuantity", "expiredQuantity", "quarantineStatus"];
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
@@ -364,6 +366,8 @@ export async function GET(request: Request) {
       } else if (!mine) {
         record.pincodeAvailability = null;
       }
+      // A pharmacy's own stock management figures are not for the public.
+      if (!mine) for (const field of PHARMACY_ONLY_FIELDS) delete record[field];
       return record;
     });
     return Response.json({ inventory }, { headers: { "Cache-Control": mine ? "private, no-store" : "no-store" } });

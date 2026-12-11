@@ -14,6 +14,7 @@ import {
 import { processTransactionalEmailOutbox } from "../lib/transactional-email-outbox.ts";
 import { generateVendorInventoryAlerts } from "../lib/vendor-inventory-alerts.ts";
 import { withSecurityHeaders } from "../lib/security-headers.ts";
+import { createRateLimiter } from "../lib/rate-limit.ts";
 
 interface Env {
   ASSETS: Fetcher;
@@ -65,8 +66,12 @@ interface ScheduledController {
 // dangerouslyAllowSVG: true in next.config.js and uncomment below:
 // const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
 
+const rateLimit = createRateLimiter();
+
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const refused = rateLimit(request);
+    if (refused) return withSecurityHeaders(request, refused);
     installRuntimeBindings(env);
     const url = new URL(request.url);
 

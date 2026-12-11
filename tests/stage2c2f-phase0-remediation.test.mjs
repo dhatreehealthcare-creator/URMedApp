@@ -162,7 +162,8 @@ async function setupPhase0Db(t, { enableVendorGl = false, enablePlatformGl = fal
     CREATE TABLE expenses (
       id INTEGER PRIMARY KEY, vendor_id INTEGER, purpose TEXT NOT NULL DEFAULT '', expense_head TEXT NOT NULL DEFAULT '',
       amount_paise INTEGER NOT NULL DEFAULT 0, expense_date TEXT NOT NULL DEFAULT '', payment_mode TEXT NOT NULL DEFAULT '',
-      reference_number TEXT NOT NULL DEFAULT '', created_by_profile_id INTEGER NOT NULL DEFAULT 1
+      reference_number TEXT NOT NULL DEFAULT '', created_by_profile_id INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE products (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, category_id INTEGER NOT NULL DEFAULT 1,
