@@ -48,6 +48,7 @@ import { AdminBalanceSheet } from "./admin-balance-sheet";
 import { AdminRegisteredStores } from "./admin-registered-stores";
 import { AdminHomeDelivery } from "./admin-home-delivery";
 import { RefillCenter } from "./refill-center";
+import { AdminRiders } from "./admin-riders";
 import { AdminOperationsCenter, CustomerSafetyCenter } from "./operations-centers";
 import { VendorPosScreen } from "./vendor-pos-screen";
 import { VendorSalesReports } from "./vendor-sales-reports";
@@ -196,7 +197,7 @@ const isRegistrationSection = (section: AdminSection): section is RegistrationSe
 const adminTitles: Record<Exclude<AdminSection, "overview" | "categories" | "stores" | "accounts" | "stock_reports" | "sales_reports" | "expense_reports" | "balance_sheet" | "delivery" | RegistrationSection>, string> = {
   vendor_approvals: "Vendor approvals", products: "Product master & approvals",
   cod_custody: "COD custody & remittance", razorpay_settlements: "Razorpay settlements & MDR",
-  delivery_assign: "Assign delivery riders", settings: "System & email", architecture: "Database & archive",
+  delivery_assign: "Assign delivery riders", riders: "Delivery riders", settings: "System & email", architecture: "Database & archive",
 };
 
 function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
@@ -206,6 +207,7 @@ function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
   if (section === "cod_custody") return <AdminCodCustodyCenter />;
   if (section === "razorpay_settlements") return <AdminRazorpaySettlementCenter />;
   if (section === "delivery_assign") return <AdminOperationsCenter mode="delivery" />;
+  if (section === "riders") return <AdminRiders />;
   if (section === "settings") return <AdminOperationsCenter mode="system" />;
   return <div className="portal-stack"><DatabaseArchitecture /><RecoveredDataCard /></div>;
 }

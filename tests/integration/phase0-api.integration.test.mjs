@@ -4643,6 +4643,21 @@ export async function runPhase0IntegrationSuite() {
     assert.ok(riderOrders.some((order) => order.id === cod1.orderId), "live orders are still listed");
     await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.delivery }), 404, "rider can no longer read the cancelled order");
 
+    // An administrator adds riders; nobody else can, and a busy rider cannot be paused.
+    const newRider = { name: "New Rider", email: "new.rider@example.test", phone: "9123456780", vehicleType: "scooter", vehicleNumber: "ts09xy1234" };
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.vendor }), 403, "vendors cannot list riders");
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.delivery, json: newRider }), 403, "riders cannot add riders");
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, json: { ...newRider, phone: "123" } }), 400, "a bad mobile number is refused");
+    const added = (await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, json: newRider }), 201, "admin adds a rider")).payload;
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, json: { ...newRider, phone: "9123456781" } }), 409, "the same email cannot be added twice");
+    const listRiders = async () => (await expectStatus(api("/api/admin/riders", { token: context.tokens.admin }), 200, "rider list")).payload.riders;
+    const listed = (await listRiders()).find((item) => item.agentId === added.agentId);
+    assert.deepEqual([listed.name, listed.vehicleNumber, listed.active, listed.signedIn], ["New Rider", "TS09XY1234", true, false]);
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: added.agentId, active: false } }), 200, "pause the new rider");
+    assert.equal((await listRiders()).find((item) => item.agentId === added.agentId).active, false);
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: added.agentId, active: true } }), 200, "reactivate the new rider");
+    await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: rider.id, active: false } }), 409, "a rider with a delivery in progress cannot be paused");
+
     // A delivery that cannot be made: reported by the rider, then sent again or cancelled by the pharmacy.
     const missed = await createAndAdvanceUrmedCod(1, "COD-FAILED");
     const move = (token, json, status, label) => expectStatus(api(`/api/orders/${missed.orderId}/tracking`, { token, json }), status, label);

@@ -1,0 +1,13 @@
+.panel { display: grid; gap: 16px; min-width: 0; padding-bottom: 20px; }
+.panel > :not(:first-child) { margin-inline: 20px; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: end; }
+.form button { min-height: 44px; justify-content: center; }
+.list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border: 1px solid #DFE8E4; border-radius: 12px; }
+.list li > div { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; }
+.list span { overflow-wrap: anywhere; color: #52667A; font-size: 13px; }
+.list em { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-style: normal; font-weight: 700; }
+.list button { min-height: 40px; }
+.active { background: #E8F5EF; color: #05603F; }
+.waiting { background: #FDF4E0; color: #7A5200; }
+.paused { background: #EEF1F4; color: #52667A; }

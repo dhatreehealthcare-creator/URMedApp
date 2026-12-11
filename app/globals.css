@@ -403,6 +403,8 @@ td > small { margin-top: 4px; color: var(--muted); font-size: 7px; }
 .portal-panel-heading { padding: 20px 21px 16px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .portal-panel-heading.compact { padding-bottom: 12px; }
 .portal-panel-heading > div:first-child { min-width: 0; flex: 1 1 260px; }
+/* Stacked on a phone, the 260px basis would become 260px of blank height. */
+@media (max-width: 640px) { .auth-panel-live .portal-panel-heading > div:first-child { flex-basis: auto; } }
 .portal-panel-heading h2 { margin: 5px 0 0; font-family: var(--font-jakarta); font-size: 16px; letter-spacing: -.025em; }
 .portal-panel-heading p { max-width: 660px; margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
 .panel-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }

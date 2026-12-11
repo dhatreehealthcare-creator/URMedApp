@@ -8,6 +8,7 @@ import {
   type IdentityVerificationStatus,
   type VendorAccessStatus,
 } from "./identity-verification.ts";
+import { claimRiderInvite } from "./riders.ts";
 import { getRequiredRuntimeValue } from "./runtime-env.ts";
 import { isTestAuthenticationEnabled, sha256, TEST_TOKEN_PREFIX } from "./test-auth.ts";
 export { errorResponse } from "./api-errors.ts";
@@ -226,9 +227,13 @@ export async function synchronizeProviderIdentity(
   options?: AuthDbOptions,
 ): Promise<LocalProfile | null> {
   return withResolvedAuthDb(async (db) => {
-    const profile = await getLocalProfile(user.id, { db });
+    let profile = await getLocalProfile(user.id, { db });
+    // A rider added by an administrator is linked the first time they sign in.
+    if (!profile && await claimRiderInvite(db, user)) profile = await getLocalProfile(user.id, { db });
     if (!profile) return null;
-    const provider = providerVerificationState(user);
+    const verified = providerVerificationState(user);
+    // Riders sign in by email, so the mobile number the administrator entered is kept.
+    const provider = !verified.phone && profile.role === "delivery" ? { ...verified, phone: profile.phone } : verified;
     if (
       profile.email === provider.email
       && profile.phone === provider.phone
