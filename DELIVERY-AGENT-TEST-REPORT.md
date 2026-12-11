@@ -77,3 +77,7 @@ No test is failing. No known way remains for a rider to read a completed or canc
 **State during this validation:** Docker running normally; nothing was renamed or deleted. Images, containers and volumes are intact, including the other project's (`advocate-*`) and the data disk `docker_data.vhdx` (10.6 GB).
 
 **Watch:** it has happened twice and may recur; updating Docker Desktop is advisable. Drive C: has 5.5 GB free.
+
+## Staging (DA-19, DA-20)
+
+Commit `8e5e199`, version `6806468e-9273-42c8-bbce-90657dc34e68`, approved and deployed 11 December 2026. Main pages load; the order, history and delivery APIs refuse signed-out requests (401). The rider-specific behaviour was **not** re-checked on staging (needs a signed-in rider with a completed delivery); it is covered by the PostgreSQL and D1 tests.
