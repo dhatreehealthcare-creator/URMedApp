@@ -32,7 +32,6 @@ test("active and completed use the delivery status, and a refused session clears
 test("no new delivery workflow: no failure or reassignment, and cash is confirmed as before", () => {
   assert.doesNotMatch(screen, /Mark as Failed|Reassign|Report Issue|"failed"/);
   assert.match(screen, /codConfirmation: \{ confirmedCollected: true, collectedAmountPaise: job\.totalPaise \}/);
-  assert.match(screen, /nextRiderAction\(job\.deliveryStatus\)/);
 });
 
 test("every rider API refuses a cancelled order, on both databases", () => {

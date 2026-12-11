@@ -59,3 +59,15 @@ List query: assignments of the signed-in rider where `assignment.status <> 'canc
 **Results:** unit 602 passed, 1 skipped; PostgreSQL 307 passed; D1 integration, type check and build passed; lint 0 errors, 31 existing warnings. Browser at 360, 390, 430, 768, 1024, 1280, 1440 px: no overflow, no control under 40 px, no text under 12 px.
 
 **Staging:** commit `67ea104`, version `ec7a0f3b-6b1e-4156-850a-c5067b9387fe`, approved and deployed 11 December 2026. `/delivery` loads without errors at 1440 and 390 px; rider APIs refuse signed-out requests (401). The signed-in rider screen has **not** been checked on staging (needs a rider sign-in; staging has no assigned deliveries).
+
+## Page 2, Delivery Details — implemented 11 December 2026, awaiting review
+
+**Files:** `app/delivery-details.tsx` and `.module.css` (new; replaces the expanding card), `app/delivery-workspace.tsx` and `.module.css` (a card opens Details; repeat taps blocked), `app/api/delivery/route.ts` (single-delivery response). Tests: `tests/delivery-details.test.mjs`, `tests/pg/delivery-details-pg.test.mjs`, additions to the D1 integration suite.
+
+**Wiring:** `GET /api/delivery?orderId=` applies the same ownership and cancellation filter as the list, then adds the pharmacy phone (`vendor_branches.phone`, else `vendors.phone`), item names and quantities (`order_items`) and step times (`delivery_events`, status and time only). Another rider's, an unassigned, cancelled or unknown order answers 404. After delivery the customer's name, phone, address, map point and items are not returned. Status changes still go to `POST /api/orders/[id]/tracking`; photos to `POST /api/documents`. No schema change.
+
+**Differences from the mockup:** no Notes (the database has no delivery-instructions field), no WhatsApp (not supported), no status sheet or "Failed" (only one next step exists, shown as the main button).
+
+**Results:** type check, production build and D1 integration passed; lint 0 errors, 31 existing warnings; the Delivery Details PostgreSQL test 11 of 11. Browser at 360, 390, 430, 768, 1024, 1440 px: no overflow, no control under 40 px, no text under 12 px; call and directions links, items, photo upload, cash confirmation, repeat taps, loading, error, retry and cancelled-while-open worked.
+
+**Full run, after Docker was restarted:** unit 608 passed, 1 skipped; PostgreSQL all 40 files passed. One email-queue test (`transactional-email-outbox-pg`, not touched by this work) failed once in the full run and passed twice on its own.

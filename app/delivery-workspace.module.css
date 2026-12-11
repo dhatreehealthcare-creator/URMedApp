@@ -76,15 +76,6 @@
 .line span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .chevron { position: absolute; right: 10px; bottom: 20px; color: var(--muted); }
 
-.details { display: grid; gap: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--line); }
-.details dl { display: grid; gap: 8px; }
-.details dt { font-size: 13px; color: var(--muted); }
-.details dd { font-weight: 600; overflow-wrap: anywhere; }
-.proof { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.proof input { flex: 1 1 180px; min-width: 0; font-size: 13px; }
-.confirm { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 12px; background: #FDF4E0; font-size: 14px; cursor: pointer; }
-.confirm input { flex-shrink: 0; width: 22px; height: 22px; margin: 0; accent-color: var(--green); }
-
 .state { display: grid; justify-items: center; gap: 8px; padding: 34px 18px; text-align: center; color: var(--muted); }
 .state strong { color: var(--navy); font-size: 16px; }
 .state svg { color: var(--green); }

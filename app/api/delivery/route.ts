@@ -30,9 +30,21 @@ function privateJson(body: unknown, init: ResponseInit = {}) {
   return Response.json(body, { ...init, headers });
 }
 
+const NOT_YOURS = "This delivery is no longer available";
+
+/** Medicine names and quantities, and the step times, for one delivery the rider already owns. */
+type DeliveryExtra = { pharmacyPhone: string; items: Array<{ name: string; quantity: number }>; events: Array<{ status: string; at: string }> };
+
+/**
+ * The rider's deliveries. With `?orderId=` it returns that one delivery with its details; the same ownership and
+ * cancellation rules apply, so another rider's, a cancelled or an unknown order answers 404.
+ */
 export async function GET(request: Request) {
   try {
     const { profile } = await requireLocalProfile(request, ["delivery"]);
+    const requested = new URL(request.url).searchParams.get("orderId");
+    const orderId = requested === null ? null : Number(requested);
+    if (orderId !== null && (!Number.isInteger(orderId) || orderId < 1)) return privateJson({ error: NOT_YOURS }, { status: 404 });
     return await withDomainDb(async (conn) => {
       if (isPgClient(conn)) {
         return conn.transaction(async (tx) => {
@@ -72,11 +84,42 @@ export async function GET(request: Request) {
                 AND public_location.publication_status = 'published' AND public_location.pickup_enabled = TRUE
               WHERE agent.profile_id = $1 AND a.status <> 'cancelled'
                 AND o.order_status <> 'cancelled' AND o.delivery_status <> 'cancelled'
+                AND ($2::bigint IS NULL OR o.id = $2::bigint)
               ORDER BY CASE a.status WHEN 'delivered' THEN 2 ELSE 1 END, a.id DESC
               LIMIT 100
             `,
-            [profile.id],
+            [profile.id, orderId],
           );
+          if (orderId !== null) {
+            const found = assignmentsRes.rows[0];
+            if (!found) return privateJson({ error: NOT_YOURS }, { status: 404 });
+            const [store, items, events] = await Promise.all([
+              tx.queryOne<{ phone: string }>(
+                `SELECT COALESCE(NULLIF(branch.phone, ''), v.phone, '') AS phone FROM orders o JOIN vendors v ON v.id = o.vendor_id
+                  LEFT JOIN vendor_branches branch ON branch.id = o.branch_id AND branch.vendor_id = o.vendor_id WHERE o.id = $1`,
+                [orderId],
+              ),
+              tx.query<{ name: string; quantity: number }>("SELECT product_name AS name, quantity FROM order_items WHERE order_id = $1 ORDER BY id", [orderId]),
+              tx.query<{ status: string; at: string }>("SELECT status, created_at AS at FROM delivery_events WHERE order_id = $1 ORDER BY created_at, id", [orderId]),
+            ]);
+            const done = found.deliveryStatus === "delivered";
+            const extra: DeliveryExtra = {
+              pharmacyPhone: store?.phone ?? "",
+              // What was ordered is the customer's business; it goes with their other details once delivered.
+              items: done ? [] : items.rows.map((item) => ({ name: item.name, quantity: Number(item.quantity) })),
+              events: events.rows.map((event) => ({ status: event.status, at: event.at })),
+            };
+            return privateJson({
+              delivery: {
+                ...found,
+                assignmentId: Number(found.assignmentId),
+                orderId: Number(found.orderId),
+                totalPaise: Number(found.totalPaise),
+                proofDocumentId: found.proofDocumentId === null ? null : Number(found.proofDocumentId),
+                ...extra,
+              },
+            });
+          }
           return privateJson({
             profile: { name: profile.name, email: profile.email },
             agent: {
@@ -121,7 +164,24 @@ export async function GET(request: Request) {
           AND public_location.publication_status='published' AND public_location.pickup_enabled=1
         WHERE agent.profile_id=? AND a.status<>'cancelled'
           AND o.order_status<>'cancelled' AND o.delivery_status<>'cancelled'
-        ORDER BY CASE a.status WHEN 'delivered' THEN 2 ELSE 1 END,a.id DESC LIMIT 100`).bind(profile.id).all();
+          AND (? IS NULL OR o.id=?)
+        ORDER BY CASE a.status WHEN 'delivered' THEN 2 ELSE 1 END,a.id DESC LIMIT 100`).bind(profile.id, orderId, orderId).all<Record<string, unknown>>();
+      if (orderId !== null) {
+        const found = assignments.results[0];
+        if (!found) return privateJson({ error: NOT_YOURS }, { status: 404 });
+        const [store, items, events] = await Promise.all([
+          db.prepare(`SELECT COALESCE(NULLIF(branch.phone,''),v.phone,'') AS phone FROM orders o JOIN vendors v ON v.id=o.vendor_id
+            LEFT JOIN vendor_branches branch ON branch.id=o.branch_id AND branch.vendor_id=o.vendor_id WHERE o.id=?`).bind(orderId).first<{ phone: string }>(),
+          db.prepare("SELECT product_name AS name,quantity FROM order_items WHERE order_id=? ORDER BY id").bind(orderId).all<{ name: string; quantity: number }>(),
+          db.prepare("SELECT status,created_at AS at FROM delivery_events WHERE order_id=? ORDER BY created_at,id").bind(orderId).all<{ status: string; at: string }>(),
+        ]);
+        const extra: DeliveryExtra = {
+          pharmacyPhone: store?.phone ?? "",
+          items: found.deliveryStatus === "delivered" ? [] : items.results.map((item) => ({ name: item.name, quantity: Number(item.quantity) })),
+          events: events.results,
+        };
+        return privateJson({ delivery: { ...found, ...extra } });
+      }
       return privateJson({
         profile: { name: profile.name, email: profile.email },
         agent: {

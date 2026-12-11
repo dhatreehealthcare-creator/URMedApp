@@ -4629,8 +4629,15 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api("/api/admin/operations", { token: context.tokens.admin, json: { action: "assign_delivery", orderId: droppedId, agentId: rider.id } }), 200, "assign the order that will be cancelled");
     const riderJob = async () => (await expectStatus(api("/api/delivery", { token: context.tokens.delivery }), 200, "rider jobs")).payload.assignments.find((job) => job.orderId === droppedId);
     assert.ok((await riderJob())?.deliveryAddress, "address is visible while the job is live");
+    // Delivery Details on D1: the owner gets contact, items and history; another rider gets nothing.
+    const detail = (await expectStatus(api(`/api/delivery?orderId=${droppedId}`, { token: context.tokens.delivery }), 200, "rider delivery details")).payload.delivery;
+    assert.ok(detail.customerPhone && detail.deliveryAddress && detail.pharmacyPhone !== undefined);
+    assert.ok(detail.items.length === 1 && detail.items[0].quantity === 1 && detail.events.some((event) => event.status === "assigned"));
+    await expectStatus(api(`/api/delivery?orderId=${droppedId}`, { token: context.tokens.deliveryTwo }), 404, "another rider cannot open it");
+    await expectStatus(api(`/api/delivery?orderId=${droppedId}`, { token: context.tokens.customer }), 403, "customers cannot use the rider view");
     await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.vendor, json: { status: "cancelled", note: "Cancelled after assignment" } }), 200, "pharmacy cancels the assigned order");
     assert.equal(await riderJob(), undefined, "the cancelled job is no longer the rider's");
+    await expectStatus(api(`/api/delivery?orderId=${droppedId}`, { token: context.tokens.delivery }), 404, "cancelled delivery details are gone");
     const riderOrders = (await expectStatus(api("/api/orders", { token: context.tokens.delivery }), 200, "rider order list")).payload.orders;
     assert.equal(riderOrders.some((order) => order.id === droppedId), false, "nor in the shared order list");
     assert.ok(riderOrders.some((order) => order.id === cod1.orderId), "live orders are still listed");

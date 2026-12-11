@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Banknote, CheckCircle2, ChevronDown, ChevronRight, Clock3, Home, ListFilter, LocateFixed, MapPin, Package, RefreshCw, Store, Truck, UserRound } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, ChevronRight, Clock3, Home, ListFilter, LocateFixed, MapPin, Package, RefreshCw, Store, Truck, UserRound } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { BrandLogo } from "./brand-logo";
 import { DeliveryCodCenter } from "./delivery-cod-center";
-import { nextRiderAction } from "../lib/operations-controls";
+import { DeliveryDetails } from "./delivery-details";
 import { parseStoredTime } from "../lib/india-time";
 import styles from "./delivery-workspace.module.css";
 
@@ -53,7 +53,11 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
   const [proofFiles, setProofFiles] = useState<Record<number, File | null>>({});
   const [codConfirmations, setCodConfirmations] = useState<Record<number, boolean>>({});
   const [list, setList] = useState<List>("active");
-  const [openId, setOpenId] = useState<number | null>(null);
+  // The order whose Delivery Details are open, and a counter that makes it re-read after an action.
+  const [openOrderId, setOpenOrderId] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
+  // A ref, because a second tap can arrive before the button has been redrawn as disabled.
+  const submitting = useRef(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [payment, setPayment] = useState("all");
   const [step, setStep] = useState("all");
@@ -156,10 +160,12 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
   const attachProofOnly = async (orderId: number) => {
     const file = proofFiles[orderId];
     if (!file) { setError("Choose a JPG, PNG, or PDF delivery proof file first"); return; }
+    if (submitting.current) return;
+    submitting.current = true;
     setError(""); setMessage(""); setLocating(true);
     try { await uploadDeliveryProof(orderId, file); setMessage("Delivery proof uploaded."); await load(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Delivery proof upload failed"); }
-    finally { setLocating(false); }
+    finally { setLocating(false); submitting.current = false; setVersion((current) => current + 1); }
   };
 
   const viewProof = async (documentId: number, orderNumber: string) => {
@@ -175,9 +181,11 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
     finally { setLocating(false); }
   };
 
-  const advance = async (job: Assignment, status: string) => {
+  const advance = async (job: Pick<Assignment, "orderId" | "orderNumber" | "paymentMethod" | "totalPaise" | "proofDocumentId">, status: string) => {
     const needsCodConfirm = job.paymentMethod === "cod" && status === "delivered";
     if (needsCodConfirm && !codConfirmations[job.orderId]) { setError(`Confirm exact COD cash collected (${money(job.totalPaise)}) before marking delivered.`); return; }
+    if (submitting.current) return;
+    submitting.current = true;
     setError(""); setMessage(""); setLocating(true);
     try {
       const proof = await captureFreshLocation();
@@ -197,13 +205,16 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
       });
       const payload = await response.json() as { error?: string };
       if (!response.ok) throw new Error(payload.error || "Tracking update failed");
-      setMessage(`${job.orderNumber}: ${statusOf(status).label}.`);
+      // The same words as the progress steps on Delivery Details.
+      setMessage(`${job.orderNumber}: ${status === "out_for_delivery" ? "On the Way" : statusOf(status).label}.`);
       setCodConfirmations((current) => ({ ...current, [job.orderId]: false }));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Tracking update failed"); }
     finally {
       setLocating(false);
       // Also after a refusal: the order may have been cancelled or moved on.
       await load();
+      submitting.current = false;
+      setVersion((current) => current + 1);
     }
   };
 
@@ -215,7 +226,8 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
     .filter((job) => list === "completed" || step === "all" || job.deliveryStatus === step);
   const filtering = payment !== "all" || (list === "active" && step !== "all");
   const online = Boolean(data && (liveTracking || data.agent.availabilityStatus !== "offline"));
-  const showList = (next: List) => { setList(next); setOpenId(null); onViewChange("deliveries"); };
+  const showList = (next: List) => { setList(next); setOpenOrderId(null); onViewChange("deliveries"); };
+  const openDetails = (orderId: number) => { setError(""); setMessage(""); setOpenOrderId(orderId); };
 
   const tabs = [
     { key: "deliveries", label: "Deliveries", icon: Home, current: view === "deliveries" && list === "active", open: () => showList("active") },
@@ -223,6 +235,25 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
     { key: "history", label: "History", icon: Clock3, current: view === "deliveries" && list === "completed", open: () => showList("completed") },
     { key: "account", label: "Account", icon: UserRound, current: view === "account", open: () => onViewChange("account") },
   ];
+
+  if (view === "deliveries" && openOrderId !== null) {
+    return <DeliveryDetails
+      busy={locating}
+      codConfirmed={Boolean(codConfirmations[openOrderId])}
+      error={error}
+      key={openOrderId}
+      message={message}
+      onAdvance={(delivery, status) => void advance(delivery, status)}
+      onBack={() => { setOpenOrderId(null); setError(""); setMessage(""); void load(); }}
+      onChooseProof={(file) => setProofFiles((current) => ({ ...current, [openOrderId]: file }))}
+      onCodConfirm={(confirmed) => setCodConfirmations((current) => ({ ...current, [openOrderId]: confirmed }))}
+      onUploadProof={() => void attachProofOnly(openOrderId)}
+      onViewProof={(documentId, orderNumber) => void viewProof(documentId, orderNumber)}
+      orderId={openOrderId}
+      proofChosen={Boolean(proofFiles[openOrderId])}
+      version={version}
+    />;
+  }
 
   return <div className={styles.app}>
     {view === "deliveries" && <>
@@ -287,11 +318,8 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
           </div> : <ul className={styles.list}>
             {shown.map((job) => {
               const status = statusOf(job.deliveryStatus);
-              const next = nextRiderAction(job.deliveryStatus);
-              const needsCodConfirm = job.paymentMethod === "cod" && next === "delivered";
-              const open = openId === job.assignmentId;
               return <li className={styles.card} key={job.assignmentId}>
-                <button aria-expanded={open} className={styles.summaryButton} onClick={() => setOpenId(open ? null : job.assignmentId)} type="button">
+                <button className={styles.summaryButton} onClick={() => openDetails(job.orderId)} type="button">
                   <span className={styles.cardTop}>
                     <strong>{job.orderNumber}</strong>
                     <span className={job.paymentMethod === "cod" ? styles.cod : styles.prepaid}>{job.paymentMethod === "cod" ? "COD" : "Prepaid"}</span>
@@ -303,25 +331,8 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
                   </span>
                   <span className={styles.line}><Store size={17} /><span>{job.businessName}</span></span>
                   <span className={styles.line}><MapPin size={17} /><span>{job.deliveryAddress || "Customer details hidden after delivery"}</span></span>
-                  {open ? <ChevronDown className={styles.chevron} size={22} /> : <ChevronRight className={styles.chevron} size={22} />}
+                  <ChevronRight className={styles.chevron} size={22} />
                 </button>
-                {open && <div className={styles.details}>
-                  <dl>
-                    {job.customerName ? <div><dt>Customer</dt><dd>{job.customerName}</dd></div> : null}
-                    {job.deliveryAddress ? <div><dt>Deliver to</dt><dd>{job.deliveryAddress}</dd></div> : null}
-                    <div><dt>Pick up from</dt><dd>{job.pickupAddress ? `${job.pickupLabel || job.businessName}: ${job.pickupAddress}` : `${job.businessName} (pickup point not published)`}</dd></div>
-                  </dl>
-                  {!isCompleted(job) && !job.proofDocumentId && <div className={styles.proof}>
-                    <input accept=".jpg,.jpeg,.png,.pdf" aria-label={`Delivery proof for ${job.orderNumber}`} onChange={(event) => setProofFiles((current) => ({ ...current, [job.orderId]: event.target.files?.[0] ?? null }))} type="file" />
-                    <button className={styles.secondary} disabled={locating || !proofFiles[job.orderId]} onClick={() => void attachProofOnly(job.orderId)} type="button">Upload proof</button>
-                  </div>}
-                  {job.proofDocumentId && <button className={styles.secondary} disabled={locating} onClick={() => void viewProof(job.proofDocumentId!, job.orderNumber)} type="button">Download proof</button>}
-                  {needsCodConfirm && <label className={styles.confirm}>
-                    <input checked={Boolean(codConfirmations[job.orderId])} onChange={(event) => setCodConfirmations((current) => ({ ...current, [job.orderId]: event.target.checked }))} type="checkbox" />
-                    <span>Exact COD cash collected: <strong>{money(job.totalPaise)}</strong> (no partial cash)</span>
-                  </label>}
-                  {next && <button className={styles.primary} disabled={locating || (needsCodConfirm && !codConfirmations[job.orderId])} onClick={() => void advance(job, next)} type="button">{locating ? "Getting your location…" : `Mark ${statusOf(next).label}`}</button>}
-                </div>}
               </li>;
             })}
           </ul>}
