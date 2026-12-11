@@ -68,3 +68,9 @@ test("a product repeated in the source list is suggested once", () => {
   const repeats = [row, { ...row, id: 2, name: "DOLO 650  Tablet", mrpPaise: 2900 }, { ...row, id: 3, manufacturerName: "Another Maker" }, { ...row, id: 4, packaging: "Strip of 10 Tablet" }];
   assert.deepEqual(uniqueMedicines(repeats).map((item) => item.id), [1, 3, 4]);
 });
+
+test("a picked combination fills every strength when all are weights", () => {
+  const combo = { ...row, composition: "Aceclofenac(100mg), Paracetamol(325mg), Chlorzoxazone(500mg)" };
+  assert.equal(medicinePrefill(combo).strengthValue, "100/325/500");
+  assert.doesNotMatch(referenceWarning(combo), /first ingredient only/);
+});

@@ -6,6 +6,7 @@ import { authenticatedFetch } from "./marketplace-client";
 import { ProductAlternates } from "./product-alternates";
 import { ManufacturerMaster } from "./manufacturer-master";
 import { ManufacturerNameAutocomplete, MedicineNameAutocomplete } from "./catalog-autocomplete";
+import { splitStrength } from "../lib/strength";
 import { medicinePrefill, referenceWarning } from "../lib/medicine-prefill";
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 
@@ -73,8 +74,7 @@ function toForm(product: ProductRow) {
     tradeName: product.tradeName ?? "",
     dosageFormId: String(product.dosageFormId ?? ""),
     manufacturerId: String(product.manufacturerId ?? ""),
-    strengthValue: product.strengthValue ?? "",
-    strengthUnit: product.strengthUnit ?? "mg",
+    ...splitStrength(product.strengthValue ?? "", product.strengthUnit ?? "mg"),
     packType: product.packType ?? "strip",
     packSizeValue: product.packSizeValue ?? "",
     packSizeUnit: product.packSizeUnit ?? "tablet",
@@ -189,7 +189,7 @@ export function ProductMaster({ role, initialQuery = "" }: { role: ProductRole; 
             fabricate an inline multi-select that implies instant linking, this note points to the real, already-working
             "Alternates" action on each approved product row below. See VENDOR-DECISIONS-AND-BLOCKERS.md B7. */}
         <div className="portal-note wide"><Link2 size={18} /><span><strong>Alternate Products</strong><small>Alternate products require clinical governance review and are managed after a product is approved — use the &quot;Alternates&quot; action on the product row below, or the Alternate Products panel at the bottom of this screen.</small></span></div>
-        <label className="portal-field"><span>Dosage Unit *</span><div className="portal-field-pair"><input disabled={role === "admin" && !form.id} inputMode="decimal" onChange={(event) => field("strengthValue", event.target.value)} placeholder="500" required value={form.strengthValue} /><input disabled={role === "admin" && !form.id} onChange={(event) => field("strengthUnit", event.target.value)} placeholder="mg" required value={form.strengthUnit} /></div></label>
+        <label className="portal-field"><span>Dosage Unit *</span><div className="portal-field-pair"><input disabled={role === "admin" && !form.id} onChange={(event) => field("strengthValue", event.target.value)} placeholder="500 or 1000/2" required value={form.strengthValue} /><input disabled={role === "admin" && !form.id} onChange={(event) => field("strengthUnit", event.target.value)} placeholder="mg" required value={form.strengthUnit} /></div></label>
         <label className="portal-field"><span>Pack type *</span><input disabled={role === "admin" && !form.id} onChange={(event) => field("packType", event.target.value)} placeholder="strip, bottle, vial" required value={form.packType} /></label>
         <label className="portal-field"><span>Pack size *</span><input disabled={role === "admin" && !form.id} inputMode="decimal" onChange={(event) => field("packSizeValue", event.target.value)} placeholder="10" required value={form.packSizeValue} /></label>
         <label className="portal-field"><span>Pack-size unit *</span><input disabled={role === "admin" && !form.id} onChange={(event) => field("packSizeUnit", event.target.value)} placeholder="tablet, capsule, ml" required value={form.packSizeUnit} /></label>

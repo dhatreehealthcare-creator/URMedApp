@@ -1,4 +1,5 @@
 import type { DbClient, DbTransaction } from "../db/client.ts";
+import { combineStrength, compositionText } from "./strength.ts";
 
 export type ProductMasterDb = D1Database | DbClient | DbTransaction;
 
@@ -161,6 +162,7 @@ export function parseStructuredProductInput(body: Record<string, unknown>): Stru
   }
   const packType = normalizedUnit(body.packType, "Pack type");
   if (packType.includes("/")) throw new Response("Pack type is invalid", { status: 400 });
+  const strength = combineStrength(cleanText(body.strengthValue, 30), cleanText(body.strengthUnit, 40));
   return {
     genericName,
     normalizedGenericName,
@@ -168,8 +170,8 @@ export function parseStructuredProductInput(body: Record<string, unknown>): Stru
     normalizedTradeName,
     dosageFormId: positiveInteger(body.dosageFormId, "Dosage form"),
     manufacturerId: positiveInteger(body.manufacturerId, "Manufacturer"),
-    strengthValue: canonicalPositiveDecimal(body.strengthValue, "Strength"),
-    strengthUnit: normalizedUnit(body.strengthUnit, "Strength unit"),
+    strengthValue: canonicalPositiveDecimal(strength.strengthValue, "Strength"),
+    strengthUnit: normalizedUnit(strength.strengthUnit, "Strength unit"),
     packType,
     packSizeValue: canonicalPositiveDecimal(body.packSizeValue, "Pack size"),
     packSizeUnit: normalizedUnit(body.packSizeUnit, "Pack-size unit"),
@@ -228,7 +230,7 @@ export function structuredLegacyFields(input: StructuredProductInput, references
   return {
     name: input.tradeName,
     normalizedName: normalizeName(`${input.tradeName} ${input.genericName}`),
-    composition: `${input.genericName}(${input.strengthValue}${input.strengthUnit})`,
+    composition: compositionText(input.genericName, input.strengthValue, input.strengthUnit),
     manufacturer: references.manufacturerName,
     packaging: `${titlePackType} of ${input.packSizeValue}${input.packSizeUnit}`,
   };

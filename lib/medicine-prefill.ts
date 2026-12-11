@@ -25,16 +25,22 @@ export function referenceDosageFormId(suggestion: CatalogMedicineSuggestion, for
 /** "A(50mg), B(1,000IU)" -> ["A(50mg)", "B(1,000IU)"]; commas inside brackets do not split. */
 const ingredients = (composition: string) => composition.split(/,(?![^(]*\))/).map((part) => part.trim()).filter(Boolean);
 
-/** The drug name lists every ingredient; the strength fields hold the first one's. */
+/** The drug name lists every ingredient; the strength is "100/325" when every unit is a weight, else the first one's. */
 function parseComposition(composition: string) {
   const parts = ingredients(composition).map((part) => {
     const match = part.match(/^(.*?)\(([\d.]+)\s*([a-zA-Z/%][a-zA-Z/% ]*?)\s*\)\s*$/);
     return match ? { name: match[1].trim(), value: match[2], unit: match[3] } : { name: part.split("(")[0].trim() || part, value: "", unit: "" };
   });
+  const unit = parts[0]?.unit ?? "";
+  const all = parts.length > 1 && parts.every((part) => part.value && /^(mg|mcg|g|iu)$/i.test(part.unit));
+  const joined = all ? parts.map((part, index) => (!index || part.unit.toLowerCase() === unit.toLowerCase() ? part.value : `${part.value}${part.unit.toLowerCase()}`)).join("/") : "";
+  // The saved unit ("mg/325mg/...") has a 40-character limit and the typed value 30.
+  const fits = joined.length > 0 && joined.length <= 30 && parts.reduce((total, part) => total + part.value.length + part.unit.length + 1, 0) <= 40;
   return {
     genericName: parts.map((part) => part.name).join(" + ").slice(0, 180),
-    strengthValue: parts[0]?.value ?? "",
-    strengthUnit: parts[0]?.unit ?? "",
+    strengthValue: fits ? joined : parts[0]?.value ?? "",
+    strengthUnit: unit,
+    allStrengths: fits,
   };
 }
 
@@ -71,7 +77,7 @@ export function referenceWarning(suggestion: CatalogMedicineSuggestion) {
     ? ""
     : `Reference catalogue flags this product as "${suggestion.indiaStatus}"${suggestion.statusDetail ? ` — ${suggestion.statusDetail}` : ""}. Review before submitting.`;
   const combination = ingredients(suggestion.composition ?? "").length > 1
-    ? `Combination medicine: ${suggestion.composition}. The strength shows the first ingredient only.`
+    ? `Combination medicine: ${suggestion.composition}.${parseComposition(suggestion.composition).allStrengths ? "" : " The strength shows the first ingredient only."}`
     : "";
   return [unavailable, combination].filter(Boolean).join(" ");
 }

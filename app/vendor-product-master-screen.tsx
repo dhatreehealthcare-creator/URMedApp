@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Eye, Layers, Link2, Pencil, Pill, Plus, RotateCcw, Search, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { MedicineNameAutocomplete } from "./catalog-autocomplete";
+import { combineStrength, splitStrength } from "../lib/strength";
 import { medicinePrefill, referenceDosageFormId, referenceWarning } from "../lib/medicine-prefill";
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 
@@ -48,7 +49,7 @@ const emptyForm = { genericName: "", tradeName: "", dosageFormId: "", manufactur
 type Form = typeof emptyForm;
 const toForm = (p: Product): Form => ({
   genericName: p.genericName ?? "", tradeName: p.tradeName ?? "", dosageFormId: String(p.dosageFormId ?? ""), manufacturerId: String(p.manufacturerId ?? ""), manufacturerName: p.manufacturerName ?? "",
-  strengthValue: p.strengthValue ?? "", strengthUnit: p.strengthUnit ?? "mg", packType: p.packType ?? "strip", packSizeValue: p.packSizeValue ?? "", packSizeUnit: p.packSizeUnit ?? "tablet", dispensingUom: p.dispensingUom ?? "tablet",
+  ...splitStrength(p.strengthValue ?? "", p.strengthUnit ?? "mg"), packType: p.packType ?? "strip", packSizeValue: p.packSizeValue ?? "", packSizeUnit: p.packSizeUnit ?? "tablet", dispensingUom: p.dispensingUom ?? "tablet",
   prescriptionRequired: String(Boolean(p.prescriptionRequired)), gstPercent: String(p.gstPercent ?? 0), hsnCode: p.hsnCode ?? "", drugSchedule: p.drugSchedule ?? "UNCLASSIFIED", productInformation: p.productInformation ?? "", coldChainRequired: String(Boolean(p.coldChainRequired)),
 });
 
@@ -112,7 +113,7 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
     if (!form.dosageFormId) return setError("Choose a product category.");
     if (form.genericName.trim().length < 2) return setError("Enter the drug name.");
     if (form.tradeName.trim().length < 2) return setError("Enter the trade name.");
-    if (!(Number(form.strengthValue) > 0) || !form.strengthUnit.trim()) return setError("Enter the dosage strength and unit.");
+    if (!(Number(combineStrength(form.strengthValue, form.strengthUnit).strengthValue) > 0) || !form.strengthUnit.trim()) return setError("Enter the dosage strength and unit. For a combination, type 1000/2.");
     if (!form.manufacturerId) return setError("Choose a registered manufacturer.");
     if (!form.packType.trim() || !(Number(form.packSizeValue) > 0) || !form.packSizeUnit.trim() || !form.dispensingUom.trim()) return setError("Complete the pack details.");
     if (form.hsnCode && !/^(\d{4}|\d{6}|\d{8})$/.test(form.hsnCode)) return setError("HSN must contain 4, 6 or 8 digits.");
@@ -137,8 +138,9 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
         {referenceNote && <div className="pm-note" role="status"><AlertTriangle size={16} /> {referenceNote}</div>}
         <label className="iv-field"><span>Product Information</span><textarea className="od-textarea" maxLength={2000} onChange={(e) => set("productInformation")(e.target.value)} rows={3} value={form.productInformation} /><small className="pm-count">{form.productInformation.length} / 2000</small></label>
         <div className="pm-note"><Link2 size={16} /> Alternate products can be proposed from the product&apos;s view after it is approved.</div>
-        <div className="iv-two"><label className="iv-field"><span>Dosage Strength <em>*</em></span><input inputMode="decimal" onChange={(e) => set("strengthValue")(e.target.value)} placeholder="500" value={form.strengthValue} /></label>
+        <div className="iv-two"><label className="iv-field"><span>Dosage Strength <em>*</em></span><input maxLength={30} onChange={(e) => set("strengthValue")(e.target.value)} placeholder="500 or 1000/2" value={form.strengthValue} /></label>
           <label className="iv-field"><span>Dosage Unit <em>*</em></span><input maxLength={40} onChange={(e) => set("strengthUnit")(e.target.value)} placeholder="mg" value={form.strengthUnit} /></label></div>
+        <small className="muted">Combination medicine? Type each strength with a slash, for example 1000/2.</small>
 
         <div className="iv-field"><span>Manufacturer <em>*</em></span>
           {form.manufacturerId ? <div className="iv-picked"><strong>{form.manufacturerName || `Manufacturer #${form.manufacturerId}`}</strong><button onClick={() => { set("manufacturerId")(""); setMfQuery(""); setMfResults([]); }} type="button">Change</button></div>
