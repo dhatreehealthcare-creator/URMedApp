@@ -57,3 +57,5 @@ List query: assignments of the signed-in rider where `assignment.status <> 'canc
 **Differences from the mockup:** no notification bell, "Issues" card, "Upcoming" tab, photo, phone/WhatsApp, failed or reassign actions (no data or workflow behind them). Tapping a card opens the existing actions in place until Delivery Details is designed. History opens the Completed list. The filter works on the loaded list; the API has no filter parameters. Font stays Plus Jakarta Sans, as elsewhere in the app.
 
 **Results:** unit 602 passed, 1 skipped; PostgreSQL 307 passed; D1 integration, type check and build passed; lint 0 errors, 31 existing warnings. Browser at 360, 390, 430, 768, 1024, 1280, 1440 px: no overflow, no control under 40 px, no text under 12 px.
+
+**Staging:** commit `67ea104`, version `ec7a0f3b-6b1e-4156-850a-c5067b9387fe`, approved and deployed 11 December 2026. `/delivery` loads without errors at 1440 and 390 px; rider APIs refuse signed-out requests (401). The signed-in rider screen has **not** been checked on staging (needs a rider sign-in; staging has no assigned deliveries).
