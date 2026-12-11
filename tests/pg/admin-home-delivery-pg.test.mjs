@@ -231,6 +231,15 @@ test("admin home delivery report, on PostgreSQL", {
     assert.deepEqual(cancelled.slice(1).map((line) => line.split(",")[0]).sort(), ["HD-7", "HD-8"]);
   });
 
+  await t.test("an order recorded as UPI counts as paid ahead, and keeps its own name", async () => {
+    await setup.query("SET session_replication_role = replica");
+    await setup.query("INSERT INTO orders (id, order_number, customer_profile_id, vendor_id, subtotal_paise, total_paise, payment_method, payment_status, delivery_method, order_status, delivery_status, customer_name, created_at) VALUES (2000, 'UPI-1', 3, 10, 100, 100, 'upi', 'paid', 'urmed', 'processing', 'confirmed', 'x', '2026-06-05 10:00+05:30')");
+    await setup.query("SET session_replication_role = DEFAULT");
+    const june = "dateFrom=2026-06-01&dateTo=2026-06-30";
+    assert.deepEqual((await read(`${june}&cod=prepaid`)).rows.map((row) => row.paymentMethod), ["upi"]);
+    assert.equal((await read(`${june}&cod=cod`)).rows.length, 0);
+  });
+
   await t.test("an empty period is zero, and a range that is too long is refused clearly", async () => {
     const data = await read("dateFrom=2026-01-01&dateTo=2026-01-31&details=1");
     assert.deepEqual([data.rows.length, data.summary.total, data.groups.delivered, data.trend.length], [0, 0, 0, 31]);

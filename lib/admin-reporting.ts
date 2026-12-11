@@ -771,7 +771,8 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
     if (rider === "assigned" && !row.riderName) return false;
     if (rider === "unassigned" && row.riderName) return false;
     if (cod === "cod" && row.paymentMethod !== "cod") return false;
-    if (cod === "prepaid" && row.paymentMethod !== "online") return false;
+    // Everything that is not cash on delivery was paid ahead, including records marked "upi".
+    if (cod === "prepaid" && row.paymentMethod === "cod") return false;
     if (cod === "due" && !(row.paymentMethod === "cod" && row.paymentStatus !== "paid")) return false;
     if (cod === "paid" && !(row.paymentMethod === "cod" && row.paymentStatus === "paid")) return false;
     if (sla !== "all" && row.slaStatus !== sla) return false;

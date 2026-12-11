@@ -15,7 +15,7 @@ import styles from "./admin-home-delivery.module.css";
 type Group = "delivered" | "in_transit" | "pending" | "cancelled" | "other";
 type Row = {
   orderId: number; orderNumber: string; businessName: string; deliveryMethod: "pharmacy" | "urmed"; deliveryStatus: string; statusGroup: Group;
-  paymentMethod: "online" | "cod"; paymentStatus: string; deliveryFeePaise: number; orderTotalPaise: number; createdAt: string;
+  paymentMethod: string; paymentStatus: string; deliveryFeePaise: number; orderTotalPaise: number; createdAt: string;
   riderName: string; assignmentStatus: string; assignedAt: string | null; pickedUpAt: string | null; deliveredAt: string | null;
   estimatedDistanceKm: number | null; codCollection?: { status: string; expectedPaise: number; collectedPaise: number } | null;
 };
@@ -50,7 +50,8 @@ const count = (value: number) => Number(value ?? 0).toLocaleString("en-IN");
 const money = (paise: number) => `₹${(Number(paise ?? 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const stepLabel = (status: string) => workflowStatusLabels[status] ?? status.replaceAll("_", " ");
 const words = (value: string) => value ? value.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase()) : "—";
-const modeLabel = (mode: Row["paymentMethod"]) => mode === "cod" ? "COD" : "Online";
+/** Shows the recorded method: normally "online" or "cod", but some records say "upi". */
+const modeLabel = (mode: string) => mode === "cod" || mode === "upi" ? mode.toUpperCase() : words(mode);
 /** For cash on delivery, "paid" is set automatically on delivery, so it is shown as a marking, not as money received. */
 const paymentLabel = (row: Pick<Row, "paymentMethod" | "paymentStatus">) => row.paymentMethod === "cod" && row.paymentStatus === "paid" ? "Marked paid" : words(row.paymentStatus);
 const dayLabel = (value: string) => new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
@@ -94,7 +95,7 @@ function Details({ row, onClose }: { row: Row; onClose: () => void }) {
       ])}
       <h3>Payment</h3>
       {facts([
-        ["Payment mode", row.paymentMethod === "cod" ? "Cash on delivery" : "Online"],
+        ["Payment mode", row.paymentMethod === "cod" ? "Cash on delivery" : modeLabel(row.paymentMethod)],
         ["Recorded payment status", paymentLabel(row)],
         ...(row.paymentMethod === "cod" ? [["Cash collection record", row.codCollection ? `${COLLECTION_LABELS[row.codCollection.status] ?? words(row.codCollection.status)}: ${money(row.codCollection.collectedPaise)} of ${money(row.codCollection.expectedPaise)}` : "None"]] as [string, string][] : []),
       ])}
@@ -222,7 +223,7 @@ export function AdminHomeDelivery({ onHome, initialQuery = "" }: { onHome: () =>
         {(["delivered", "in_transit", "pending", "cancelled"] as const).map((key) => <option key={key} value={`group:${key}`}>{GROUPS[key].label}</option>)}
         <optgroup label="Exact step">{STEPS.map((step) => <option key={step} value={`step:${step}`}>{stepLabel(step)}</option>)}</optgroup>
       </select></label>
-      <label className={shared.field}><span>Payment Mode</span><select onChange={(event) => change(() => setPayment(event.target.value))} value={payment}><option value="all">All Payment Modes</option><option value="prepaid">Online</option><option value="cod">COD</option><option value="paid">COD, marked paid</option><option value="due">COD, not marked paid</option></select></label>
+      <label className={shared.field}><span>Payment Mode</span><select onChange={(event) => change(() => setPayment(event.target.value))} value={payment}><option value="all">All Payment Modes</option><option value="prepaid">Online / UPI</option><option value="cod">COD</option><option value="paid">COD, marked paid</option><option value="due">COD, not marked paid</option></select></label>
       <label className={`${shared.search} ${styles.search}`}><Search size={18} /><input aria-label="Search by order ID, store or rider" maxLength={100} onChange={(event) => setTyped(event.target.value)} placeholder="Search order ID, store or rider..." value={typed} /></label>
       <button className={shared.reset} disabled={!filtered} onClick={reset} type="button">Reset</button>
       <button className={report.export} disabled={exporting || !payload?.pagination.total} onClick={() => void exportCsv()} type="button"><Download size={17} />{exporting ? "Exporting…" : "Export"}</button>
