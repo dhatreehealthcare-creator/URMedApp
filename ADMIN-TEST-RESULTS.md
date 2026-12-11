@@ -158,3 +158,7 @@ Note on demo data: "DEMO Cough Syrup 100ml" is filed under the Tablet category.
 Headless Chrome with sample data: both views at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. Chart grouping, combined filters kept across views, export, export failure, Reset, pagination, empty and error states worked; no script errors.
 
 Found and fixed: the CSV export held only the current page (at most 100 rows); negative amounts were written as text, which breaks spreadsheet totals (this also applied to the other CSV reports).
+
+## Staging (Page 07)
+
+Commit `1cb2dd7`, version `7b9cf14c-d299-4321-8673-ec2d0eb83ac9`. `/admin` loads; the sales report and its export refuse signed-out requests (401). A direct read of the database for the last 30 days gives 2 counter sales, 3 units, ₹27.00, no online sales and no returns. The signed-in page has **not** yet been checked on staging: the browser session had ended and it needs an administrator to sign in.
