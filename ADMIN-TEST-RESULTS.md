@@ -162,3 +162,18 @@ Found and fixed: the CSV export held only the current page (at most 100 rows); n
 ## Staging (Page 07)
 
 Commit `1cb2dd7`, version `7b9cf14c-d299-4321-8673-ec2d0eb83ac9`. `/admin` loads; the sales report and its export refuse signed-out requests (401). A direct read of the database for the last 30 days gives 2 counter sales, 3 units, ₹27.00, no online sales and no returns. The signed-in page has **not** yet been checked on staging: the browser session had ended and it needs an administrator to sign in.
+
+# Page 08 Expenses, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 584 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 36 files | 270 passed, 0 failed |
+| Expenses on PostgreSQL (`PG_ADMIN_EXPENSES_TEST=1`) | 11 checks passed: access, validation, posting (ledger lines and audit), date-wise fields, head/store reconciliation, combined filters, trend reconciliation, viewing changes nothing, Indian calendar months, export of all 130 rows, empty period |
+| API integration on D1 against the production build | passed, including reconciliation and complete export |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: all three views and the Add Expense form at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. Chart grouping, combined filters kept across views, export, export failure, Reset, pagination, empty and error states, save, save failure and cancel worked; no script errors.
+
+Found and fixed: the CSV export held only the current page (at most 100 rows); while building, repeated fast clicks on Save could post an expense more than once (now blocked in the form).

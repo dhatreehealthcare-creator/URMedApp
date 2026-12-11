@@ -7,13 +7,15 @@ export async function GET(request: Request) {
   try {
     await requireAdminProfile(request);
     const url = new URL(request.url);
-    const result = await withDomainDb((db) => loadAdminExpenseReport(db, url));
-    if (wantsCsv(url)) {
+    // A download holds every matching row, not just the page on screen.
+    const download = wantsCsv(url);
+    const result = await withDomainDb((db) => loadAdminExpenseReport(db, url, { exportAll: download }));
+    if (download) {
       return csvResponse("medby-expense-report.csv", [
-        "Label", "Date", "Expense head", "Store", "Purpose", "Payment mode", "Entries", "Amount paise",
+        "Label", "Date", "Expense head", "Store", "Purpose", "Payment mode", "Entries", "Amount paise", "Reference",
       ], result.rows.map((row) => [
         row.label, row.expenseDate, row.expenseHead, row.businessName, row.purpose,
-        row.paymentMode, row.entryCount, row.amountPaise,
+        row.paymentMode, row.entryCount, row.amountPaise, row.referenceNumber,
       ]));
     }
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });

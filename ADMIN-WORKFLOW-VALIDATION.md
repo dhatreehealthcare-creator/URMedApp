@@ -217,3 +217,36 @@ Date-wise lists days that had a sale or a return, so a day can be negative. Medi
 ## Export
 
 CSV of the current view and filters, **all** rows, amounts in paise, channel column "all" (or the chosen channel). Above 10,000 rows it refuses and asks for narrower filters. Date ranges are limited to 366 days.
+
+# Page 08 Expenses
+
+APIs reused: `GET /api/admin/reports/expenses` (extended with `details=1`, `interval=day|week|month`, reference search) and `POST /api/admin/operations` with `action: "expense"` (unchanged). Administrators only. No schema change.
+
+## Reports
+
+| View | Rows |
+|---|---|
+| Date-wise | one per expense, newest first: purpose, head, amount, date, payment mode; reference and store when present |
+| Head-wise | one per head as typed: count, share, amount |
+| Store-wise | one per store, plus "Platform / unallocated" |
+
+All three use the same filtered records, so their totals are equal. Heads are free text: "Utilities" and "utilities" are listed separately, while the head filter (as before) ignores capitals and shows both.
+
+## Figures
+
+| Figure | Definition |
+|---|---|
+| Total Expenses | sum of amounts matching all filters, including the dates |
+| This Month / Last Month | whole calendar month in Indian time, with the head, payment and search filters but not the selected dates. This Month includes any expense dated later in the month |
+| Expense Heads | heads with at least one matching expense |
+| Trend | the same amounts per day, Monday–Sunday week or month |
+
+Amounts are the expense amount as entered, in paise. The date is the expense date entered on the form, not the time it was recorded.
+
+## Posting (unchanged)
+
+Fields: purpose, head, amount, date, payment mode (Bank transfer, UPI, Cash). One save writes one `expenses` row, two `ledger_entries` (debit EXPENSE; credit CASH_ON_HAND for cash, BANK_CLEARING for bank, card or UPI) and one `expense.created` audit event, together or not at all. While GL is active for the entity, posting is refused (CUT-OD-09). `gl_enabled` stays 0.
+
+## Export
+
+CSV of the current view and filters, **all** rows, amounts in paise, with a Reference column. Above 10,000 rows it refuses and asks for narrower filters. Date ranges are limited to 366 days.

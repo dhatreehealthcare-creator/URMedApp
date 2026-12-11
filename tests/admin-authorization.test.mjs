@@ -128,6 +128,7 @@ test("every admin UI request uses the authenticated request helper", () => {
   const components = [
     "../app/operations-centers.tsx",
     "../app/admin-dashboard.tsx",
+    "../app/admin-expenses.tsx",
     "../app/admin-store-ledgers.tsx",
     "../app/admin-product-categories.tsx",
     "../app/admin-registration-detail-panel.tsx",
@@ -171,6 +172,7 @@ test("every admin UI request uses the authenticated request helper", () => {
     "/api/admin/registrations/",
     "/api/admin/reminders/process",
     "/api/admin/reports/",
+    "/api/admin/reports/expenses",
     "/api/admin/store-ledgers",
     "/api/admin/store-ledgers/",
     "/api/admin/stores/map",

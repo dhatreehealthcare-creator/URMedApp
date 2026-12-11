@@ -35,7 +35,7 @@ test("PostgreSQL reports preserve grouping, totals, IST dates, and delivery SLA 
       CREATE TEMP TABLE sales_return_items(sales_return_id bigint, inventory_id bigint, quantity integer,
         taxable_paise bigint, tax_paise bigint, amount_paise bigint);
       CREATE TEMP TABLE expenses(id bigint, vendor_id bigint, expense_date date, expense_head text,
-        purpose text, payment_mode text, amount_paise bigint);
+        purpose text, payment_mode text, amount_paise bigint, reference_number text DEFAULT '');
       CREATE TEMP TABLE vendor_public_locations(vendor_id bigint, publication_status text, latitude text, longitude text);
       CREATE TEMP TABLE account_profiles(id bigint, name text);
       CREATE TEMP TABLE delivery_agents(id bigint, profile_id bigint);

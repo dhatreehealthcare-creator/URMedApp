@@ -72,11 +72,3 @@ test("the ledger code only reads, and claims no billing or balance-sheet figures
   assert.doesNotMatch(ui, /Total Billed|Total Received|Outstanding|Store Code|Opening balance:/i);
   assert.match(ui, /There are no opening balances/);
 });
-
-test("expense entry stays reachable, and its form no longer fails after saving", () => {
-  const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
-  assert.match(read("../app/admin-portal-shell.tsx"), /label: "Expense entry"/);
-  assert.match(read("../app/requirements-portal.tsx"), /section === "expense_entry"\) return <AdminOperationsCenter mode="accounts" \/>/);
-  const operations = read("../app/operations-centers.tsx");
-  assert.match(operations, /const form=event\.currentTarget;const values=Object\.fromEntries\(new FormData\(form\)\)/);
-});

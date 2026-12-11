@@ -1,13 +1,14 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Download, Landmark, RefreshCw, Search, Truck } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, RefreshCw, Search } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { defaultReportDateRange } from "../lib/date-controls";
 import styles from "./admin-operational-reports.module.css";
 
-// Stock and sales have their own pages (admin-stock-reports.tsx, admin-sales-reports.tsx).
-type ReportKind = "expenses" | "home-delivery";
+// Home delivery only. Stock, sales and expenses have their own pages (admin-stock-reports.tsx,
+// admin-sales-reports.tsx, admin-expenses.tsx).
+const report = "home-delivery";
 type ReportResponse = {
   report: string;
   rows: Array<Record<string, string | number | null>>;
@@ -16,11 +17,6 @@ type ReportResponse = {
   distanceBasis?: string;
   recognition?: string;
 };
-
-const reportTabs: Array<{ id: ReportKind; label: string; detail: string; icon: typeof Truck }> = [
-  { id: "expenses", label: "Expenses", detail: "Date, head and store spending", icon: Landmark },
-  { id: "home-delivery", label: "Home delivery", detail: "Method, rider, fees and SLA", icon: Truck },
-];
 
 function money(paise: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format((paise || 0) / 100);
@@ -45,20 +41,15 @@ function columnValue(row: Record<string, string | number | null>, key: string) {
   return String(value ?? "—").replaceAll("_", " ");
 }
 
-const columns: Record<ReportKind, Array<[string, string]>> = {
-  expenses: [["label", "Group"], ["expenseDate", "Date"], ["expenseHead", "Head"], ["businessName", "Store"], ["purpose", "Purpose"], ["paymentMode", "Payment"], ["entryCount", "Entries"], ["amountPaise", "Amount"]],
-  "home-delivery": [["orderNumber", "Order"], ["businessName", "Store"], ["deliveryMethod", "Method"], ["deliveryStatus", "Status"], ["riderName", "Rider"], ["paymentMethod", "Payment"], ["deliveryFeePaise", "Fee"], ["estimatedDistanceKm", "Distance estimate"], ["elapsedMinutes", "Elapsed"], ["slaStatus", "SLA"]],
-};
+const columns: Array<[string, string]> = [["orderNumber", "Order"], ["businessName", "Store"], ["deliveryMethod", "Method"], ["deliveryStatus", "Status"], ["riderName", "Rider"], ["paymentMethod", "Payment"], ["deliveryFeePaise", "Fee"], ["estimatedDistanceKm", "Distance estimate"], ["elapsedMinutes", "Elapsed"], ["slaStatus", "SLA"]];
 
-export function AdminOperationalReports({ initialReport = "expenses", initialQuery = "" }: { initialReport?: ReportKind; initialQuery?: string }) {
+export function AdminOperationalReports({ initialQuery = "" }: { initialQuery?: string }) {
   const [initialDates] = useState(() => defaultReportDateRange());
-  const [report, setReport] = useState<ReportKind>(initialReport);
   const [data, setData] = useState<ReportResponse | null>(null);
   const [queryInput, setQueryInput] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery);
   const [dateFrom, setDateFrom] = useState(initialDates.dateFrom);
   const [dateTo, setDateTo] = useState(initialDates.dateTo);
-  const [groupBy, setGroupBy] = useState("date");
   const [channel, setChannel] = useState("all");
   const [status, setStatus] = useState("all");
   const [secondaryFilter, setSecondaryFilter] = useState("all");
@@ -75,29 +66,18 @@ export function AdminOperationalReports({ initialReport = "expenses", initialQue
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const selectReport = (next: ReportKind) => {
-    setReport(next); setPage(1); setData(null); setError("");
-    setGroupBy("date");
-    setChannel("all"); setStatus("all"); setSecondaryFilter("all");
-    setRider("all"); setSla("all"); setMinDistanceKm(""); setMaxDistanceKm(""); setMinFeeRupees(""); setMaxFeeRupees("");
-  };
-
   const parameters = useMemo(() => {
     const next = new URLSearchParams({ q: query, page: String(page), pageSize: "25" });
     if (vendorId) next.set("vendorId", vendorId);
     next.set("dateFrom", dateFrom); next.set("dateTo", dateTo);
-    if (report !== "home-delivery") next.set("groupBy", groupBy);
-    if (report === "expenses") { next.set("scope", status); next.set("payment", secondaryFilter); }
-    if (report === "home-delivery") {
-      next.set("method", channel); next.set("status", status); next.set("cod", secondaryFilter);
-      next.set("rider", rider); next.set("sla", sla); next.set("slaTargetMinutes", slaTargetMinutes);
-      if (minDistanceKm) next.set("minDistanceKm", minDistanceKm);
-      if (maxDistanceKm) next.set("maxDistanceKm", maxDistanceKm);
-      if (minFeeRupees) next.set("minFeePaise", String(Math.round(Number(minFeeRupees) * 100)));
-      if (maxFeeRupees) next.set("maxFeePaise", String(Math.round(Number(maxFeeRupees) * 100)));
-    }
+    next.set("method", channel); next.set("status", status); next.set("cod", secondaryFilter);
+    next.set("rider", rider); next.set("sla", sla); next.set("slaTargetMinutes", slaTargetMinutes);
+    if (minDistanceKm) next.set("minDistanceKm", minDistanceKm);
+    if (maxDistanceKm) next.set("maxDistanceKm", maxDistanceKm);
+    if (minFeeRupees) next.set("minFeePaise", String(Math.round(Number(minFeeRupees) * 100)));
+    if (maxFeeRupees) next.set("maxFeePaise", String(Math.round(Number(maxFeeRupees) * 100)));
     return next;
-  }, [channel, dateFrom, dateTo, groupBy, maxDistanceKm, maxFeeRupees, minDistanceKm, minFeeRupees, page, query, report, rider, secondaryFilter, sla, slaTargetMinutes, status, vendorId]);
+  }, [channel, dateFrom, dateTo, maxDistanceKm, maxFeeRupees, minDistanceKm, minFeeRupees, page, query, rider, secondaryFilter, sla, slaTargetMinutes, status, vendorId]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     await Promise.resolve();
@@ -111,7 +91,7 @@ export function AdminOperationalReports({ initialReport = "expenses", initialQue
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [parameters, report]);
+  }, [parameters]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -137,20 +117,16 @@ export function AdminOperationalReports({ initialReport = "expenses", initialQue
 
   return <div className={styles.stack}>
     <section className={styles.panel}>
-      <header className={styles.heading}><div><span>ADMINISTRATOR REPORTING</span><h2>Operational reports</h2><p>Live expenses and home-delivery performance. This surface does not represent a balance sheet.</p></div><div className={styles.actions}><button onClick={() => setRefresh((value) => value + 1)} type="button"><RefreshCw size={15}/> Refresh</button><button onClick={() => void exportCsv()} type="button"><Download size={15}/> Export current page</button></div></header>
+      <header className={styles.heading}><div><span>ADMINISTRATOR REPORTING</span><h2>Delivery report</h2><p>Live home-delivery performance. This surface does not represent a balance sheet.</p></div><div className={styles.actions}><button onClick={() => setRefresh((value) => value + 1)} type="button"><RefreshCw size={15}/> Refresh</button><button onClick={() => void exportCsv()} type="button"><Download size={15}/> Export current page</button></div></header>
       {error && <div className={styles.error}><AlertTriangle size={16}/>{error}</div>}
-      <nav className={styles.tabs}>{reportTabs.map(({ id, label, detail, icon: Icon }) => <button className={report === id ? styles.active : ""} key={id} onClick={() => selectReport(id)} type="button"><Icon size={17}/><span><strong>{label}</strong><small>{detail}</small></span></button>)}</nav>
       <div className={styles.filters}>
         <form onSubmit={search}><label><Search size={15}/><input onChange={(event) => setQueryInput(event.target.value)} placeholder="Medicine, manufacturer, store, rider or order" value={queryInput}/></label><button type="submit">Search</button></form>
         <label><span>Store ID</span><input min="1" onChange={(event) => setVendorId(event.target.value)} placeholder="All stores" type="number" value={vendorId}/></label>
         <label><span>From</span><input onChange={(event) => setDateFrom(event.target.value)} type="date" value={dateFrom}/></label><label><span>To</span><input onChange={(event) => setDateTo(event.target.value)} type="date" value={dateTo}/></label>
-                {report === "expenses" && <label><span>Group by</span><select onChange={(event) => setGroupBy(event.target.value)} value={groupBy}><option value="date">Date</option><option value="head">Expense head</option><option value="store">Store</option><option value="entry">Entry</option></select></label>}
-                {report === "home-delivery" && <label><span>Method</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All methods</option><option value="pharmacy">Pharmacy delivery</option><option value="urmed">Medby delivery</option></select></label>}
-        <label><span>{report === "expenses" ? "Scope" : "Status"}</span><select onChange={(event) => setStatus(event.target.value)} value={status}>
-          {report === "expenses" ? <><option value="all">All expenses</option><option value="store">Store expenses</option><option value="platform">Platform / unallocated</option></> : <><option value="all">All statuses</option><option value="awaiting_confirmation">Awaiting confirmation</option><option value="pharmacist_review">Pharmacist review</option><option value="confirmed">Confirmed</option><option value="packed">Packed</option><option value="ready_for_pickup">Ready for pickup</option><option value="assigned">Assigned</option><option value="picked_up">Picked up</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></>}
+        <label><span>Method</span><select onChange={(event) => setChannel(event.target.value)} value={channel}><option value="all">All methods</option><option value="pharmacy">Pharmacy delivery</option><option value="urmed">Medby delivery</option></select></label>
+        <label><span>Status</span><select onChange={(event) => setStatus(event.target.value)} value={status}>
+          <option value="all">All statuses</option><option value="awaiting_confirmation">Awaiting confirmation</option><option value="pharmacist_review">Pharmacist review</option><option value="confirmed">Confirmed</option><option value="packed">Packed</option><option value="ready_for_pickup">Ready for pickup</option><option value="assigned">Assigned</option><option value="picked_up">Picked up</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option>
         </select></label>
-        {report === "expenses" && <label><span>Payment</span><select onChange={(event) => setSecondaryFilter(event.target.value)} value={secondaryFilter}><option value="all">All payments</option><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="card">Card</option><option value="other">Other</option></select></label>}
-        {report === "home-delivery" && <>
           <label><span>Rider</span><select onChange={(event) => setRider(event.target.value)} value={rider}><option value="all">All riders</option><option value="assigned">Assigned</option><option value="unassigned">Unassigned</option></select></label>
           <label><span>COD</span><select onChange={(event) => setSecondaryFilter(event.target.value)} value={secondaryFilter}><option value="all">All payments</option><option value="cod">COD</option><option value="prepaid">Prepaid</option><option value="due">COD due</option><option value="paid">COD paid</option></select></label>
           <label><span>SLA status</span><select onChange={(event) => setSla(event.target.value)} value={sla}><option value="all">All SLA states</option><option value="met">Met</option><option value="missed">Missed</option><option value="pending">Pending</option></select></label>
@@ -159,13 +135,12 @@ export function AdminOperationalReports({ initialReport = "expenses", initialQue
           <label><span>Max distance (km)</span><input max="1000" min="0" onChange={(event) => setMaxDistanceKm(event.target.value)} type="number" value={maxDistanceKm}/></label>
           <label><span>Min fee (₹)</span><input max="1000000" min="0" onChange={(event) => setMinFeeRupees(event.target.value)} step="0.01" type="number" value={minFeeRupees}/></label>
           <label><span>Max fee (₹)</span><input max="1000000" min="0" onChange={(event) => setMaxFeeRupees(event.target.value)} step="0.01" type="number" value={maxFeeRupees}/></label>
-        </>}
       </div>
       {data && <div className={styles.metrics}>{Object.entries(data.summary).slice(0, 6).map(([key, value]) => <article key={key}><small>{key.replace(/Paise$/, "").replaceAll(/([A-Z])/g, " $1").replace(/\bSla\b/g, "SLA").replace(/\bCod\b/g, "COD").trim()}</small><strong>{key.endsWith("Paise") ? money(Number(value ?? 0)) : number(value)}</strong></article>)}</div>}
       {data?.distanceBasis === "straight_line_estimate" && <div className={styles.note}>Distance is an approximate straight-line distance between stored origin and destination points. SLA uses the selected target and is not a contractual routing metric.</div>}
-      <div className={styles.tableWrap}><table><thead><tr>{columns[report].map(([, label]) => <th key={label}>{label}</th>)}</tr></thead><tbody>
-        {!loading && !data?.rows.length && <tr><td colSpan={columns[report].length}>No records matched these filters.</td></tr>}
-        {data?.rows.map((row, index) => <tr key={String(row.groupKey ?? row.orderId ?? row.expenseId ?? index)}>{columns[report].map(([key]) => <td key={key}>{columnValue(row, key)}</td>)}</tr>)}
+      <div className={styles.tableWrap}><table><thead><tr>{columns.map(([, label]) => <th key={label}>{label}</th>)}</tr></thead><tbody>
+        {!loading && !data?.rows.length && <tr><td colSpan={columns.length}>No records matched these filters.</td></tr>}
+        {data?.rows.map((row, index) => <tr key={String(row.groupKey ?? row.orderId ?? row.expenseId ?? index)}>{columns.map(([key]) => <td key={key}>{columnValue(row, key)}</td>)}</tr>)}
       </tbody></table>{loading && <div className={styles.loading}>Loading secured report…</div>}</div>
       <footer className={styles.pagination}><span>{data?.pagination.total ?? 0} report rows</span><div><button disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} type="button"><ChevronLeft size={15}/></button><strong>{page} / {data?.pagination.totalPages ?? 1}</strong><button disabled={loading || page >= (data?.pagination.totalPages ?? 1)} onClick={() => setPage((value) => value + 1)} type="button"><ChevronRight size={15}/></button></div></footer>
     </section>

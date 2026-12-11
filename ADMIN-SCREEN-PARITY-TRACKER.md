@@ -8,8 +8,9 @@
 | 04 | Registered Stores | Implemented 11 December 2026; approved |
 | 05 | Store Ledgers | Implemented 11 December 2026; approved |
 | 06 | Stock Reports | Implemented 11 December 2026; approved |
-| 07 | Sales Reports | Implemented 11 December 2026; awaiting owner review |
-| 08 onwards | Expenses, Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
+| 07 | Sales Reports | Implemented 11 December 2026; approved |
+| 08 | Expenses | Implemented 11 December 2026; awaiting owner review |
+| 09 onwards | Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -41,7 +42,7 @@
 | COD custody, Razorpay settlements | Store Ledgers |
 | Stock report | Stock Reports |
 | Sales report | Sales Reports |
-| Expense report | Expenses |
+| Expense report and expense entry | Expenses (Add Expense replaces Store Ledgers → Expense entry) |
 | Delivery dispatch, delivery report | Home Delivery |
 | Compliance readiness, reminders, email outbox | Settings → System & email |
 | Database status, recovered-data archive | Settings → Database & archive |
@@ -117,3 +118,15 @@
 | Sales trend, Daily / Weekly / Monthly | Matches | |
 | Date-wise table | Matches | adds a Returns column; 10 rows per page |
 | Medicine-wise table | Not drawn in the mockup | manufacturer, sales, units, gross, returns, net |
+
+## Page 08 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, Add Expense | Matches | |
+| Four cards | Matches | Total Expenses follows the filters; This/Last Month are calendar months |
+| Date range, Head, Payment Mode, search, Reset, Export | Matches | the range is two date fields |
+| Expense table | Matches | **no Status column**: expenses have no status, so "Paid" is not shown. Reference and store appear under the purpose when present |
+| Views | Added | Date-wise, Head-wise (required) and Store-wise (kept from the earlier report) |
+| Expense Trend, Expenses by Head | Matches | the ring covers the selected dates (not only this month); four largest heads, the rest counted as "N other heads" |
+| Balance Sheet, Users & Access in the sidebar | Not built | no approved design |

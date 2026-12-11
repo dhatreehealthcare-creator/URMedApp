@@ -71,3 +71,13 @@
 |---|---|---|
 | D21 | Should delivery fees count as sales? | No, in both the admin and pharmacy reports |
 | D22 | Should a payment refund without a goods return reduce sales? | No; only completed returns do |
+
+## Page 08
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D23 | How is a wrong expense corrected? Edit and reversal need accounting rules. | Not possible. Nothing is edited or deleted; the form says so |
+| D24 | Should bills or receipts be attached to expenses? | No attachments |
+| D25 | Should expense heads be a fixed list? | Free text, with earlier heads suggested; spellings are not merged |
+| B1 | GL posting of expenses waits for CA-approved account mappings and accrual/ITC rules (CUT-OD-09). | Legacy ledger posting; refused if GL is switched on |
+| N3 | The server does not de-duplicate expense requests: the same request sent twice records two expenses. | The form sends one at a time; a server-side key would need an approved change |

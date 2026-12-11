@@ -1949,7 +1949,7 @@ export async function runPhase0IntegrationSuite() {
     const expensesCsv = await expectStatus(api(`/api/admin/reports/expenses?${expenseQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "expense CSV report");
-    assertReportCsv(expensesCsv, "medby-expense-report.csv", "Label,Date,Expense head,Store,Purpose,Payment mode,Entries,Amount paise");
+    assertReportCsv(expensesCsv, "medby-expense-report.csv", "Label,Date,Expense head,Store,Purpose,Payment mode,Entries,Amount paise,Reference");
     const deliveryCsv = await expectStatus(api(`/api/admin/reports/home-delivery?${deliveryQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "home-delivery CSV report");
@@ -2745,6 +2745,19 @@ export async function runPhase0IntegrationSuite() {
         referenceNumber: "",
       },
     }), 201, "post mode-aware cash admin expense");
+
+    // Expenses report on D1: entries, heads and the trend are the same money, and the export is complete.
+    const expenseRange = `dateFrom=${todayIst}&dateTo=${todayIst}&details=1`;
+    const spentByEntry = await expectStatus(api(`/api/admin/reports/expenses?${expenseRange}&groupBy=entry&pageSize=100`, { token: context.tokens.admin }), 200, "expenses by entry");
+    const spentByHead = await expectStatus(api(`/api/admin/reports/expenses?${expenseRange}&groupBy=head&pageSize=100`, { token: context.tokens.admin }), 200, "expenses by head");
+    const spent = spentByEntry.payload.summary.amountPaise;
+    assert.ok(spent >= 1500);
+    assert.equal(spentByEntry.payload.rows.reduce((sum, row) => sum + row.amountPaise, 0), spent);
+    assert.equal(spentByHead.payload.rows.reduce((sum, row) => sum + row.amountPaise, 0), spent);
+    assert.equal(spentByEntry.payload.trend.reduce((sum, point) => sum + point.amountPaise, 0), spent);
+    assert.ok(spentByEntry.payload.months.current.amountPaise >= spent);
+    const expenseExport = await expectStatus(api(`/api/admin/reports/expenses?${expenseRange}&groupBy=entry&format=csv&pageSize=5`, { token: context.tokens.admin }), 200, "complete expense export");
+    assert.equal(expenseExport.text.split(/\r\n/).length - 1, spentByEntry.payload.pagination.total);
 
     const [salesReport, stockReport] = await Promise.all([
       expectStatus(api(`/api/admin/reports/sales?dateFrom=${todayIst}&dateTo=${todayIst}&groupBy=date`, {

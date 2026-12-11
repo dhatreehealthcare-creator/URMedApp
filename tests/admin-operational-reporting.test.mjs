@@ -46,7 +46,7 @@ function fixture() {
     CREATE TABLE sales_returns(id INTEGER PRIMARY KEY,vendor_id INTEGER,source_type TEXT,source_id INTEGER,return_category TEXT,status TEXT,created_at TEXT);
     CREATE TABLE sales_return_items(id INTEGER PRIMARY KEY,sales_return_id INTEGER,inventory_id INTEGER,quantity INTEGER,
       taxable_paise INTEGER DEFAULT 0,tax_paise INTEGER DEFAULT 0,amount_paise INTEGER);
-    CREATE TABLE expenses(id INTEGER PRIMARY KEY,vendor_id INTEGER,expense_date TEXT,expense_head TEXT,purpose TEXT,payment_mode TEXT,amount_paise INTEGER);
+    CREATE TABLE expenses(id INTEGER PRIMARY KEY,vendor_id INTEGER,expense_date TEXT,expense_head TEXT,purpose TEXT,payment_mode TEXT,amount_paise INTEGER,reference_number TEXT DEFAULT '');
     CREATE TABLE vendor_public_locations(vendor_id INTEGER,publication_status TEXT,latitude TEXT,longitude TEXT);
     CREATE TABLE account_profiles(id INTEGER PRIMARY KEY,name TEXT);
     CREATE TABLE delivery_agents(id INTEGER PRIMARY KEY,profile_id INTEGER);
@@ -70,8 +70,8 @@ function fixture() {
     INSERT INTO sales_returns VALUES(400,1,'online',200,'post_delivery_return','completed','2026-08-04T12:00:00Z');
     INSERT INTO sales_return_items VALUES(1,400,100,1,1000,50,1050);
     INSERT INTO expenses VALUES
-      (500,1,'2026-08-02','Utilities','Electricity','Bank transfer',3000),
-      (501,NULL,'2026-08-03','Hosting','Platform hosting','Card',2000);
+      (500,1,'2026-08-02','Utilities','Electricity','Bank transfer',3000,''),
+      (501,NULL,'2026-08-03','Hosting','Platform hosting','Card',2000,'');
     INSERT INTO vendor_public_locations VALUES(1,'published','17.4300','78.4000');
     INSERT INTO account_profiles VALUES(1,'Assigned Rider');
     INSERT INTO delivery_agents VALUES(1,1);

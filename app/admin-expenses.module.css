@@ -1,0 +1,46 @@
+/* Expenses. Cards, filters, tables and chart cards come from the sales and registrations styles. */
+.title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.title > button { min-height: 48px; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+
+.purpose { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.purpose svg { flex-shrink: 0; box-sizing: content-box; padding: 6px; border-radius: 9px; background: #E8F5EF; color: #087F5B; }
+.purpose span { min-width: 0; }
+.purpose small { display: block; color: #52667A; font-size: 11px; }
+.layout table td { overflow-wrap: break-word; }
+td.date { white-space: nowrap; }
+
+.donut { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.ring { position: relative; width: 156px; height: 156px; flex-shrink: 0; }
+.ring svg { width: 100%; height: 100%; }
+.ring > div { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; padding: 0 28px; text-align: center; }
+.ring strong { font-size: 15px; font-weight: 800; color: #102A43; overflow-wrap: anywhere; }
+.ring small { color: #52667A; font-size: 10.5px; }
+.donut ul { flex: 1 1 170px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.donut li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; color: #102A43; }
+.donut li i { flex-shrink: 0; width: 11px; height: 11px; border-radius: 50%; }
+.donut li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.donut li small { display: block; color: #52667A; font-size: 11px; }
+
+.dialog { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #102A43; box-shadow: 0 24px 70px rgba(16, 42, 67, .28); }
+.dialog::backdrop { background: rgba(16, 42, 67, .45); }
+.dialog form { display: grid; gap: 10px; padding: 18px; }
+.dialog header { display: flex; align-items: center; justify-content: space-between; }
+.dialog h2 { margin: 0; font-size: 19px; font-weight: 800; }
+.dialog header button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #DCE7E3; border-radius: 10px; background: #fff; color: #243B53; cursor: pointer; }
+.dialog p { margin: 0; color: #52667A; font-size: 12.5px; }
+.dialog p[role="alert"] { color: #B4232A; }
+.dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin: 0; padding: 0; background: transparent; }
+
+@media (max-width: 1439px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .charts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); align-items: start; }
+}
+@media (max-width: 680px) {
+  .views.views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .views.views > button { grid-column: auto; gap: 5px; padding: 0 4px; font-size: 13px; }
+  .views.views > button svg { display: none; }
+  .title > button { width: 100%; }
+}

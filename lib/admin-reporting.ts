@@ -25,7 +25,7 @@ const reportFields = [
   "originLongitude", "destinationLatitude", "destinationLongitude",
   "manufacturerKey", "nearBatchCount", "lowMedicineCount", "nearMedicineCount", "outMedicineCount", "expiredMedicineCount",
   "expiryDate", "reorderLevel", "category", "batchNumber",
-  "onlineTransactions", "offlineTransactions", "onlineNetPaise", "offlineNetPaise",
+  "onlineTransactions", "offlineTransactions", "onlineNetPaise", "offlineNetPaise", "referenceNumber",
 ];
 const reportFieldNames = new Map(reportFields.map((field) => [field.toLowerCase(), field]));
 const numericReportFields = new Set([
@@ -562,13 +562,28 @@ export async function loadAdminSalesReport(database: ReportDatabase, url: URL, o
 
 type ExpenseRow = {
   groupKey: string; expenseId: number | null; label: string; expenseDate: string; expenseHead: string;
-  businessName: string; purpose: string; paymentMode: string; entryCount: number; amountPaise: number;
+  businessName: string; purpose: string; paymentMode: string; referenceNumber: string; entryCount: number; amountPaise: number;
 };
 
-export async function loadAdminExpenseReport(database: ReportDatabase, url: URL) {
+/** The most rows one CSV file holds. A larger report is refused rather than cut short. */
+export const EXPENSE_EXPORT_LIMIT = 10_000;
+
+/** The first and last day of the calendar month `offset` months from the one containing `day`. */
+export function calendarMonth(day: string, offset = 0) {
+  const [year, month] = day.split("-").map(Number);
+  return {
+    dateFrom: new Date(Date.UTC(year!, month! - 1 + offset, 1)).toISOString().slice(0, 10),
+    dateTo: new Date(Date.UTC(year!, month! + offset, 0)).toISOString().slice(0, 10),
+  };
+}
+
+export async function loadAdminExpenseReport(database: ReportDatabase, url: URL, options: { exportAll?: boolean } = {}) {
   const parameters = url.searchParams;
   const dates = parseReportDateRange(parameters);
-  const { page, pageSize } = pagination(parameters);
+  const requested = pagination(parameters);
+  const page = options.exportAll ? 1 : requested.page;
+  const pageSize = options.exportAll ? EXPENSE_EXPORT_LIMIT : requested.pageSize;
+  const interval = choice(parameters.get("interval"), ["day", "week", "month"] as const, "day");
   const groupBy = choice(parameters.get("groupBy"), ["entry", "date", "head", "store"] as const, "date");
   const scope = choice(parameters.get("scope"), ["all", "store", "platform"] as const, "all");
   const payment = choice(parameters.get("payment"), ["all", "cash", "upi", "bank", "card", "other"] as const, "all");
@@ -584,35 +599,71 @@ export async function loadAdminExpenseReport(database: ReportDatabase, url: URL)
     other: "lower(paymentMode)<>'cash' AND lower(paymentMode)<>'upi' AND lower(paymentMode) NOT LIKE '%bank%' AND lower(paymentMode) NOT LIKE '%card%'",
   };
   const grouping = {
-    entry: { key: "CAST(id AS TEXT)", id: "id", label: "purpose", date: "expenseDate", head: "expenseHead", store: "businessName", purpose: "purpose", payment: "paymentMode", by: "id,expenseDate,expenseHead,businessName,purpose,paymentMode" },
-    date: { key: "expenseDate", id: "NULL", label: "expenseDate", date: "expenseDate", head: "''", store: "''", purpose: "''", payment: "''", by: "expenseDate" },
-    head: { key: "lower(expenseHead)", id: "NULL", label: "expenseHead", date: "''", head: "expenseHead", store: "''", purpose: "''", payment: "''", by: "lower(expenseHead),expenseHead" },
-    store: { key: "COALESCE(CAST(vendorId AS TEXT),'platform')", id: "NULL", label: "businessName", date: "''", head: "''", store: "businessName", purpose: "''", payment: "''", by: "vendorId,businessName" },
+    entry: { key: "CAST(id AS TEXT)", id: "id", label: "purpose", date: "expenseDate", head: "expenseHead", store: "businessName", purpose: "purpose", payment: "paymentMode", reference: "referenceNumber", by: "id,expenseDate,expenseHead,businessName,purpose,paymentMode,referenceNumber" },
+    date: { key: "expenseDate", id: "NULL", label: "expenseDate", date: "expenseDate", head: "''", store: "''", purpose: "''", payment: "''", reference: "''", by: "expenseDate" },
+    // Heads are listed as they were typed: different spellings stay separate rows.
+    head: { key: "expenseHead", id: "NULL", label: "expenseHead", date: "''", head: "expenseHead", store: "''", purpose: "''", payment: "''", reference: "''", by: "expenseHead" },
+    store: { key: "COALESCE(CAST(vendorId AS TEXT),'platform')", id: "NULL", label: "businessName", date: "''", head: "''", store: "businessName", purpose: "''", payment: "''", reference: "''", by: "vendorId,businessName" },
   }[groupBy];
   const sortExpression: Record<typeof sort, string> = { date: "expenseDate", head: "lower(expenseHead)", store: "lower(businessName)", amount: "amountPaise" };
   const common = `WITH filtered AS (
     SELECT e.id,e.vendor_id AS vendorId,e.expense_date AS expenseDate,e.expense_head AS expenseHead,
-      COALESCE(v.business_name,'Platform / unallocated') AS businessName,e.purpose,e.payment_mode AS paymentMode,e.amount_paise AS amountPaise
+      COALESCE(v.business_name,'Platform / unallocated') AS businessName,e.purpose,e.payment_mode AS paymentMode,
+      e.reference_number AS referenceNumber,e.amount_paise AS amountPaise
     FROM expenses e LEFT JOIN vendors v ON v.id=e.vendor_id
     WHERE e.expense_date BETWEEN ? AND ? AND (? IS NULL OR e.vendor_id=?)
       AND (?='all' OR (?='store' AND e.vendor_id IS NOT NULL) OR (?='platform' AND e.vendor_id IS NULL))
       AND (?='' OR lower(e.expense_head)=lower(?))
       AND (?='' OR lower(e.purpose) LIKE ? ESCAPE '\\' OR lower(e.expense_head) LIKE ? ESCAPE '\\'
-        OR lower(COALESCE(v.business_name,'')) LIKE ? ESCAPE '\\')
+        OR lower(COALESCE(v.business_name,'')) LIKE ? ESCAPE '\\' OR lower(e.reference_number) LIKE ? ESCAPE '\\')
   ), payment_filtered AS (SELECT * FROM filtered WHERE ${paymentPredicate[payment]}), grouped AS (
     SELECT ${grouping.key} AS groupKey,${grouping.id} AS expenseId,${grouping.label} AS label,
       ${grouping.date} AS expenseDate,${grouping.head} AS expenseHead,${grouping.store} AS businessName,
-      ${grouping.purpose} AS purpose,${grouping.payment} AS paymentMode,COUNT(*) AS entryCount,SUM(amountPaise) AS amountPaise
+      ${grouping.purpose} AS purpose,${grouping.payment} AS paymentMode,${grouping.reference} AS referenceNumber,
+      COUNT(*) AS entryCount,SUM(amountPaise) AS amountPaise
     FROM payment_filtered GROUP BY ${grouping.by}
   )`;
-  const binds = [dates.dateFrom, dates.dateTo, vendorId, vendorId, scope, scope, scope, head, head, query, search, search, search];
+  const bindsFor = (range: { dateFrom: string; dateTo: string }) => [range.dateFrom, range.dateTo, vendorId, vendorId, scope, scope, scope, head, head, query, search, search, search, search];
+  const binds = bindsFor(dates);
   const [rowsResult, summary] = await Promise.all([
     reportAll<ExpenseRow>(database, `${common} SELECT * FROM grouped ORDER BY ${sortExpression[sort]} ${direction.toUpperCase()},groupKey LIMIT ? OFFSET ?`, [...binds, pageSize, (page - 1) * pageSize]),
     reportFirst<{ total: number; entryCount: number; amountPaise: number }>(database, `${common} SELECT COUNT(*) AS total,COALESCE(SUM(entryCount),0) AS entryCount,
       COALESCE(SUM(amountPaise),0) AS amountPaise FROM grouped`, binds),
   ]);
   const total = Number(summary?.total ?? 0);
-  return { report: "expenses" as const, groupBy, dates, rows: rowsResult, summary: summary ?? { total: 0, entryCount: 0, amountPaise: 0 }, pagination: pageMeta(page, pageSize, total) };
+  if (options.exportAll && total > EXPENSE_EXPORT_LIMIT) {
+    throw new AdminReportError(`This report has ${total} rows; one file holds ${EXPENSE_EXPORT_LIMIT}. Narrow the dates or filters and export again.`, 422);
+  }
+  const result = { report: "expenses" as const, groupBy, dates, rows: rowsResult, summary: summary ?? { total: 0, entryCount: 0, amountPaise: 0 }, pagination: pageMeta(page, pageSize, total) };
+  // What the Expenses screen needs on top of the figures: month totals, the charts and the head choices.
+  if (parameters.get("details") !== "1") return result;
+
+  const today = istDateString();
+  const thisMonth = calendarMonth(today);
+  const lastMonth = calendarMonth(today, -1);
+  const monthTotal = (range: { dateFrom: string; dateTo: string }) => reportFirst<{ amountPaise: number }>(database,
+    `${common} SELECT COALESCE(SUM(amountPaise),0) AS amountPaise FROM payment_filtered`, bindsFor(range));
+  const [current, previous, daily, byHead, heads] = await Promise.all([
+    monthTotal(thisMonth),
+    monthTotal(lastMonth),
+    reportAll<{ expenseDate: string; amountPaise: number; entryCount: number }>(database,
+      `${common} SELECT expenseDate,SUM(amountPaise) AS amountPaise,COUNT(*) AS entryCount FROM payment_filtered GROUP BY expenseDate`, binds),
+    reportAll<{ expenseHead: string; amountPaise: number; entryCount: number }>(database,
+      `${common} SELECT expenseHead,SUM(amountPaise) AS amountPaise,COUNT(*) AS entryCount FROM payment_filtered GROUP BY expenseHead ORDER BY SUM(amountPaise) DESC,expenseHead`, binds),
+    reportAll<{ expenseHead: string }>(database, "SELECT DISTINCT expense_head AS expenseHead FROM expenses ORDER BY expense_head LIMIT 500", []),
+  ]);
+  const trend = salesTrend(daily.map((row) => ({ activityDate: String(row.expenseDate), netSalesPaise: Number(row.amountPaise), transactions: Number(row.entryCount), soldQuantity: 0 })), dates.dateFrom, dates.dateTo, interval);
+  return {
+    ...result,
+    months: {
+      current: { ...thisMonth, amountPaise: Number(current?.amountPaise ?? 0) },
+      previous: { ...lastMonth, amountPaise: Number(previous?.amountPaise ?? 0) },
+    },
+    interval,
+    trend: trend.map((point) => ({ from: point.from, to: point.to, amountPaise: point.netSalesPaise })),
+    byHead: byHead.map((row) => ({ expenseHead: row.expenseHead, amountPaise: Number(row.amountPaise), entryCount: Number(row.entryCount) })),
+    heads: heads.map((row) => row.expenseHead),
+  };
 }
 
 type DeliveryCandidate = {
