@@ -13,7 +13,7 @@ test("delivery proof upload enforces rider role, active assignment, file validat
   const docs = read("../app/api/documents/route.ts");
   const tracking = read("../app/api/orders/[id]/tracking/route.ts");
   const access = read("../lib/document-access.ts");
-  const deliveryUi = read("../app/operations-centers.tsx");
+  const deliveryUi = read("../app/delivery-workspace.tsx");
 
   assert.match(docs, /if \(profile\.role !== "delivery"\)/);
   assert.match(docs, /assignment\.status IN \('assigned', 'picked_up', 'out_for_delivery'\)/);
@@ -22,7 +22,7 @@ test("delivery proof upload enforces rider role, active assignment, file validat
   assert.match(tracking, /Delivery proof is already attached to this assignment/);
   assert.match(tracking, /proof_document_id=CASE WHEN \?='delivered' THEN COALESCE\(proof_document_id,\?\) ELSE proof_document_id END/);
   assert.match(access, /if \(document\.purpose === "delivery_proof"\)/);
-  assert.match(deliveryUi, /purpose","delivery_proof"/);
+  assert.match(deliveryUi, /form\.set\("purpose", "delivery_proof"\)/);
   assert.match(deliveryUi, /uploadDeliveryProof/);
 });
 

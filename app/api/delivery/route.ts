@@ -50,11 +50,11 @@ export async function GET(request: Request) {
           const assignmentsRes = await tx.query<Record<string, unknown>>(
             `
               SELECT a.id AS "assignmentId", o.id AS "orderId", o.order_number AS "orderNumber",
-                CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.customer_name END AS "customerName",
-                CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.customer_phone END AS "customerPhone",
-                CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.delivery_address END AS "deliveryAddress",
-                CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.latitude END AS "latitude",
-                CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.longitude END AS "longitude",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS "customerName",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS "customerPhone",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS "deliveryAddress",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS "latitude",
+                CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS "longitude",
                 o.delivery_status AS "deliveryStatus", o.payment_method AS "paymentMethod",
                 o.payment_status AS "paymentStatus", o.total_paise AS "totalPaise", v.business_name AS "businessName",
                 COALESCE(public_location.label,'') AS "pickupLabel",
@@ -71,6 +71,7 @@ export async function GET(request: Request) {
               LEFT JOIN vendor_public_locations public_location ON public_location.vendor_id = v.id
                 AND public_location.publication_status = 'published' AND public_location.pickup_enabled = TRUE
               WHERE agent.profile_id = $1 AND a.status <> 'cancelled'
+                AND o.order_status <> 'cancelled' AND o.delivery_status <> 'cancelled'
               ORDER BY CASE a.status WHEN 'delivered' THEN 2 ELSE 1 END, a.id DESC
               LIMIT 100
             `,
@@ -101,11 +102,11 @@ export async function GET(request: Request) {
         FROM delivery_agents WHERE profile_id=?`).bind(profile.id).first<DeliveryAgentState>();
       if (!agent) return privateJson({ error: "Delivery-agent profile not found" }, { status: 404 });
       const assignments = await db.prepare(`SELECT a.id AS assignmentId,o.id AS orderId,o.order_number AS orderNumber,
-        CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.customer_name END AS customerName,
-        CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.customer_phone END AS customerPhone,
-        CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.delivery_address END AS deliveryAddress,
-        CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.latitude END AS latitude,
-        CASE WHEN a.status='delivered' OR o.delivery_status='delivered' THEN '' ELSE o.longitude END AS longitude,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_name END AS customerName,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.customer_phone END AS customerPhone,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.delivery_address END AS deliveryAddress,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.latitude END AS latitude,
+        CASE WHEN a.status='delivered' OR o.delivery_status IN ('delivered','cancelled') OR o.order_status='cancelled' THEN '' ELSE o.longitude END AS longitude,
         o.delivery_status AS deliveryStatus,o.payment_method AS paymentMethod,
         o.payment_status AS paymentStatus,o.total_paise AS totalPaise,v.business_name AS businessName,
         COALESCE(public_location.label,'') AS pickupLabel,
@@ -119,6 +120,7 @@ export async function GET(request: Request) {
         LEFT JOIN vendor_public_locations public_location ON public_location.vendor_id=v.id
           AND public_location.publication_status='published' AND public_location.pickup_enabled=1
         WHERE agent.profile_id=? AND a.status<>'cancelled'
+          AND o.order_status<>'cancelled' AND o.delivery_status<>'cancelled'
         ORDER BY CASE a.status WHEN 'delivered' THEN 2 ELSE 1 END,a.id DESC LIMIT 100`).bind(profile.id).all();
       return privateJson({
         profile: { name: profile.name, email: profile.email },

@@ -86,6 +86,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
                 `
                   SELECT a.id FROM delivery_assignments a
                   JOIN delivery_agents agent ON agent.id = a.agent_id
+                  JOIN orders o ON o.id = a.order_id AND o.order_status <> 'cancelled' AND o.delivery_status <> 'cancelled'
                   WHERE a.order_id = $1 AND agent.profile_id = $2 AND a.status <> 'cancelled'
                   ORDER BY a.id DESC LIMIT 1
                 `,
@@ -117,7 +118,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         .bind(orderId).first<{ id: number; customerProfileId: number; vendorId: number; deliveryMethod: string }>();
       if (!order) throw new TrackingRouteError("Order not found", 404);
       const assigned = profile.role === "delivery" ? await db.prepare(`SELECT a.id FROM delivery_assignments a
-        JOIN delivery_agents agent ON agent.id=a.agent_id WHERE a.order_id=? AND agent.profile_id=?
+        JOIN delivery_agents agent ON agent.id=a.agent_id
+        JOIN orders o ON o.id=a.order_id AND o.order_status<>'cancelled' AND o.delivery_status<>'cancelled'
+        WHERE a.order_id=? AND agent.profile_id=?
           AND a.status NOT IN ('cancelled') ORDER BY a.id DESC LIMIT 1`).bind(orderId, profile.id).first<{ id: number }>() : null;
       const allowed = profile.role === "admin" || order.customerProfileId === profile.id
         || (profile.role === "vendor" && order.vendorId === vendorAccess?.vendorId)
@@ -523,6 +526,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           );
           if (!orderUpdated) {
             throw new TrackingRouteError("The order changed. Refresh before taking the next action.", 409);
+          }
+
+          // Whoever cancels the order, the rider's job ends with it.
+          if (status === "cancelled") {
+            await tx.execute(
+              "UPDATE delivery_assignments SET status = 'cancelled' WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled')",
+              [orderId],
+            );
           }
 
           if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && status === "delivered"))) {
@@ -1374,6 +1385,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         WHERE id = ? AND delivery_status = ? AND order_status NOT IN ('completed', 'cancelled')`)
         .bind(status, orderStatusForDeliveryStatus(status), status, status, orderId, order.deliveryStatus),
     );
+    // Whoever cancels the order, the rider's job ends with it (only if the cancellation above took effect).
+    if (status === "cancelled") {
+      statements.push(db.prepare(`UPDATE delivery_assignments SET status='cancelled'
+        WHERE order_id=? AND status NOT IN ('delivered','cancelled')
+          AND EXISTS (SELECT 1 FROM orders WHERE id=? AND order_status='cancelled')`).bind(orderId, orderId));
+    }
     if (activeAssignmentId !== null && (profile.role === "delivery" || (profile.role === "admin" && status === "delivered"))) {
       statements.push(db.prepare(`UPDATE delivery_assignments SET status=?,
         accepted_at=CASE WHEN ? IN ('picked_up','out_for_delivery','delivered') THEN COALESCE(accepted_at,CURRENT_TIMESTAMP) ELSE accepted_at END,

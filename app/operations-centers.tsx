@@ -1,12 +1,10 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AlertTriangle, BellRing, FileCheck2, Landmark, MailCheck, Pause, Pencil, Play, Plus, RefreshCw, ShieldCheck, Thermometer, Trash2, Truck } from "lucide-react";
 import { accessToken, authenticatedFetch } from "./marketplace-client";
 import { ReminderDeliveryNotice } from "./reminder-delivery-notice";
-import { nextRiderAction } from "../lib/operations-controls";
 import { StockReconciliationCenter } from "./stock-reconciliation-center";
-import { DeliveryCodCenter } from "./delivery-cod-center";
 import type { VendorBranchDto } from "../lib/vendor-branches";
 
 function Notice({ error, message }: { error: string; message: string }) {
@@ -84,73 +82,4 @@ export function AdminOperationsCenter({mode}:{mode:"delivery"|"system"|"accounts
   return <div className="portal-stack"><Notice error={error} message={message}/>
     <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">GOVERNANCE EVIDENCE</span><h2>Compliance and operational readiness</h2><p>Live counts for consent, audit, retention, breach, backup and invoice controls.</p></div><div className="panel-actions"><button className="portal-outline" onClick={()=>void processReminders()} type="button"><BellRing size={15}/> Process due reminders</button><button className="portal-outline" onClick={()=>void load()} type="button"><RefreshCw size={15}/> Refresh</button></div></div><div className="recovery-counts"><article><ShieldCheck size={19}/><span><small>Consent events</small><strong>{data.governance.consentEvents}</strong></span></article><article><FileCheck2 size={19}/><span><small>Audit events</small><strong>{data.governance.auditEvents}</strong></span></article><article><Landmark size={19}/><span><small>Retention policies</small><strong>{data.governance.retentionPolicies}</strong></span></article><article><Truck size={19}/><span><small>Tracked deliveries</small><strong>{data.summary.activeDeliveries}</strong></span></article></div><div className={`portal-note ${data.eInvoice.ready?"":"warning"}`}><FileCheck2 size={18}/><span><strong>E-invoice / IRN connector</strong><small>{data.eInvoice.message}. {data.governance.irnInvoices} of {data.governance.taxInvoices} invoices currently have IRNs.</small></span></div></section>
     {outbox&&<section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">EMAIL OUTBOX</span><h2>Transactional email delivery</h2><p>Masked recipients only. Dead-letter messages can be manually queued for retry with audit evidence.</p></div><div className="panel-actions"><span>Queued: {outbox.counts.queued??0}</span><span>Retry wait: {outbox.counts.retry_wait??0}</span><span>Sent: {outbox.counts.sent??0}</span><span>Dead letter: {outbox.counts.dead_letter??0}</span></div></div><div className="portal-table-wrap"><table className="portal-table"><thead><tr><th>Event</th><th>Recipient</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Action</th></tr></thead><tbody>{outbox.items.slice(0,25).map(row=><tr key={row.id}><td><strong>{row.eventType}</strong></td><td>{row.recipient}</td><td>{row.status}</td><td>{row.attemptCount}/{row.maxAttempts}</td><td>{row.lastErrorCode||"—"}{row.lastErrorReason?` · ${row.lastErrorReason}`:""}</td><td>{row.status==="dead_letter"?<button className="portal-outline" onClick={()=>void retryDeadLetter(row.id)} type="button"><MailCheck size={14}/> Retry</button>:"—"}</td></tr>)}</tbody></table></div></section>}</div>;
-}
-
-type BrowserLocationProof={latitude:string;longitude:string;accuracy:number;capturedAt:string};
-type DeliveryData={profile:{name:string;email:string};agent:{vehicleType:string;vehicleNumber:string;availabilityStatus:string};assignments:Array<{assignmentId:number;orderId:number;orderNumber:string;customerName:string;deliveryAddress:string;deliveryStatus:string;paymentMethod:string;paymentStatus:string;totalPaise:number;businessName:string;pickupLabel:string;pickupAddress:string;proofDocumentId:number|null}>};
-export function DeliveryOperationsCenter(){
-  const [data,setData]=useState<DeliveryData|null>(null),[error,setError]=useState(""),[message,setMessage]=useState("");
-  const [liveTracking,setLiveTracking]=useState(false),[lastFix,setLastFix]=useState<BrowserLocationProof|null>(null),[locating,setLocating]=useState(false);
-  const [proofFiles,setProofFiles]=useState<Record<number,File|null>>({});
-  const [codConfirmations,setCodConfirmations]=useState<Record<number,boolean>>({});
-  const [codRefresh,setCodRefresh]=useState(0);
-  const lastSentAt=useRef(0);
-  const load=async()=>{const response=await authenticatedFetch("/api/delivery",{cache:"no-store"});const payload=await response.json() as DeliveryData&{error?:string};if(!response.ok){setData(null);setError(payload.error||"Sign in as a delivery agent");return;}setData(payload);setError("");};
-  useEffect(()=>{// eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();},[]);
-  const fromPosition=(position:GeolocationPosition):BrowserLocationProof=>({latitude:position.coords.latitude.toFixed(6),longitude:position.coords.longitude.toFixed(6),accuracy:Math.round(position.coords.accuracy*10)/10,capturedAt:new Date(position.timestamp).toISOString()});
-  const captureFreshLocation=()=>new Promise<BrowserLocationProof>((resolve,reject)=>{
-    if(!navigator.geolocation){reject(new Error("This browser does not support GPS location"));return;}
-    navigator.geolocation.getCurrentPosition(position=>resolve(fromPosition(position)),reason=>reject(new Error(reason.code===reason.PERMISSION_DENIED?"Location permission was denied. Enable it before updating a delivery.":"A fresh GPS position could not be captured. Retry outdoors or near a window.")),{enableHighAccuracy:true,timeout:20000,maximumAge:0});
-  });
-  useEffect(()=>{
-    if(!liveTracking)return;
-    if(!navigator.geolocation)return;
-    const watchId=navigator.geolocation.watchPosition((position)=>{
-      const proof=fromPosition(position);setLastFix(proof);
-      const now=Date.now();if(now-lastSentAt.current<20000)return;lastSentAt.current=now;
-      void authenticatedFetch("/api/delivery",{method:"POST",body:JSON.stringify({availabilityStatus:"online",...proof,source:"gps_watch"})}).then(async(response)=>{
-        if(!response.ok){const payload=await response.json() as {error?:string};throw new Error(payload.error||"Live location update failed");}
-      }).catch((reason)=>setError(reason instanceof Error?reason.message:"Live location update failed"));
-    },(reason)=>{setError(reason.code===reason.PERMISSION_DENIED?"Location permission was denied. Enable it in browser settings to use live rider tracking.":"Live GPS could not obtain a position.");setLiveTracking(false);},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
-    return()=>navigator.geolocation.clearWatch(watchId);
-  },[liveTracking]);
-  const availability=async(value:string)=>{setError("");setMessage("");setLocating(true);try{const proof=value==="offline"?null:await captureFreshLocation();if(proof)setLastFix(proof);const response=await authenticatedFetch("/api/delivery",{method:"POST",body:JSON.stringify({availabilityStatus:value,...(proof??{}),source:"browser_geolocation"})});const payload=await response.json() as {error?:string};if(!response.ok)throw new Error(payload.error||"Availability update failed");setMessage(`Rider marked ${value}.`);await load();}catch(reason){setError(reason instanceof Error?reason.message:"Availability update failed");}finally{setLocating(false);}};
-  const toggleLiveTracking=()=>{if(liveTracking){setLiveTracking(false);return;}if(!navigator.geolocation){setError("This browser does not support live GPS tracking");return;}setError("");setLiveTracking(true);};
-  const uploadDeliveryProof=async(orderId:number,file:File)=>{const form=new FormData();form.set("purpose","delivery_proof");form.set("orderId",String(orderId));form.set("file",file);const response=await authenticatedFetch("/api/documents",{method:"POST",body:form});const payload=await response.json() as {document?:{id:number};error?:string};if(!response.ok||!payload.document?.id)throw new Error(payload.error||"Delivery proof upload failed");setProofFiles(current=>({...current,[orderId]:null}));return payload.document.id;};
-  const attachProofOnly=async(orderId:number)=>{const file=proofFiles[orderId];if(!file){setError("Choose a JPG, PNG, or PDF delivery proof file first");return;}setError("");setMessage("");setLocating(true);try{await uploadDeliveryProof(orderId,file);setMessage("Delivery proof uploaded and linked to this assignment.");await load();}catch(reason){setError(reason instanceof Error?reason.message:"Delivery proof upload failed");}finally{setLocating(false);}};
-  const viewProof=async(documentId:number,orderNumber:string)=>{setError("");setLocating(true);try{const response=await authenticatedFetch(`/api/documents/${documentId}`,{cache:"no-store"});if(!response.ok)throw new Error("Delivery proof download failed");const url=URL.createObjectURL(await response.blob());const link=document.createElement("a");link.href=url;link.download=`Medby-proof-${orderNumber}`;link.click();URL.revokeObjectURL(url);}catch(reason){setError(reason instanceof Error?reason.message:"Delivery proof download failed");}finally{setLocating(false);}};
-  const advance=async(orderId:number,status:string,existingProofDocumentId:number|null,paymentMethod:string,totalPaise:number)=>{
-    const needsCodConfirm=paymentMethod==="cod"&&status==="delivered";
-    if(needsCodConfirm&&!codConfirmations[orderId]){
-      setError(`Confirm exact COD cash collected (₹${(totalPaise/100).toFixed(2)}) before marking delivered.`);
-      return;
-    }
-    setError("");setMessage("");setLocating(true);
-    try{
-      const proof=await captureFreshLocation();setLastFix(proof);
-      let proofDocumentId=existingProofDocumentId;
-      const selectedFile=proofFiles[orderId];
-      if(status==="delivered"&&selectedFile&&!proofDocumentId){proofDocumentId=await uploadDeliveryProof(orderId,selectedFile);}
-      const response=await authenticatedFetch(`/api/orders/${orderId}/tracking`,{
-        method:"POST",
-        body:JSON.stringify({
-          status,
-          ...proof,
-          ...(proofDocumentId?{proofDocumentId}:{}),
-          ...(needsCodConfirm?{codConfirmation:{confirmedCollected:true,collectedAmountPaise:totalPaise}}:{}),
-          note:`Delivery agent updated order to ${status.replaceAll("_"," ")}`,
-        }),
-      });
-      const payload=await response.json() as {error?:string};
-      if(!response.ok)throw new Error(payload.error||"Tracking update failed");
-      setMessage(`Delivery updated to ${status.replaceAll("_"," ")}.`);
-      setCodConfirmations(current=>({...current,[orderId]:false}));
-      setCodRefresh(current=>current+1);
-      await load();
-    }catch(reason){setError(reason instanceof Error?reason.message:"Tracking update failed");}finally{setLocating(false);}
-  };
-  const next=nextRiderAction;
-  if(!data)return <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">RIDER WORKSPACE</span><h2>Delivery data unavailable</h2><p>The active delivery session could not load its assignment-scoped workspace.</p></div><button className="portal-outline" onClick={()=>void load()} type="button"><RefreshCw size={15}/> Retry</button></div><Notice error={error} message={message}/></section>;
-  return <div className="portal-stack"><Notice error={error} message={message}/><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">RIDER WORKSPACE</span><h2>{data.profile.name}</h2><p>{data.agent.vehicleType} · {data.agent.vehicleNumber} · {liveTracking?"live GPS online":data.agent.availabilityStatus}</p></div></div><div className="portal-form-grid one"><div className={`live-gps-status ${liveTracking?"active":""}`}><span><strong>{liveTracking?"Live GPS sharing is active":"Live GPS sharing is off"}</strong><small>{lastFix?`Fresh browser fix · accuracy about ${Math.round(lastFix.accuracy)} m · ${new Date(lastFix.capturedAt).toLocaleTimeString("en-IN")}`:"No location is prefilled. Each delivery action requests a fresh browser GPS fix."}</small></span><button className={liveTracking?"portal-outline":"portal-primary"} disabled={locating} onClick={toggleLiveTracking} type="button">{liveTracking?"Stop live GPS":"Start live GPS"}</button></div><div className="panel-actions"><button disabled={locating} onClick={()=>void availability("available")} type="button">{locating?"Capturing GPS…":"Capture GPS & mark available"}</button><button disabled={locating} onClick={()=>{setLiveTracking(false);void availability("offline");}} type="button">Go offline</button></div></div></section><section className="portal-panel"><div className="portal-panel-heading"><div><h2>My assigned deliveries</h2><p>Only assigned orders are visible. Pickup uses the pharmacy&apos;s explicitly published location; every rider action requires a new GPS fix.</p></div><button className="portal-outline" onClick={()=>void load()} type="button"><RefreshCw size={15}/> Refresh</button></div><div className="history-cards">{data.assignments.map(row=>{const nextStatus=next(row.deliveryStatus);const needsCodConfirm=row.paymentMethod==="cod"&&nextStatus==="delivered";return <article key={row.assignmentId}><span><Truck size={19}/></span><div><strong>{row.orderNumber} · {row.customerName||"Customer details hidden after delivery"}</strong><small>{row.pickupAddress?`${row.pickupLabel||row.businessName}: ${row.pickupAddress}`:"Published pickup point unavailable"}{row.deliveryAddress?` → ${row.deliveryAddress}`:""}</small><em>{row.deliveryStatus.replaceAll("_"," ")} · ₹{(row.totalPaise/100).toFixed(2)} · {row.paymentMethod.toUpperCase()}{row.proofDocumentId?" · Proof attached":""}</em>{row.deliveryStatus!=="delivered"&&!row.proofDocumentId&&<div className="panel-actions"><input accept=".jpg,.jpeg,.png,.pdf" aria-label={`Delivery proof for ${row.orderNumber}`} onChange={event=>setProofFiles(current=>({...current,[row.orderId]:event.target.files?.[0]??null}))} type="file"/><button className="portal-outline" disabled={locating||!proofFiles[row.orderId]} onClick={()=>void attachProofOnly(row.orderId)} type="button">Upload proof</button></div>}{needsCodConfirm&&<label style={{display:"flex",alignItems:"center",gap:"0.45rem",marginTop:"0.35rem",fontSize:"0.88rem",cursor:"pointer"}}><input checked={Boolean(codConfirmations[row.orderId])} onChange={event=>setCodConfirmations(current=>({...current,[row.orderId]:event.target.checked}))} type="checkbox"/><span>Exact COD cash collected: <strong>₹{(row.totalPaise/100).toFixed(2)}</strong> (no partial cash)</span></label>}</div><div className="panel-actions">{row.proofDocumentId&&<button className="portal-outline" disabled={locating} onClick={()=>void viewProof(row.proofDocumentId!,row.orderNumber)} type="button">Download proof</button>}{nextStatus&&<button disabled={locating||(needsCodConfirm&&!codConfirmations[row.orderId])} onClick={()=>void advance(row.orderId,nextStatus,row.proofDocumentId,row.paymentMethod,row.totalPaise)} type="button">Capture GPS & mark {nextStatus.replaceAll("_"," ")}</button>}</div></article>;})}</div></section><DeliveryCodCenter refreshTrigger={codRefresh}/></div>;
 }

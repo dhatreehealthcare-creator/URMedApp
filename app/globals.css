@@ -3033,3 +3033,8 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .rd-off, .rd-on { margin-left: 16px; margin-right: 16px; }
 .portal-panel:has(> .rd-off, > .rd-on) > .portal-panel-heading > div { flex: 0 0 auto; }
 .portal-panel:has(> .rd-off, > .rd-on) > .portal-split { padding: 0 16px 16px; }
+
+/* Signed-in delivery partner: the workspace fills the screen; the account card shows on its own tab. */
+.protected-route[data-rider-view] .delivery-route-main { width: 100%; padding: 0; }
+.protected-route[data-rider-view]:not([data-rider-view="account"]) > .protected-session { display: none; }
+.protected-route[data-rider-view="account"] > .protected-session { padding-bottom: 96px; }

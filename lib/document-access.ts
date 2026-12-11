@@ -142,7 +142,9 @@ async function deliveryProofAccess(
           `
             SELECT 1 AS "found" FROM delivery_assignments assignment
             JOIN delivery_agents agent ON agent.id = assignment.agent_id
-            WHERE assignment.proof_document_id = $1 AND agent.profile_id = $2
+            JOIN orders current_order ON current_order.id = assignment.order_id
+            WHERE assignment.proof_document_id = $1 AND agent.profile_id = $2 AND assignment.status <> 'cancelled'
+              AND current_order.order_status <> 'cancelled' AND current_order.delivery_status <> 'cancelled'
             LIMIT 1
           `,
           [document.id, profile.id],
@@ -152,7 +154,9 @@ async function deliveryProofAccess(
     return Boolean(await database.prepare(`
       SELECT 1 FROM delivery_assignments assignment
       JOIN delivery_agents agent ON agent.id = assignment.agent_id
-      WHERE assignment.proof_document_id = ? AND agent.profile_id = ? LIMIT 1
+      JOIN orders current_order ON current_order.id = assignment.order_id
+      WHERE assignment.proof_document_id = ? AND agent.profile_id = ? AND assignment.status <> 'cancelled'
+        AND current_order.order_status <> 'cancelled' AND current_order.delivery_status <> 'cancelled' LIMIT 1
     `).bind(document.id, profile.id).first());
   }
   if (profile.role !== "vendor") return false;

@@ -67,14 +67,15 @@ test("exact locations remain available only on owner/admin/assigned-delivery bou
 });
 
 test("rider UI has no default proof and requires fresh browser geolocation", () => {
-  const operations = read("../app/operations-centers.tsx");
+  const operations = read("../app/delivery-workspace.tsx");
   const tracking = read("../app/api/orders/[id]/tracking/route.ts");
   const integration = read("./integration/phase0-api.integration.test.mjs");
   const harness = read("../scripts/test-integration.mjs");
   assert.doesNotMatch(operations, /useState\("17\.4318"\)|useState\("78\.4073"\)/);
   assert.match(operations, /getCurrentPosition/);
-  assert.match(operations, /maximumAge:0/);
-  assert.match(operations, /Capture GPS & mark/);
+  assert.match(operations, /maximumAge: 0/);
+  // A delivery step takes a new position first, then sends it.
+  assert.match(operations, /const proof = await captureFreshLocation\(\);[\s\S]{0,500}\/api\/orders\/\$\{job\.orderId\}\/tracking/);
   assert.match(tracking, /validateDeliveryLocationProof\(body\)/);
   assert.match(tracking, /This delivery location proof was already used/);
   assert.match(integration, /delivery locations require fresh proof and expose only published operational coordinates/);

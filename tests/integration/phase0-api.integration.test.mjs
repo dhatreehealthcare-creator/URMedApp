@@ -4617,6 +4617,25 @@ export async function runPhase0IntegrationSuite() {
     const cod1 = await createAndAdvanceUrmedCod(2, "COD-1");
     const cod2 = await createAndAdvanceUrmedCod(1, "COD-2");
 
+    // A cancelled order leaves the rider on D1 too: the job disappears and with it the customer's details.
+    const dropped = await expectStatus(api("/api/orders", {
+      token: context.tokens.customer,
+      json: { items: [{ inventoryId: codBatch.id, quantity: 1 }], paymentMethod: "cod", deliveryMethod: "urmed", placeOfSupplyStateCode: "36", customerAddressId: context.customerAddressId },
+    }), 201, "create the order that will be cancelled");
+    const droppedId = dropped.payload.order.id;
+    for (const status of ["confirmed", "packed", "ready_for_pickup"]) {
+      await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.vendor, json: { status, note: "To be cancelled" } }), 200, `cancelled order -> ${status}`);
+    }
+    await expectStatus(api("/api/admin/operations", { token: context.tokens.admin, json: { action: "assign_delivery", orderId: droppedId, agentId: rider.id } }), 200, "assign the order that will be cancelled");
+    const riderJob = async () => (await expectStatus(api("/api/delivery", { token: context.tokens.delivery }), 200, "rider jobs")).payload.assignments.find((job) => job.orderId === droppedId);
+    assert.ok((await riderJob())?.deliveryAddress, "address is visible while the job is live");
+    await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.vendor, json: { status: "cancelled", note: "Cancelled after assignment" } }), 200, "pharmacy cancels the assigned order");
+    assert.equal(await riderJob(), undefined, "the cancelled job is no longer the rider's");
+    const riderOrders = (await expectStatus(api("/api/orders", { token: context.tokens.delivery }), 200, "rider order list")).payload.orders;
+    assert.equal(riderOrders.some((order) => order.id === droppedId), false, "nor in the shared order list");
+    assert.ok(riderOrders.some((order) => order.id === cod1.orderId), "live orders are still listed");
+    await expectStatus(api(`/api/orders/${droppedId}/tracking`, { token: context.tokens.delivery }), 404, "rider can no longer read the cancelled order");
+
     // 3. Enforce COD-OD-02 (reject underpayment / overpayment) & COD-OD-03 (immediate paid)
     await expectStatus(api(`/api/orders/${cod1.orderId}/tracking`, {
       token: context.tokens.delivery,

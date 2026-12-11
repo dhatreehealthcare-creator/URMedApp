@@ -6,7 +6,7 @@ import Link from "next/link";
 import { isRoleSessionAuthorized, isWorkspaceRoleAuthorized, type WorkspaceProfile, type WorkspaceRole } from "../lib/role-access";
 import { AuthPanel, signOutCurrentSession } from "./auth-panel";
 import { BrandLogo } from "./brand-logo";
-import { DeliveryOperationsCenter } from "./operations-centers";
+import { DeliveryOperationsCenter, type RiderView } from "./delivery-workspace";
 import { RequirementsPortal } from "./requirements-portal";
 import { VendorSetup } from "./vendor-setup";
 
@@ -19,6 +19,7 @@ const workspaceLabels: Record<WorkspaceRole, string> = {
 
 export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
   const [profile, setProfile] = useState<WorkspaceProfile | null>(null);
+  const [riderView, setRiderView] = useState<RiderView>("deliveries");
   const sessionAuthorized = isRoleSessionAuthorized(profile, role);
   const authorized = isWorkspaceRoleAuthorized(profile, role);
   const updateProfile = useCallback((nextProfile: WorkspaceProfile | null) => {
@@ -51,11 +52,12 @@ export function ProtectedRoleRoute({ role }: { role: WorkspaceRole }) {
     return <main className={`protected-route protected-route-${role}`}>{sessionSection}</main>;
   }
 
-  return <div className={`protected-route protected-route-${role}`}>
+  // A signed-in rider sees the sign-in card (name, sign out) only on the Account tab.
+  return <div className={`protected-route protected-route-${role}`} data-rider-view={role === "delivery" && authorized ? riderView : undefined}>
     {sessionSection}
     {sessionAuthorized && role === "vendor" && !authorized && <main className="vendor-onboarding-route-main"><VendorSetup registrationMode /></main>}
     {(authorized || guestCustomer) && (role === "delivery"
-      ? <main className="delivery-route-main"><DeliveryOperationsCenter /></main>
+      ? <main className="delivery-route-main"><DeliveryOperationsCenter onViewChange={setRiderView} view={riderView} /></main>
       : <RequirementsPortal
           guestMode={guestCustomer}
           initialRole={role}

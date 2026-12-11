@@ -41,7 +41,7 @@ test("the shared route gate mounts workspace content only after exact-role autho
   assert.match(gate, /\(authorized \|\| guestCustomer\) && \(role === "delivery"/);
   assert.match(gate, /guestMode=\{guestCustomer\}/);
   assert.match(gate, /<RequirementsPortal\s[^>]*?initialRole=\{role\}/);
-  assert.match(gate, /<DeliveryOperationsCenter \/>/);
+  assert.match(gate, /<DeliveryOperationsCenter onViewChange=\{setRiderView\} view=\{riderView\} \/>/);
 });
 
 test("admin and delivery are login-only while public profile creation remains customer/vendor only", () => {
@@ -55,7 +55,7 @@ test("admin and delivery are login-only while public profile creation remains cu
 test("the production role switch and duplicate delivery login are removed", () => {
   const home = read("../app/page.tsx");
   const portal = read("../app/requirements-portal.tsx");
-  const delivery = read("../app/operations-centers.tsx");
+  const delivery = read("../app/delivery-workspace.tsx");
   const styles = read("../app/globals.css");
 
   assert.match(home, /href="\/vendor"/);

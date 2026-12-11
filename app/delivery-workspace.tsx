@@ -1,0 +1,339 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Banknote, CheckCircle2, ChevronDown, ChevronRight, Clock3, Home, ListFilter, LocateFixed, MapPin, Package, RefreshCw, Store, Truck, UserRound } from "lucide-react";
+import { authenticatedFetch } from "./marketplace-client";
+import { BrandLogo } from "./brand-logo";
+import { DeliveryCodCenter } from "./delivery-cod-center";
+import { nextRiderAction } from "../lib/operations-controls";
+import { parseStoredTime } from "../lib/india-time";
+import styles from "./delivery-workspace.module.css";
+
+type BrowserLocationProof = { latitude: string; longitude: string; accuracy: number; capturedAt: string };
+type Assignment = {
+  assignmentId: number; orderId: number; orderNumber: string; customerName: string; deliveryAddress: string; deliveryStatus: string;
+  paymentMethod: string; paymentStatus: string; totalPaise: number; businessName: string; pickupLabel: string; pickupAddress: string;
+  assignedAt: string | null; deliveredAt: string | null; proofDocumentId: number | null;
+};
+type DeliveryData = { profile: { name: string; email: string }; agent: { vehicleType: string; vehicleNumber: string; availabilityStatus: string }; assignments: Assignment[] };
+/** "account" shows the sign-in card that surrounds this workspace. */
+export type RiderView = "deliveries" | "cash" | "account";
+type List = "active" | "completed";
+
+const STATUS: Record<string, { label: string; tone: string }> = {
+  assigned: { label: "Assigned", tone: styles.assigned! },
+  picked_up: { label: "Picked Up", tone: styles.picked! },
+  out_for_delivery: { label: "Out for Delivery", tone: styles.transit! },
+  delivered: { label: "Delivered", tone: styles.delivered! },
+};
+const statusOf = (status: string) => STATUS[status] ?? { label: status.replaceAll("_", " "), tone: styles.assigned! };
+const money = (paise: number) => `₹${(Number(paise) / 100).toLocaleString("en-IN", { minimumFractionDigits: Number(paise) % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const isCompleted = (job: Assignment) => job.deliveryStatus === "delivered";
+
+/** Time for today, date otherwise, in Indian time. */
+function when(value: string | null) {
+  if (!value) return "";
+  const date = parseStoredTime(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return day(date) === day(new Date())
+    ? date.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" })
+    : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+}
+
+export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderView; onViewChange: (view: RiderView) => void }) {
+  const [data, setData] = useState<DeliveryData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [liveTracking, setLiveTracking] = useState(false);
+  const [lastFix, setLastFix] = useState<BrowserLocationProof | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [proofFiles, setProofFiles] = useState<Record<number, File | null>>({});
+  const [codConfirmations, setCodConfirmations] = useState<Record<number, boolean>>({});
+  const [list, setList] = useState<List>("active");
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [payment, setPayment] = useState("all");
+  const [step, setStep] = useState("all");
+  const lastSentAt = useRef(0);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await authenticatedFetch("/api/delivery", { cache: "no-store" });
+      const payload = await response.json() as DeliveryData & { error?: string };
+      if (!response.ok) {
+        // A refused session must not leave customer details on screen; a passing fault keeps the last list.
+        if ([401, 403, 404].includes(response.status)) setData(null);
+        throw new Error(payload.error || "Your deliveries could not be loaded");
+      }
+      setData(payload);
+      setLoadError("");
+    } catch (reason) {
+      setLoadError(reason instanceof Error ? reason.message : "Your deliveries could not be loaded");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+    // Coming back to the app re-reads the list, so a job cancelled meanwhile drops off.
+    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load]);
+
+  const fromPosition = (position: GeolocationPosition): BrowserLocationProof => ({
+    latitude: position.coords.latitude.toFixed(6), longitude: position.coords.longitude.toFixed(6),
+    accuracy: Math.round(position.coords.accuracy * 10) / 10, capturedAt: new Date(position.timestamp).toISOString(),
+  });
+  const captureFreshLocation = () => new Promise<BrowserLocationProof>((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error("This browser does not support GPS location")); return; }
+    navigator.geolocation.getCurrentPosition(
+      (position) => resolve(fromPosition(position)),
+      (reason) => reject(new Error(reason.code === reason.PERMISSION_DENIED ? "Location permission was denied. Enable it before updating a delivery." : "A fresh GPS position could not be captured. Retry outdoors or near a window.")),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    );
+  });
+
+  useEffect(() => {
+    if (!liveTracking || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition((position) => {
+      const proof = fromPosition(position);
+      setLastFix(proof);
+      const now = Date.now();
+      if (now - lastSentAt.current < 20000) return;
+      lastSentAt.current = now;
+      void authenticatedFetch("/api/delivery", { method: "POST", body: JSON.stringify({ availabilityStatus: "online", ...proof, source: "gps_watch" }) })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(((await response.json()) as { error?: string }).error || "Live location update failed");
+        })
+        .catch((reason) => setError(reason instanceof Error ? reason.message : "Live location update failed"));
+    }, (reason) => {
+      setError(reason.code === reason.PERMISSION_DENIED ? "Location permission was denied. Enable it in browser settings to share your location." : "Your location could not be read.");
+      setLiveTracking(false);
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [liveTracking]);
+
+  const availability = async (value: "available" | "offline") => {
+    setError(""); setMessage(""); setLocating(true);
+    try {
+      const proof = value === "offline" ? null : await captureFreshLocation();
+      if (proof) setLastFix(proof);
+      const response = await authenticatedFetch("/api/delivery", { method: "POST", body: JSON.stringify({ availabilityStatus: value, ...(proof ?? {}), source: "browser_geolocation" }) });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "Availability update failed");
+      setMessage(value === "offline" ? "You are offline." : "You are online.");
+      await load();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Availability update failed"); }
+    finally { setLocating(false); }
+  };
+
+  const toggleLiveTracking = () => {
+    if (liveTracking) { setLiveTracking(false); return; }
+    if (!navigator.geolocation) { setError("This browser does not support live GPS tracking"); return; }
+    setError("");
+    setLiveTracking(true);
+  };
+
+  const uploadDeliveryProof = async (orderId: number, file: File) => {
+    const form = new FormData();
+    form.set("purpose", "delivery_proof");
+    form.set("orderId", String(orderId));
+    form.set("file", file);
+    const response = await authenticatedFetch("/api/documents", { method: "POST", body: form });
+    const payload = await response.json() as { document?: { id: number }; error?: string };
+    if (!response.ok || !payload.document?.id) throw new Error(payload.error || "Delivery proof upload failed");
+    setProofFiles((current) => ({ ...current, [orderId]: null }));
+    return payload.document.id;
+  };
+
+  const attachProofOnly = async (orderId: number) => {
+    const file = proofFiles[orderId];
+    if (!file) { setError("Choose a JPG, PNG, or PDF delivery proof file first"); return; }
+    setError(""); setMessage(""); setLocating(true);
+    try { await uploadDeliveryProof(orderId, file); setMessage("Delivery proof uploaded."); await load(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Delivery proof upload failed"); }
+    finally { setLocating(false); }
+  };
+
+  const viewProof = async (documentId: number, orderNumber: string) => {
+    setError(""); setLocating(true);
+    try {
+      const response = await authenticatedFetch(`/api/documents/${documentId}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Delivery proof download failed");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = `Medby-proof-${orderNumber}`; link.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Delivery proof download failed"); }
+    finally { setLocating(false); }
+  };
+
+  const advance = async (job: Assignment, status: string) => {
+    const needsCodConfirm = job.paymentMethod === "cod" && status === "delivered";
+    if (needsCodConfirm && !codConfirmations[job.orderId]) { setError(`Confirm exact COD cash collected (${money(job.totalPaise)}) before marking delivered.`); return; }
+    setError(""); setMessage(""); setLocating(true);
+    try {
+      const proof = await captureFreshLocation();
+      setLastFix(proof);
+      let proofDocumentId = job.proofDocumentId;
+      const selectedFile = proofFiles[job.orderId];
+      if (status === "delivered" && selectedFile && !proofDocumentId) proofDocumentId = await uploadDeliveryProof(job.orderId, selectedFile);
+      const response = await authenticatedFetch(`/api/orders/${job.orderId}/tracking`, {
+        method: "POST",
+        body: JSON.stringify({
+          status,
+          ...proof,
+          ...(proofDocumentId ? { proofDocumentId } : {}),
+          ...(needsCodConfirm ? { codConfirmation: { confirmedCollected: true, collectedAmountPaise: job.totalPaise } } : {}),
+          note: `Delivery agent updated order to ${status.replaceAll("_", " ")}`,
+        }),
+      });
+      const payload = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(payload.error || "Tracking update failed");
+      setMessage(`${job.orderNumber}: ${statusOf(status).label}.`);
+      setCodConfirmations((current) => ({ ...current, [job.orderId]: false }));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Tracking update failed"); }
+    finally {
+      setLocating(false);
+      // Also after a refusal: the order may have been cancelled or moved on.
+      await load();
+    }
+  };
+
+  const jobs = data?.assignments ?? [];
+  const active = jobs.filter((job) => !isCompleted(job));
+  const completed = jobs.filter(isCompleted);
+  const shown = (list === "active" ? active : completed)
+    .filter((job) => payment === "all" || (payment === "cod") === (job.paymentMethod === "cod"))
+    .filter((job) => list === "completed" || step === "all" || job.deliveryStatus === step);
+  const filtering = payment !== "all" || (list === "active" && step !== "all");
+  const online = Boolean(data && (liveTracking || data.agent.availabilityStatus !== "offline"));
+  const showList = (next: List) => { setList(next); setOpenId(null); onViewChange("deliveries"); };
+
+  const tabs = [
+    { key: "deliveries", label: "Deliveries", icon: Home, current: view === "deliveries" && list === "active", open: () => showList("active") },
+    { key: "cash", label: "Cash", icon: Banknote, current: view === "cash", open: () => onViewChange("cash") },
+    { key: "history", label: "History", icon: Clock3, current: view === "deliveries" && list === "completed", open: () => showList("completed") },
+    { key: "account", label: "Account", icon: UserRound, current: view === "account", open: () => onViewChange("account") },
+  ];
+
+  return <div className={styles.app}>
+    {view === "deliveries" && <>
+      <header className={styles.brand}><BrandLogo reversed /><p>Delivery Partner</p></header>
+      <div className={styles.sheet}>
+        {!data ? (
+          loading && !loadError ? <p className={styles.state} role="status">Loading your deliveries…</p>
+            : <div className={styles.state} role="alert">
+              <AlertTriangle size={28} />
+              <strong>We couldn&apos;t load your deliveries</strong>
+              <span>{loadError}</span>
+              <button className={styles.primary} disabled={loading} onClick={() => void load()} type="button"><RefreshCw size={18} /> {loading ? "Trying…" : "Try again"}</button>
+            </div>
+        ) : <>
+          <section className={styles.rider}>
+            <span aria-hidden="true" className={styles.avatar}>{data.profile.name.trim().charAt(0).toUpperCase() || "R"}</span>
+            <div>
+              <h1>Hi {data.profile.name.trim().split(/\s+/)[0]},</h1>
+              <p className={online ? styles.online : styles.offline}><i />{locating ? "Getting your location…" : online ? "You’re Online" : "You’re Offline"}</p>
+            </div>
+            <button aria-checked={online} aria-label="Available for deliveries" className={styles.switch} disabled={locating} onClick={() => { if (online) setLiveTracking(false); void availability(online ? "offline" : "available"); }} role="switch" type="button"><span /></button>
+          </section>
+
+          <section aria-label="Delivery summary" className={styles.summary}>
+            {([["Assigned", active.filter((job) => job.deliveryStatus === "assigned").length, Package, styles.blue],
+              ["In Progress", active.filter((job) => job.deliveryStatus === "picked_up" || job.deliveryStatus === "out_for_delivery").length, Truck, styles.amber],
+              ["Delivered", completed.length, CheckCircle2, styles.green]] as const).map(([label, value, Icon, tone]) =>
+              <div className={tone} key={label}><Icon size={22} /><strong>{value}</strong><span>{label}</span></div>)}
+          </section>
+
+          <section className={styles.location}>
+            <LocateFixed size={22} />
+            <div>
+              <h2>Current location</h2>
+              <p>{lastFix ? `GPS accurate to about ${Math.round(lastFix.accuracy)} m · ${when(lastFix.capturedAt)}` : liveTracking ? "Waiting for GPS…" : "Not being shared. Each delivery step asks for a fresh GPS position."}</p>
+            </div>
+            <button aria-pressed={liveTracking} className={styles.secondary} disabled={locating} onClick={toggleLiveTracking} type="button">{liveTracking ? "Stop sharing" : "Share live"}</button>
+          </section>
+
+          {loadError && <div className={styles.banner} role="alert"><AlertTriangle size={18} /><span>{loadError}. Showing the last list.</span><button onClick={() => void load()} type="button">Retry</button></div>}
+          {error && <p className={styles.error} role="alert">{error}</p>}
+          {message && <p className={styles.success} role="status">{message}</p>}
+
+          <div className={styles.toolbar}>
+            <div aria-label="My deliveries" className={styles.tabs} role="group">
+              <button aria-pressed={list === "active"} onClick={() => showList("active")} type="button">Active ({active.length})</button>
+              <button aria-pressed={list === "completed"} onClick={() => showList("completed")} type="button">Completed ({completed.length})</button>
+            </div>
+            <button aria-expanded={filtersOpen} aria-label={filtering ? "Filters (on)" : "Filters"} className={`${styles.icon} ${filtering ? styles.iconOn : ""}`} onClick={() => setFiltersOpen((open) => !open)} type="button"><ListFilter size={20} /></button>
+            <button aria-label="Refresh deliveries" className={styles.icon} disabled={loading} onClick={() => void load()} type="button"><RefreshCw className={loading ? styles.spin : undefined} size={20} /></button>
+          </div>
+          {filtersOpen && <div className={styles.filters}>
+            <label><span>Payment</span><select onChange={(event) => setPayment(event.target.value)} value={payment}><option value="all">All payments</option><option value="cod">COD</option><option value="prepaid">Prepaid</option></select></label>
+            {list === "active" && <label><span>Status</span><select onChange={(event) => setStep(event.target.value)} value={step}><option value="all">All statuses</option><option value="assigned">Assigned</option><option value="picked_up">Picked Up</option><option value="out_for_delivery">Out for Delivery</option></select></label>}
+          </div>}
+
+          {shown.length === 0 ? <div className={styles.state}>
+            <Package size={28} />
+            <strong>{filtering ? "No deliveries match these filters" : list === "active" ? "No active deliveries" : "No completed deliveries yet"}</strong>
+            <span>{filtering ? "" : list === "active" ? "New jobs appear here after they are assigned to you." : "Deliveries you finish appear here."}</span>
+            {filtering && <button className={styles.secondary} onClick={() => { setPayment("all"); setStep("all"); }} type="button">Clear filters</button>}
+          </div> : <ul className={styles.list}>
+            {shown.map((job) => {
+              const status = statusOf(job.deliveryStatus);
+              const next = nextRiderAction(job.deliveryStatus);
+              const needsCodConfirm = job.paymentMethod === "cod" && next === "delivered";
+              const open = openId === job.assignmentId;
+              return <li className={styles.card} key={job.assignmentId}>
+                <button aria-expanded={open} className={styles.summaryButton} onClick={() => setOpenId(open ? null : job.assignmentId)} type="button">
+                  <span className={styles.cardTop}>
+                    <strong>{job.orderNumber}</strong>
+                    <span className={job.paymentMethod === "cod" ? styles.cod : styles.prepaid}>{job.paymentMethod === "cod" ? "COD" : "Prepaid"}</span>
+                    <span className={styles.amount}>{money(job.totalPaise)}</span>
+                  </span>
+                  <span className={styles.cardStatus}>
+                    <span className={`${styles.pill} ${status.tone}`}>{status.label}</span>
+                    <time>{when(isCompleted(job) ? job.deliveredAt : job.assignedAt)}</time>
+                  </span>
+                  <span className={styles.line}><Store size={17} /><span>{job.businessName}</span></span>
+                  <span className={styles.line}><MapPin size={17} /><span>{job.deliveryAddress || "Customer details hidden after delivery"}</span></span>
+                  {open ? <ChevronDown className={styles.chevron} size={22} /> : <ChevronRight className={styles.chevron} size={22} />}
+                </button>
+                {open && <div className={styles.details}>
+                  <dl>
+                    {job.customerName ? <div><dt>Customer</dt><dd>{job.customerName}</dd></div> : null}
+                    {job.deliveryAddress ? <div><dt>Deliver to</dt><dd>{job.deliveryAddress}</dd></div> : null}
+                    <div><dt>Pick up from</dt><dd>{job.pickupAddress ? `${job.pickupLabel || job.businessName}: ${job.pickupAddress}` : `${job.businessName} (pickup point not published)`}</dd></div>
+                  </dl>
+                  {!isCompleted(job) && !job.proofDocumentId && <div className={styles.proof}>
+                    <input accept=".jpg,.jpeg,.png,.pdf" aria-label={`Delivery proof for ${job.orderNumber}`} onChange={(event) => setProofFiles((current) => ({ ...current, [job.orderId]: event.target.files?.[0] ?? null }))} type="file" />
+                    <button className={styles.secondary} disabled={locating || !proofFiles[job.orderId]} onClick={() => void attachProofOnly(job.orderId)} type="button">Upload proof</button>
+                  </div>}
+                  {job.proofDocumentId && <button className={styles.secondary} disabled={locating} onClick={() => void viewProof(job.proofDocumentId!, job.orderNumber)} type="button">Download proof</button>}
+                  {needsCodConfirm && <label className={styles.confirm}>
+                    <input checked={Boolean(codConfirmations[job.orderId])} onChange={(event) => setCodConfirmations((current) => ({ ...current, [job.orderId]: event.target.checked }))} type="checkbox" />
+                    <span>Exact COD cash collected: <strong>{money(job.totalPaise)}</strong> (no partial cash)</span>
+                  </label>}
+                  {next && <button className={styles.primary} disabled={locating || (needsCodConfirm && !codConfirmations[job.orderId])} onClick={() => void advance(job, next)} type="button">{locating ? "Getting your location…" : `Mark ${statusOf(next).label}`}</button>}
+                </div>}
+              </li>;
+            })}
+          </ul>}
+        </>}
+      </div>
+    </>}
+
+    {view === "cash" && <div className={styles.cash}><DeliveryCodCenter /></div>}
+
+    <nav aria-label="Delivery sections" className={styles.nav}>
+      {tabs.map(({ key, label, icon: Icon, current, open }) =>
+        <button aria-current={current ? "page" : undefined} key={key} onClick={open} type="button"><Icon size={23} /><span>{label}</span></button>)}
+    </nav>
+  </div>;
+}

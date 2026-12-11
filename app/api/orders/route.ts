@@ -127,7 +127,7 @@ export async function GET(request: Request) {
             clause = "1 = $1";
             ownerId = 1;
           } else if (profile.role === "delivery") {
-            clause = `o.delivery_method = 'urmed' AND EXISTS (
+            clause = `o.delivery_method = 'urmed' AND o.order_status <> 'cancelled' AND o.delivery_status <> 'cancelled' AND EXISTS (
               SELECT 1 FROM delivery_assignments assignment
               JOIN delivery_agents agent ON agent.id = assignment.agent_id
               WHERE assignment.order_id = o.id AND agent.profile_id = $1 AND assignment.status <> 'cancelled'
@@ -204,7 +204,7 @@ export async function GET(request: Request) {
         clause = "1 = ?";
         ownerId = 1;
       } else if (profile.role === "delivery") {
-        clause = `o.delivery_method = 'urmed' AND EXISTS (
+        clause = `o.delivery_method = 'urmed' AND o.order_status <> 'cancelled' AND o.delivery_status <> 'cancelled' AND EXISTS (
           SELECT 1 FROM delivery_assignments assignment
           JOIN delivery_agents agent ON agent.id = assignment.agent_id
           WHERE assignment.order_id = o.id AND agent.profile_id = ? AND assignment.status <> 'cancelled'

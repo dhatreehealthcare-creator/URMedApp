@@ -58,6 +58,7 @@ const deliveryReport = await route("admin/reports/home-delivery");
 const ledgersRoute = await route("admin/store-ledgers");
 const ledgerRoute = await route("admin/store-ledgers/[id]");
 const adminDashboard = await route("admin/dashboard");
+const { canDownloadStoredDocument } = await import("../../lib/document-access.ts");
 
 const BASE_URL = process.env.DATABASE_URL ?? "postgres://pocuser:pocpass@127.0.0.1:55432/pocdb";
 const SCRATCH = "urmed_cross_module_test";
@@ -357,6 +358,39 @@ test("customer, pharmacy, rider and administrator working on the same records, o
     assert.equal(mine.order.orderStatus, "completed");
     assert.ok(mine.order.trackingEvents.length >= 6);
     assert.deepEqual(await stockOf("PARA-1"), { q: 93, r: 0 });
+  });
+
+  await t.test("a cancelled order leaves the rider: no customer details, and the job is closed", async () => {
+    const cancelled = (await order("PARA-1", 1, { deliveryMethod: "urmed" })).order;
+    for (const status of ["confirmed", "packed", "ready_for_pickup"]) await ok(track(cancelled.id, status, "vendor"), status);
+    const agentId = await number("SELECT id AS n FROM delivery_agents WHERE profile_id = 3");
+    await ok(post(operationsRoute, "/api/admin/operations", { action: "assign_delivery", orderId: cancelled.id, agentId }, "admin"), "assign");
+    const jobs = async () => (await ok(get(riderRoute, "/api/delivery", "rider"), "rider jobs")).assignments;
+    assert.equal((await jobs()).find((job) => job.orderId === cancelled.id)?.customerName, "Bhavna Buyer", "visible while the job is live");
+    await ok(track(cancelled.id, "cancelled", "vendor", { note: "Out of stock at the counter" }), "pharmacy cancels");
+    assert.equal((await jobs()).some((job) => job.orderId === cancelled.id), false, "gone from the rider's list");
+    assert.equal((await one("SELECT status FROM delivery_assignments WHERE order_id = $1", [cancelled.id])).status, "cancelled");
+    assert.equal((await trackingRoute.GET(request(`/api/orders/${cancelled.id}/tracking`, "rider"), params(cancelled.id))).status, 404);
+
+    // An order cancelled some other way (say a refund) may leave the assignment open: no rider API serves it even then.
+    await db.execute("UPDATE delivery_assignments SET status = 'assigned' WHERE order_id = $1", [cancelled.id]);
+    assert.equal((await jobs()).some((job) => job.orderId === cancelled.id), false, "not in the rider's list");
+    const orderList = await ok(get(ordersRoute, "/api/orders", "rider"), "rider order list");
+    assert.equal(orderList.orders.some((row) => row.id === cancelled.id), false, "not in the shared order list");
+    assert.ok(orderList.orders.some((row) => row.id === delivery.id), "other assigned orders are still there");
+    assert.equal((await trackingRoute.GET(request(`/api/orders/${cancelled.id}/tracking`, "rider"), params(cancelled.id))).status, 404, "no status history");
+    const proof = Number((await one(
+      `INSERT INTO stored_documents (owner_profile_id, vendor_id, purpose, object_key, original_filename, mime_type, size_bytes, sha256, malware_status, status)
+       VALUES (3, $1, 'delivery_proof', 'delivery_proof/cancelled.pdf', 'p.pdf', 'application/pdf', 10, repeat('b', 64), 'content_validated', 'active') RETURNING id`, [vendorId])).id);
+    await db.execute("UPDATE delivery_assignments SET proof_document_id = $1 WHERE order_id = $2", [proof, cancelled.id]);
+    const download = (id) => canDownloadStoredDocument({ request: request(`/api/documents/${id}`, "rider"), profile: { id: 3, role: "delivery" }, document: { id, purpose: "delivery_proof", ownerProfileId: 3, vendorId }, database: db });
+    assert.equal(await download(proof), false, "no delivery photo");
+    await db.execute("UPDATE delivery_assignments SET proof_document_id = $1 WHERE order_id = $2", [proof, delivery.id]);
+    assert.equal(await download(proof), true, "the photo of a delivery that was not cancelled still opens");
+    await db.execute("UPDATE delivery_assignments SET proof_document_id = NULL WHERE order_id = $1", [delivery.id]);
+    await db.execute("UPDATE delivery_assignments SET status = 'cancelled' WHERE order_id = $1", [cancelled.id]);
+    // The delivered job from earlier is untouched.
+    assert.equal((await one("SELECT status FROM delivery_assignments WHERE order_id = $1", [delivery.id])).status, "delivered");
   });
 
   await t.test("J7. counter sale and return: the pharmacy report and the administrator report agree", async () => {
