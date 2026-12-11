@@ -22,3 +22,18 @@ All results below are from runs made during this audit, after the changes.
 - Signed-in vendor and customer screens were not re-measured at all widths in this pass; administrator pages were measured when each was built.
 - No load, penetration or browser-compatibility testing (Chrome only).
 - No browser test clicks through a whole journey; journeys are tested through the API.
+
+## Staging, after deployment
+
+Commit `bcf003c`, version `9a90f2ff-5a5c-4c22-895b-1c273f7e468d`.
+
+| Check | Result |
+|---|---|
+| 11 public and portal entry pages | 200 |
+| Public APIs (runtime, catalogue, stock feed) | 200 |
+| 7 protected APIs, signed out | 401 |
+| Removed API | 404 |
+| 26 pages at 1440 and 390 px | no overflow, no script errors |
+| Signed-in administrator: 12 pages | all load, no errors, no overflow (read-only) |
+| Signed-in vendor, customer and rider | **not verified on staging** (no signed-in session) |
+| Cross-module journeys on staging | **not run**: they would create orders and money records; they pass locally |
