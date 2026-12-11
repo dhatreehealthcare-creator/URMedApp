@@ -34,7 +34,8 @@ function niceStep(range: number) {
   return power * ([1, 2, 2.5, 5, 10].find((factor) => factor * power >= rough) ?? 10);
 }
 
-function SalesChart({ points }: { points: AdminDashboardData["trend"] }) {
+/** Net sales over time; also used by Sales Reports, where a point can be a week or a month. */
+export function SalesChart({ points, per = "day" }: { points: { day: string; netSalesPaise: number; title?: string }[]; per?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
@@ -70,7 +71,7 @@ function SalesChart({ points }: { points: AdminDashboardData["trend"] }) {
   const shown = hover === null ? null : points[hover];
 
   return <div className={styles.chart} ref={box}>
-    <svg aria-label={`Net sales per day from ${dayLabel(points[0]!.day)} to ${dayLabel(points.at(-1)!.day)}`} height={height} role="img" width={width}
+    <svg aria-label={`Net sales per ${per} from ${dayLabel(points[0]!.day)} to ${dayLabel(points.at(-1)!.day)}`} height={height} role="img" width={width}
       onPointerLeave={() => setHover(null)}
       onPointerMove={(event) => {
         const position = event.clientX - event.currentTarget.getBoundingClientRect().left;
@@ -87,8 +88,8 @@ function SalesChart({ points }: { points: AdminDashboardData["trend"] }) {
         {labelled(index) && <text className={styles.tick} textAnchor={index === points.length - 1 && points.length > 1 ? "end" : "middle"} x={x(index)} y={height - 8}>{dayLabel(point.day)}</text>}
       </g>)}
     </svg>
-    {shown && <div className={styles.tooltip} style={{ left: Math.min(width - 130, Math.max(0, x(hover!) - 65)), top: Math.max(0, y(shown.netSalesPaise) - 54) }}><small>{dayLabel(shown.day, true)}</small><strong>{rupees(shown.netSalesPaise)}</strong></div>}
-    <table className={styles.srOnly}><caption>Net sales per day</caption><tbody>{points.map((point) => <tr key={point.day}><th scope="row">{dayLabel(point.day, true)}</th><td>{rupees(point.netSalesPaise)}</td></tr>)}</tbody></table>
+    {shown && <div className={styles.tooltip} style={{ left: Math.min(width - 130, Math.max(0, x(hover!) - 65)), top: Math.max(0, y(shown.netSalesPaise) - 54) }}><small>{shown.title ?? dayLabel(shown.day, true)}</small><strong>{rupees(shown.netSalesPaise)}</strong></div>}
+    <table className={styles.srOnly}><caption>Net sales per {per}</caption><tbody>{points.map((point) => <tr key={point.day}><th scope="row">{point.title ?? dayLabel(point.day, true)}</th><td>{rupees(point.netSalesPaise)}</td></tr>)}</tbody></table>
   </div>;
 }
 

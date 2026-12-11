@@ -186,3 +186,34 @@ Store, manufacturer, search (medicine, manufacturer or store name) and status co
 ## Export
 
 CSV of the current view with the current filters, **all** matching rows. Above 10,000 rows it refuses and asks for narrower filters. Columns are unchanged from before; batch-level lines are not exported.
+
+# Page 07 Sales Reports
+
+API: the existing `GET /api/admin/reports/sales`, extended (`combine=1`, `details=1`, `interval=day|week|month`). Administrators only. Read-only; no schema change. The calculation is unchanged and is the same one the dashboard and the pharmacy Sales Reports use.
+
+## What counts
+
+| Item | Rule |
+|---|---|
+| Online sale | order status completed, with a tax invoice; dated by the invoice |
+| Counter sale | counter sale with a completed event and a tax invoice; dated by that event |
+| Excluded | cancelled, pending or uninvoiced orders; unfinished counter sales |
+| Returns | completed post-delivery returns of those sales, subtracted on the return date. Pending returns and pre-delivery cancellations are not subtracted |
+| Refunds | counted only through a completed return; a payment refund alone does not change sales |
+| Payment status | not a filter: a completed, invoiced sale counts, including credit sales |
+| Amount | item line totals after discount, including GST; delivery fees excluded |
+| Gross / Net | gross is before returns; net is gross less returns |
+| Duplicates | the database allows one invoice per sale and one completed event per counter sale |
+| Day | Indian Standard Time |
+
+## Cards
+
+Net Sales; Sales Transactions (online orders + counter sales; a return is not a sale); Units Sold (returned units shown separately); Stores with at least one sale in the period.
+
+## Views and chart
+
+Date-wise lists days that had a sale or a return, so a day can be negative. Medicine-wise lists the same lines by product. The chart adds the same figures per day, Monday–Sunday week or calendar month, including empty ones, and its total equals the table's. With a medicine search, every figure covers only the matching lines.
+
+## Export
+
+CSV of the current view and filters, **all** rows, amounts in paise, channel column "all" (or the chosen channel). Above 10,000 rows it refuses and asks for narrower filters. Date ranges are limited to 366 days.

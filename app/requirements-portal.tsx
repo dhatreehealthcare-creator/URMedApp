@@ -42,6 +42,7 @@ import { AdminRegistrationList, type RegistrationRole } from "./admin-registrati
 import { AdminProductCategories } from "./admin-product-categories";
 import { AdminStoreLedgers } from "./admin-store-ledgers";
 import { AdminStockReports } from "./admin-stock-reports";
+import { AdminSalesReports } from "./admin-sales-reports";
 import { AdminRegisteredStores } from "./admin-registered-stores";
 import { AdminOperationalReports } from "./admin-operational-reports";
 import { RefillCenter } from "./refill-center";
@@ -190,10 +191,10 @@ type RegistrationSection = "registrations" | "vendor_registrations" | "customer_
 const isRegistrationSection = (section: AdminSection): section is RegistrationSection =>
   section === "registrations" || section === "vendor_registrations" || section === "customer_registrations";
 
-const adminTitles: Record<Exclude<AdminSection, "overview" | "categories" | "stores" | "accounts" | "stock_reports" | RegistrationSection>, string> = {
+const adminTitles: Record<Exclude<AdminSection, "overview" | "categories" | "stores" | "accounts" | "stock_reports" | "sales_reports" | RegistrationSection>, string> = {
   vendor_approvals: "Vendor approvals", products: "Product master & approvals",
   expense_entry: "Expense entry", cod_custody: "COD custody & remittance", razorpay_settlements: "Razorpay settlements & MDR",
-  sales_reports: "Operational reports: sales", expense_reports: "Operational reports: expenses",
+  expense_reports: "Operational reports: expenses",
   delivery: "Home delivery", settings: "System & email", architecture: "Database & archive",
 };
 
@@ -204,7 +205,6 @@ function AdminPortal({ view }: { view: Omit<AdminView, "visit"> }) {
   if (section === "expense_entry") return <AdminOperationsCenter mode="accounts" />;
   if (section === "cod_custody") return <AdminCodCustodyCenter />;
   if (section === "razorpay_settlements") return <AdminRazorpaySettlementCenter />;
-  if (section === "sales_reports") return <AdminOperationalReports initialReport="sales" />;
   if (section === "expense_reports") return <AdminOperationalReports initialReport="expenses" />;
   if (section === "delivery") return <div className="portal-stack"><AdminOperationsCenter mode="delivery" /><AdminOperationalReports initialQuery={query} initialReport="home-delivery" /></div>;
   if (section === "settings") return <AdminOperationsCenter mode="system" />;
@@ -233,6 +233,8 @@ function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; o
         ? <AdminRegisteredStores initialQuery={view.query} key={view.visit} onHome={() => open("overview")} />
       : view.section === "stock_reports"
         ? <AdminStockReports initialStatus={view.filter} key={view.visit} onHome={() => open("overview")} />
+      : view.section === "sales_reports"
+        ? <AdminSalesReports key={view.visit} onHome={() => open("overview")} />
       : view.section === "accounts"
         ? <AdminStoreLedgers key={view.visit} onHome={() => open("overview")} />
       : view.section === "categories"

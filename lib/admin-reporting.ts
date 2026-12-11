@@ -25,6 +25,7 @@ const reportFields = [
   "originLongitude", "destinationLatitude", "destinationLongitude",
   "manufacturerKey", "nearBatchCount", "lowMedicineCount", "nearMedicineCount", "outMedicineCount", "expiredMedicineCount",
   "expiryDate", "reorderLevel", "category", "batchNumber",
+  "onlineTransactions", "offlineTransactions", "onlineNetPaise", "offlineNetPaise",
 ];
 const reportFieldNames = new Map(reportFields.map((field) => [field.toLowerCase(), field]));
 const numericReportFields = new Set([
@@ -35,7 +36,8 @@ const numericReportFields = new Set([
   "netSalesPaise", "grossTaxablePaise", "gstCollectedPaise", "returnedTaxablePaise",
   "gstReversedPaise", "netTaxableSalesPaise", "netGstPaise", "total", "expenseId", "entryCount",
   "amountPaise", "orderId", "vendorId", "deliveryFeePaise", "orderTotalPaise", "nearBatchCount", "lowMedicineCount",
-  "nearMedicineCount", "outMedicineCount", "expiredMedicineCount", "reorderLevel",
+  "nearMedicineCount", "outMedicineCount", "expiredMedicineCount", "reorderLevel", "onlineTransactions", "offlineTransactions",
+  "onlineNetPaise", "offlineNetPaise", "storeCount",
 ]);
 
 function pgReportSql(sql: string) {
@@ -139,7 +141,8 @@ function like(value: string) {
 
 function formatCsvCell(value: unknown) {
   const raw = String(value ?? "");
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  // Text that a spreadsheet would run as a formula is quoted off. A real number, even a negative one, is left alone.
+  const safe = typeof value !== "number" && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
@@ -362,15 +365,50 @@ type SalesRow = {
   netTaxableSalesPaise: number; netGstPaise: number;
 };
 
-export async function loadAdminSalesReport(database: ReportDatabase, url: URL) {
+/** The most rows one CSV file holds. A larger report is refused rather than cut short. */
+export const SALES_EXPORT_LIMIT = 10_000;
+
+export type SalesTrendPoint = { from: string; to: string; netSalesPaise: number; transactions: number; soldQuantity: number };
+
+/** Adds daily totals into days, Monday-to-Sunday weeks or calendar months, including empty ones. */
+export function salesTrend(days: { activityDate: string; netSalesPaise: number; transactions: number; soldQuantity: number }[], dateFrom: string, dateTo: string, interval: "day" | "week" | "month"): SalesTrendPoint[] {
+  const byDay = new Map(days.map((row) => [String(row.activityDate).slice(0, 10), row]));
+  const points: SalesTrendPoint[] = [];
+  let key = "";
+  for (let time = Date.parse(`${dateFrom}T00:00:00Z`); time <= Date.parse(`${dateTo}T00:00:00Z`); time += 86_400_000) {
+    const date = new Date(time);
+    const day = date.toISOString().slice(0, 10);
+    const bucket = interval === "day" ? day
+      : interval === "month" ? day.slice(0, 7)
+        : new Date(time - ((date.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
+    if (bucket !== key) {
+      key = bucket;
+      points.push({ from: day, to: day, netSalesPaise: 0, transactions: 0, soldQuantity: 0 });
+    }
+    const point = points.at(-1)!;
+    const row = byDay.get(day);
+    point.to = day;
+    point.netSalesPaise += Number(row?.netSalesPaise ?? 0);
+    point.transactions += Number(row?.transactions ?? 0);
+    point.soldQuantity += Number(row?.soldQuantity ?? 0);
+  }
+  return points;
+}
+
+export async function loadAdminSalesReport(database: ReportDatabase, url: URL, options: { exportAll?: boolean } = {}) {
   const pg = isPostgres(database);
   const activityDate = (column: string) => pg
     ? `(${column} AT TIME ZONE 'Asia/Kolkata')::date`
     : `date(datetime(${column}, '+330 minutes'))`;
   const parameters = url.searchParams;
   const dates = parseReportDateRange(parameters);
-  const { page, pageSize } = pagination(parameters);
+  const requested = pagination(parameters);
+  const page = options.exportAll ? 1 : requested.page;
+  const pageSize = options.exportAll ? SALES_EXPORT_LIMIT : requested.pageSize;
   const groupBy = choice(parameters.get("groupBy"), ["date", "medicine"] as const, "date");
+  // One row per date or medicine, instead of one per channel.
+  const combined = parameters.get("combine") === "1";
+  const interval = choice(parameters.get("interval"), ["day", "week", "month"] as const, "day");
   const channel = choice(parameters.get("channel"), ["all", "online", "offline"] as const, "all");
   const sort = choice(parameters.get("sort"), ["date", "medicine", "gross", "returns", "net", "quantity"] as const, groupBy === "date" ? "date" : "medicine");
   const direction = choice(parameters.get("direction"), ["asc", "desc"] as const, sort === "date" ? "desc" : "asc");
@@ -382,7 +420,11 @@ export async function loadAdminSalesReport(database: ReportDatabase, url: URL) {
   const selectedProduct = groupBy === "medicine" ? "productId" : "NULL";
   const selectedMedicine = groupBy === "medicine" ? "medicineName" : "''";
   const selectedManufacturer = groupBy === "medicine" ? "manufacturerName" : "''";
-  const groupedBy = groupBy === "date" ? "activityDate, channel" : "productId, medicineName, manufacturerName, channel";
+  const groupedColumns = groupBy === "date" ? "activityDate" : "productId, medicineName, manufacturerName";
+  const groupedBy = combined ? groupedColumns : `${groupedColumns}, channel`;
+  const rowKey = combined ? `CAST(${groupKey} AS TEXT)` : `${groupKey}||':'||channel`;
+  // `channel` is one of three checked words, so it is safe to place in the SQL.
+  const rowChannel = combined ? `'${channel}' AS channel` : "channel";
   const sortExpression: Record<typeof sort, string> = {
     date: "activityDate",
     medicine: "lower(medicineName)",
@@ -445,7 +487,7 @@ export async function loadAdminSalesReport(database: ReportDatabase, url: URL) {
       AND (? IS NULL OR vendorId=?) AND (?='' OR lower(medicineName) LIKE ? ESCAPE '\\'
         OR lower(manufacturerName) LIKE ? ESCAPE '\\')
   ), grouped AS (
-    SELECT ${groupKey}||':'||channel AS groupKey,${selectedDate} AS activityDate,channel,
+    SELECT ${rowKey} AS groupKey,${selectedDate} AS activityDate,${rowChannel},
       ${selectedProduct} AS productId,${selectedMedicine} AS medicineName,${selectedManufacturer} AS manufacturerName,
       COUNT(DISTINCT NULLIF(saleKey,'')) AS transactions,COUNT(DISTINCT NULLIF(returnKey,'')) AS returnTransactions,
       SUM(soldQuantity) AS soldQuantity,SUM(returnedQuantity) AS returnedQuantity,
@@ -480,7 +522,10 @@ export async function loadAdminSalesReport(database: ReportDatabase, url: URL) {
       COALESCE(SUM(gstCollectedPaise),0)-COALESCE(SUM(gstReversedPaise),0) AS netGstPaise FROM filtered`, binds),
   ]);
   const total = Number(summary?.total ?? 0);
-  return {
+  if (options.exportAll && total > SALES_EXPORT_LIMIT) {
+    throw new AdminReportError(`This report has ${total} rows; one file holds ${SALES_EXPORT_LIMIT}. Narrow the dates or filters and export again.`, 422);
+  }
+  const result = {
     report: "sales" as const, groupBy, dates, rows: rowsResult,
     summary: summary ?? {
       total: 0, transactions: 0, returnTransactions: 0, soldQuantity: 0, returnedQuantity: 0,
@@ -489,6 +534,29 @@ export async function loadAdminSalesReport(database: ReportDatabase, url: URL) {
       netTaxableSalesPaise: 0, netGstPaise: 0,
     },
     pagination: pageMeta(page, pageSize, total), recognition: "completed_sales_and_completed_returns" as const,
+  };
+  // What the report screen needs on top of the figures: the channel split, the trend and the store choices.
+  if (parameters.get("details") !== "1") return result;
+
+  const [split, daily, stores] = await Promise.all([
+    reportFirst<{ onlineTransactions: number; offlineTransactions: number; onlineNetPaise: number; offlineNetPaise: number; storeCount: number }>(database, `${common} SELECT
+      COUNT(DISTINCT CASE WHEN channel='online' THEN NULLIF(saleKey,'') END) AS onlineTransactions,
+      COUNT(DISTINCT CASE WHEN channel='offline' THEN NULLIF(saleKey,'') END) AS offlineTransactions,
+      COALESCE(SUM(CASE WHEN channel='online' THEN grossSalesPaise-returnedPaise ELSE 0 END),0) AS onlineNetPaise,
+      COALESCE(SUM(CASE WHEN channel='offline' THEN grossSalesPaise-returnedPaise ELSE 0 END),0) AS offlineNetPaise,
+      COUNT(DISTINCT CASE WHEN saleKey<>'' THEN vendorId END) AS storeCount FROM filtered`, binds),
+    reportAll<{ activityDate: string; netSalesPaise: number; transactions: number; soldQuantity: number }>(database, `${common}
+      SELECT activityDate, SUM(grossSalesPaise)-SUM(returnedPaise) AS netSalesPaise,
+        COUNT(DISTINCT NULLIF(saleKey,'')) AS transactions, SUM(soldQuantity) AS soldQuantity
+      FROM filtered GROUP BY activityDate`, binds),
+    reportAll<{ vendorId: number; businessName: string }>(database, "SELECT id AS vendorId, business_name AS businessName FROM vendors ORDER BY lower(business_name), id LIMIT 1000", []),
+  ]);
+  return {
+    ...result,
+    channels: split ?? { onlineTransactions: 0, offlineTransactions: 0, onlineNetPaise: 0, offlineNetPaise: 0, storeCount: 0 },
+    interval,
+    trend: salesTrend(daily, dates.dateFrom, dates.dateTo, interval),
+    stores: stores.map((row) => ({ id: Number(row.vendorId), name: row.businessName })),
   };
 }
 

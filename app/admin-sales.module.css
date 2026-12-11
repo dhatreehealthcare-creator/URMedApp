@@ -1,0 +1,58 @@
+/* Sales reports. Breadcrumb, tabs, cards, filter fields and pager come from the registrations styles. */
+.cards > article { gap: 12px; padding: 16px 12px; }
+.cards > article > div { min-width: 0; }
+.cards strong { font-size: clamp(17px, 1.55vw, 23px); overflow-wrap: anywhere; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)) minmax(170px, 1.5fr) auto auto; gap: 10px; }
+.export { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid #087F5B; border-radius: 11px; background: #087F5B; color: #fff; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.export:disabled { opacity: .55; cursor: default; }
+.note { margin: -6px 2px 0; color: #243B53; font-size: 13px; }
+.failed { margin: -6px 2px 0; color: #B4232A; font-size: 13px; font-weight: 600; }
+
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.stacked { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.card { min-width: 0; padding: 14px; border: 1px solid #E3EDE9; border-radius: 16px; background: #fff; box-shadow: 0 6px 22px rgba(16, 42, 67, .05); }
+.cardHead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.cardHead h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 800; }
+.cardHead h2 svg { color: #087F5B; }
+.intervals { display: flex; border: 1px solid #E3EDE9; border-radius: 10px; overflow: hidden; }
+.intervals button { min-height: 36px; padding: 0 16px; border: 0; background: #fff; color: #243B53; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.intervals button[aria-pressed="true"] { border-radius: 9px; background: #087F5B; color: #fff; }
+.hint { margin: 8px 2px 0; color: #52667A; font-size: 12px; }
+.list { container-type: inline-size; }
+
+.table { width: 100%; border-collapse: collapse; }
+.table th { padding: 11px 7px; background: #F4F8F7; color: #243B53; font-size: 12px; font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
+.table td { padding: 10px 7px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: 13px; vertical-align: middle; overflow-wrap: anywhere; }
+.table .number { text-align: right; }
+.table td.number { white-space: nowrap; }
+.table td small { display: block; color: #8A5A06; font-size: 11px; }
+
+/* Narrow tables show each row as a block. */
+@container (max-width: 540px) {
+  .table thead { display: none; }
+  .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
+  .table tr { padding: 10px 4px; border-bottom: 1px solid #E3EDE9; }
+  .table td { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 4px 0; border: 0; text-align: right; }
+  .table td::before { content: attr(data-label); flex-shrink: 0; color: #52667A; font-size: 12px; text-align: left; }
+  .table td:first-child { justify-content: flex-start; text-align: left; }
+  .table td:first-child::before { display: none; }
+}
+@media (max-width: 1439px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .search { grid-column: span 2; }
+}
+@media (max-width: 1359px) {
+  .cards > article { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 1099px) and (min-width: 681px) {
+  .cards > article { flex-direction: row; align-items: center; }
+}
+@media (max-width: 680px) {
+  .card { padding: 10px; }
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .search { grid-column: 1 / -1; }
+  .filters > button { grid-column: auto; }
+  .intervals { width: 100%; }
+  .intervals button { flex: 1; padding: 0 6px; }
+}

@@ -7,8 +7,9 @@
 | 03 | Product Categories | Implemented 11 December 2026; approved |
 | 04 | Registered Stores | Implemented 11 December 2026; approved |
 | 05 | Store Ledgers | Implemented 11 December 2026; approved |
-| 06 | Stock Reports | Implemented 11 December 2026; awaiting owner review |
-| 07 onwards | Sales Reports, Expenses and others | Not started. They keep their earlier design inside the new frame. |
+| 06 | Stock Reports | Implemented 11 December 2026; approved |
+| 07 | Sales Reports | Implemented 11 December 2026; awaiting owner review |
+| 08 onwards | Expenses, Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -39,7 +40,8 @@
 | Expense entry | Store Ledgers → Expense entry |
 | COD custody, Razorpay settlements | Store Ledgers |
 | Stock report | Stock Reports |
-| Sales and expense reports | Sales Reports, Expenses |
+| Sales report | Sales Reports |
+| Expense report | Expenses |
 | Delivery dispatch, delivery report | Home Delivery |
 | Compliance readiness, reminders, email outbox | Settings → System & email |
 | Database status, recovered-data archive | Settings → Database & archive |
@@ -104,3 +106,14 @@
 | Manufacturer table | Not drawn in the mockup | medicines, stores, available and total units, low / near expiry / out of stock |
 | Distribution chart | Matches | share of available units: top four and "Others" |
 | Pagination | Matches | 25 per page |
+
+## Page 07 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, Date-wise / Medicine-wise | Matches | |
+| Four cards | Matches | "Net Sales" (not "Total Sales") and "Sales Transactions" (not "Total Orders", since counter sales are not orders) |
+| Date range, Store, search, Reset, Export | Matches | the range is two date fields; plus a Channel filter (online / counter) |
+| Sales trend, Daily / Weekly / Monthly | Matches | |
+| Date-wise table | Matches | adds a Returns column; 10 rows per page |
+| Medicine-wise table | Not drawn in the mockup | manufacturer, sales, units, gross, returns, net |

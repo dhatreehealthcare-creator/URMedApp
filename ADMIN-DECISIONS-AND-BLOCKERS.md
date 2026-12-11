@@ -64,3 +64,10 @@
 | D19 | Is a stock position "as of" a past date needed? | Not offered: only current stock is stored. It would need stock to be rebuilt from the stock ledger |
 | D20 | Should low stock be judged per medicine (total across batches) rather than per batch? | Per batch, as the pharmacy screens do |
 | N2 | The dashboard "Low Stock Alerts" count no longer includes empty batches, so it can be lower than before | Intended: it now matches pharmacy screens; empty stock shows as Out of Stock |
+
+## Page 07
+
+| # | Question | Current behaviour |
+|---|---|---|
+| D21 | Should delivery fees count as sales? | No, in both the admin and pharmacy reports |
+| D22 | Should a payment refund without a goods return reduce sales? | No; only completed returns do |

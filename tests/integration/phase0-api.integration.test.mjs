@@ -1911,6 +1911,21 @@ export async function runPhase0IntegrationSuite() {
     const wholeExport = await expectStatus(api("/api/admin/reports/stock?format=csv&pageSize=5", { token: context.tokens.admin }), 200, "complete stock export");
     assert.equal(wholeExport.text.split(/\r\n/).length - 1, byMedicine.payload.pagination.total);
 
+    // Sales report on D1: dates, medicines and the trend are the same sales, and the export is complete.
+    const range = `dateFrom=${dateFrom}&dateTo=${dateTo}&combine=1`;
+    const byDate = await expectStatus(api(`/api/admin/reports/sales?${range}&groupBy=date&details=1&pageSize=100`, { token: context.tokens.admin }), 200, "sales by date");
+    const byProduct = await expectStatus(api(`/api/admin/reports/sales?${range}&groupBy=medicine&details=1&pageSize=100`, { token: context.tokens.admin }), 200, "sales by medicine");
+    assert.equal(byDate.payload.summary.netSalesPaise, byProduct.payload.summary.netSalesPaise);
+    assert.equal(byDate.payload.rows.reduce((sum, row) => sum + row.netSalesPaise, 0), byDate.payload.summary.netSalesPaise);
+    assert.ok(byDate.payload.summary.transactions > 0);
+    assert.equal(byDate.payload.channels.onlineTransactions + byDate.payload.channels.offlineTransactions, byDate.payload.summary.transactions);
+    for (const interval of ["day", "week", "month"]) {
+      const trend = await expectStatus(api(`/api/admin/reports/sales?${range}&details=1&interval=${interval}`, { token: context.tokens.admin }), 200, `sales trend ${interval}`);
+      assert.equal(trend.payload.trend.reduce((sum, point) => sum + point.netSalesPaise, 0), trend.payload.summary.netSalesPaise);
+    }
+    const salesExport = await expectStatus(api(`/api/admin/reports/sales?${range}&groupBy=medicine&format=csv&pageSize=5`, { token: context.tokens.admin }), 200, "complete sales export");
+    assert.equal(salesExport.text.split(/\r\n/).length - 1, byProduct.payload.pagination.total);
+
     // Product categories on D1: add, refuse a duplicate, deactivate, and check what a pharmacy can then pick.
     const categories = await expectStatus(api("/api/admin/product-categories", { token: context.tokens.admin }), 200, "product categories");
     assert.ok(categories.payload.categories.some((row) => row.name === "Tablet"));
