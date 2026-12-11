@@ -6,10 +6,10 @@
 .card button { font-family: inherit; cursor: pointer; }
 .card button:disabled { cursor: default; opacity: .5; }
 .views { display: flex; gap: 10px; margin-bottom: 14px; }
-.views button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 22px; border: 1px solid #E3EDE9; border-radius: 12px; background: #fff; color: #102A43; font-size: 14px; font-weight: 700; }
+.views button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 22px; border: 1px solid #E3EDE9; border-radius: 12px; background: #fff; color: #102A43; font-size: var(--fs-body-sm); font-weight: 700; }
 .views button[aria-pressed="true"] { border-color: #087F5B; background: #087F5B; color: #fff; }
 .filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(130px, 1fr)) auto auto; gap: 10px; margin-bottom: 14px; }
-.more { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 1px solid #DCE7E3; border-radius: 11px; background: #fff; color: #102A43; font-size: 13.5px; font-weight: 600; }
+.more { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 1px solid #DCE7E3; border-radius: 11px; background: #fff; color: #102A43; font-size: var(--fs-body-sm); font-weight: 600; }
 .extra { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 
 .split { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(260px, 1fr); gap: 14px; align-items: start; }
@@ -17,18 +17,18 @@
 .side { position: sticky; top: 82px; min-width: 0; }
 
 .table { width: 100%; border-collapse: collapse; }
-.table th { padding: 12px 8px; background: #F4F8F7; color: #243B53; font-size: 12.5px; font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
-.table td { padding: 10px 8px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: 13px; vertical-align: middle; overflow-wrap: anywhere; }
-.table td small { display: block; margin-top: 3px; color: #52667A; font-size: 11.5px; }
+.table th { padding: 12px 8px; background: #F4F8F7; color: #243B53; font-size: var(--fs-small); font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
+.table td { padding: 10px 8px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: var(--fs-small); vertical-align: middle; overflow-wrap: anywhere; }
+.table td small { display: block; margin-top: 3px; color: #52667A; font-size: var(--fs-caption); }
 .table td small.warn { color: #8A5A06; font-weight: 600; }
 .table tbody tr.selected { background: #F4FAF8; box-shadow: inset 4px 0 0 #087F5B; }
 .name { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: #102A43; text-align: left; }
 .card .name:disabled { opacity: 1; }
-.name strong { font-size: 13.5px; }
+.name strong { font-size: var(--fs-body-sm); }
 .storeIcon { flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #E8F5EF; color: #087F5B; }
 .line { display: inline-flex; align-items: center; gap: 6px; }
 .line svg { flex-shrink: 0; color: #087F5B; }
-.note { margin: 10px 4px 0; color: #52667A; font-size: 12.5px; }
+.note { margin: 10px 4px 0; color: #52667A; font-size: var(--fs-small); }
 
 .map { position: relative; isolation: isolate; z-index: 0; height: 440px; overflow: hidden; border: 1px solid #DCE7E3; border-radius: 14px; background: #EEF5F2; }
 .mapTall { height: min(620px, 70vh); min-height: 380px; }
@@ -41,15 +41,15 @@
 .map .popup { position: absolute; z-index: 1100; display: flex; align-items: center; gap: 10px; width: 228px; margin-left: -114px; transform: translateY(calc(-100% - 46px)); padding: 10px; border: 1px solid #DCE7E3; border-radius: 12px; background: #fff; color: #102A43; text-align: left; box-shadow: 0 12px 28px rgba(16, 42, 67, .2); }
 .map .popupBelow { transform: translateY(6px); }
 .popup > span:nth-child(2) { display: grid; gap: 3px; flex: 1; min-width: 0; }
-.popup strong { font-size: 13px; overflow-wrap: anywhere; }
-.popup small { color: #52667A; font-size: 11px; }
-.popup em { justify-self: start; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 700; }
+.popup strong { font-size: var(--fs-small); overflow-wrap: anywhere; }
+.popup small { color: #52667A; font-size: var(--fs-caption); }
+.popup em { justify-self: start; padding: 2px 9px; border-radius: 999px; font-size: var(--fs-caption); font-style: normal; font-weight: 700; }
 .activeTag { background: #E3F5EA; color: #0F7A3D; }
 .inactiveTag { background: #FCE4E5; color: #B4232A; }
 .popupIcon { flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #E8F5EF; color: #087F5B; }
 .zoom { position: absolute; z-index: 1000; top: 10px; right: 10px; display: grid; gap: 5px; }
 .zoom button { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #DCE7E3; border-radius: 9px; background: #fff; color: #102A43; }
-.mapEmpty, .tileError { position: absolute; z-index: 900; left: 12px; right: 12px; bottom: 30px; margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff; color: #243B53; font-size: 13px; text-align: center; box-shadow: 0 4px 14px rgba(16, 42, 67, .14); }
+.mapEmpty, .tileError { position: absolute; z-index: 900; left: 12px; right: 12px; bottom: 30px; margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff; color: #243B53; font-size: var(--fs-small); text-align: center; box-shadow: 0 4px 14px rgba(16, 42, 67, .14); }
 
 /* A narrow list shows each store as a block. */
 @container (max-width: 600px) {
@@ -57,7 +57,7 @@
   .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
   .table tr { padding: 10px 4px; border-bottom: 1px solid #E3EDE9; }
   .table td { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; border: 0; text-align: right; }
-  .table td::before { content: attr(data-label); margin-right: auto; color: #52667A; font-size: 12px; }
+  .table td::before { content: attr(data-label); margin-right: auto; color: #52667A; font-size: var(--fs-caption); }
   .table td[data-label="Store"] { justify-content: flex-start; text-align: left; }
   .table td[data-label="Store"]::before { display: none; }
   .table td small { width: 100%; margin: 0; }

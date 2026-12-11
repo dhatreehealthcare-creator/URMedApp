@@ -4670,7 +4670,13 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: rider.id, active: false } }), 409, "a rider with a delivery in progress cannot be paused");
 
     // An order not yet picked up can be moved to another rider, or taken back.
-    await expectStatus(api("/api/delivery", { token: context.tokens.deliveryTwo, json: { availabilityStatus: "available", ...nextGpsProof() } }), 200, "second rider goes online");
+    // The second rider may have reported a position less than 15 seconds ago on a fast run; wait out the limit instead of failing.
+    let secondOnline = await api("/api/delivery", { token: context.tokens.deliveryTwo, json: { availabilityStatus: "available", ...nextGpsProof() } });
+    if (secondOnline.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, (Number(secondOnline.response.headers.get("retry-after")) || 15) * 1000 + 500));
+      secondOnline = await api("/api/delivery", { token: context.tokens.deliveryTwo, json: { availabilityStatus: "available", ...nextGpsProof() } });
+    }
+    await expectStatus(Promise.resolve(secondOnline), 200, "second rider goes online");
     const riderTwo = (await expectStatus(api("/api/admin/operations", { token: context.tokens.admin }), 200, "load both riders")).payload.deliveryAgents.find((a) => a.id !== rider.id && ["available", "online"].includes(a.availabilityStatus));
     assert.ok(riderTwo?.id, "a second rider is online");
     const waiting = (await expectStatus(api("/api/orders", { token: context.tokens.customer, json: { items: [{ inventoryId: codBatch.id, quantity: 1 }], paymentMethod: "cod", deliveryMethod: "urmed", placeOfSupplyStateCode: "36", customerAddressId: context.customerAddressId } }), 201, "create the order that will be moved")).payload.order.id;

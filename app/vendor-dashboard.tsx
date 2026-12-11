@@ -137,10 +137,10 @@ export function VendorDashboard({ onNavigate, onSummary, businessName }: { onNav
               <BarChart data={data.dailyTrend} margin={{ top: 24, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="#e7efec" vertical={false} />
                 <XAxis axisLine={false} dataKey="day" fontSize={12} tickLine={false} />
-                <YAxis axisLine={false} fontSize={11} tickFormatter={(value: number) => inrShort(value)} tickLine={false} width={52} />
+                <YAxis axisLine={false} fontSize={12} tickFormatter={(value: number) => inrShort(value)} tickLine={false} width={52} />
                 <Bar dataKey="revenuePaise" radius={[6, 6, 0, 0]}>
                   {data.dailyTrend.map((_, index) => <Cell fill={index === data.dailyTrend.length - 1 ? "#087F5B" : "#9ADBBE"} key={index} />)}
-                  {data.dailyTrend.length <= 14 && <LabelList dataKey="revenuePaise" fill="#102A43" fontSize={11} formatter={(value) => inrShort(Number(value))} position="top" />}
+                  {data.dailyTrend.length <= 14 && <LabelList dataKey="revenuePaise" fill="#102A43" fontSize={12} formatter={(value) => inrShort(Number(value))} position="top" />}
                 </Bar>
               </BarChart>
             </ResponsiveContainer></div>

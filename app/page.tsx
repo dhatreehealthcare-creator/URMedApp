@@ -486,7 +486,7 @@ export default function Home() {
                   }}
                   onFocus={() => setShowSuggestions(true)}
                   onKeyDown={(event) => { if (event.key === "Enter") selectMedicineSearch(query); }}
-                  placeholder="Search for medicines, brands, or health products..."
+                  placeholder="Search medicines, brands, salts"
                   role="combobox"
                   value={query}
                 />

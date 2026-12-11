@@ -8,7 +8,7 @@
 .purpose { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .purpose svg { flex-shrink: 0; box-sizing: content-box; padding: 6px; border-radius: 9px; background: #E8F5EF; color: #087F5B; }
 .purpose span { min-width: 0; }
-.purpose small { display: block; color: #52667A; font-size: 11px; }
+.purpose small { display: block; color: #52667A; font-size: var(--fs-caption); }
 .layout table td { overflow-wrap: break-word; }
 td.date { white-space: nowrap; }
 
@@ -16,9 +16,9 @@ td.date { white-space: nowrap; }
 .dialog::backdrop { background: rgba(16, 42, 67, .45); }
 .dialog form { display: grid; gap: 10px; padding: 18px; }
 .dialog header { display: flex; align-items: center; justify-content: space-between; }
-.dialog h2 { margin: 0; font-size: 19px; font-weight: 800; }
+.dialog h2 { margin: 0; font-size: var(--fs-h4); font-weight: 800; }
 .dialog header button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #DCE7E3; border-radius: 10px; background: #fff; color: #243B53; cursor: pointer; }
-.dialog p { margin: 0; color: #52667A; font-size: 12.5px; }
+.dialog p { margin: 0; color: #52667A; font-size: var(--fs-small); }
 .dialog p[role="alert"] { color: #B4232A; }
 .dialog footer { display: flex; justify-content: flex-end; gap: 10px; margin: 0; padding: 0; background: transparent; }
 
@@ -28,7 +28,7 @@ td.date { white-space: nowrap; }
 }
 @media (max-width: 680px) {
   .views.views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .views.views > button { grid-column: auto; gap: 5px; padding: 0 4px; font-size: 13px; }
+  .views.views > button { grid-column: auto; gap: 5px; padding: 0 4px; font-size: var(--fs-small); }
   .views.views > button svg { display: none; }
   .title > button { width: 100%; }
 }

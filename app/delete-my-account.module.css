@@ -1,12 +1,12 @@
 .panel { padding: 20px; }
-.panel h2 { margin: 0 0 8px; font-size: 17px; color: #102A43; }
-.panel p { margin: 0 0 12px; max-width: 620px; font-size: 14px; line-height: 1.55; color: #486581; }
+.panel h2 { margin: 0 0 8px; font-size: var(--fs-lead); color: #102A43; }
+.panel p { margin: 0 0 12px; max-width: 620px; font-size: var(--fs-body-sm); line-height: 1.55; color: #486581; }
 .panel a { color: #087F5B; text-decoration: underline; }
-.panel label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 700; }
-.panel input { width: 100%; max-width: 260px; min-height: 44px; padding: 0 12px; border: 1px solid #C9D8D1; border-radius: 10px; font-size: 16px; }
+.panel label { display: block; margin-bottom: 6px; font-size: var(--fs-body-sm); font-weight: 700; }
+.panel input { width: 100%; max-width: 260px; min-height: 44px; padding: 0 12px; border: 1px solid #C9D8D1; border-radius: 10px; font-size: var(--fs-body); }
 .panel form > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 .panel form button { min-height: 44px; }
-.start, .confirm { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #C83D43; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.start, .confirm { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #C83D43; border-radius: 10px; font-size: var(--fs-body-sm); font-weight: 700; cursor: pointer; }
 .start { background: #fff; color: #B03238; }
 .confirm { background: #C83D43; color: #fff; }
 .confirm:disabled { opacity: .45; cursor: not-allowed; }

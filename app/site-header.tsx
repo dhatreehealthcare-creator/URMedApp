@@ -39,7 +39,7 @@ export function SiteHeader({
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
-  searchPlaceholder = "Search for medicines, brands or salt composition...",
+  searchPlaceholder = "Search medicines, brands, salts",
   cartCount = 0,
   onSelectCategory,
   activeNav,

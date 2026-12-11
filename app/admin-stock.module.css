@@ -1,38 +1,38 @@
 /* Stock reports. Breadcrumb, tabs, cards, filter fields, badges and pager come from the registrations styles. */
 .filters { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(190px, 1.6fr) minmax(150px, 1.1fr) minmax(130px, 1fr) auto auto; gap: 10px; }
-.export { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 1px solid #087F5B; border-radius: 11px; background: #087F5B; color: #fff; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.export { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px; border: 1px solid #087F5B; border-radius: 11px; background: #087F5B; color: #fff; font-family: inherit; font-size: var(--fs-body-sm); font-weight: 700; cursor: pointer; }
 .export:disabled { opacity: .55; cursor: default; }
-.note { margin: -6px 2px 0; color: #243B53; font-size: 13px; }
+.note { margin: -6px 2px 0; color: #243B53; font-size: var(--fs-small); }
 
 .card { min-width: 0; padding: 12px; border: 1px solid #E3EDE9; border-radius: 16px; background: #fff; box-shadow: 0 6px 22px rgba(16, 42, 67, .05); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
 .list { container-type: inline-size; }
 
 .table { width: 100%; border-collapse: collapse; }
-.table th { padding: 12px 8px; background: #F4F8F7; color: #243B53; font-size: 12.5px; font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
-.table td { padding: 11px 8px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: 13px; vertical-align: middle; overflow-wrap: anywhere; }
+.table th { padding: 12px 8px; background: #F4F8F7; color: #243B53; font-size: var(--fs-small); font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
+.table td { padding: 11px 8px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: var(--fs-small); vertical-align: middle; overflow-wrap: anywhere; }
 .table .number { text-align: right; }
-.table td small { display: block; color: #52667A; font-size: 11.5px; }
+.table td small { display: block; color: #52667A; font-size: var(--fs-caption); }
 .medicine { display: inline-flex; align-items: center; gap: 9px; }
 .medicine i { flex-shrink: 0; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: #E8F5EF; color: #087F5B; }
-.medicine strong { font-size: 13px; }
+.medicine strong { font-size: var(--fs-small); }
 .badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.batches { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid #DCE7E3; border-radius: 8px; background: #fff; color: #087F5B; font-family: inherit; font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.batches { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid #DCE7E3; border-radius: 8px; background: #fff; color: #087F5B; font-family: inherit; font-size: var(--fs-small); font-weight: 700; white-space: nowrap; cursor: pointer; }
 .batches[aria-expanded="true"] svg { transform: rotate(180deg); }
 .table .detail td { padding: 4px 8px 10px; background: #F8FCFA; }
 .detail ul { list-style: none; margin: 0; padding: 0; }
-.detail li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 7px 4px; border-bottom: 1px solid #EDF3F1; font-size: 12.5px; text-align: left; }
+.detail li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 7px 4px; border-bottom: 1px solid #EDF3F1; font-size: var(--fs-small); text-align: left; }
 .detail li:last-child { border-bottom: 0; }
-.totals { margin: 10px 8px 0; color: #52667A; font-size: 12.5px; }
+.totals { margin: 10px 8px 0; color: #52667A; font-size: var(--fs-small); }
 
-.chart h2 { display: flex; align-items: center; gap: 9px; margin: 4px 4px 12px; font-size: 15px; font-weight: 800; }
+.chart h2 { display: flex; align-items: center; gap: 9px; margin: 4px 4px 12px; font-size: var(--fs-body); font-weight: 800; }
 .chart h2 svg { flex-shrink: 0; color: #087F5B; }
 .donutRow { display: grid; justify-items: center; gap: 12px; }
 .donut { width: 180px; height: 180px; }
-.donutTotal { fill: #102A43; font-size: 21px; font-weight: 800; }
-.donutUnit { fill: #52667A; font-size: 12px; }
+.donutTotal { fill: #102A43; font-size: var(--fs-h4); font-weight: 800; }
+.donutUnit { fill: #52667A; font-size: var(--fs-caption); }
 .donutRow ul { width: 100%; list-style: none; margin: 0; padding: 0; }
-.donutRow li { display: flex; align-items: center; gap: 9px; padding: 6px 4px; font-size: 13px; }
+.donutRow li { display: flex; align-items: center; gap: 9px; padding: 6px 4px; font-size: var(--fs-small); }
 .donutRow li i { flex-shrink: 0; width: 11px; height: 11px; border-radius: 999px; }
 .donutRow li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
@@ -42,7 +42,7 @@
   .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
   .table tr { padding: 10px 4px; border-bottom: 1px solid #E3EDE9; }
   .table td { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 4px 0; border: 0; text-align: right; }
-  .table td::before { content: attr(data-label); flex-shrink: 0; color: #52667A; font-size: 12px; text-align: left; }
+  .table td::before { content: attr(data-label); flex-shrink: 0; color: #52667A; font-size: var(--fs-caption); text-align: left; }
   .table td[data-label="Medicine"], .table td[data-label="Manufacturer"]:first-child { justify-content: flex-start; text-align: left; }
   .table td[data-label="Medicine"]::before, .table td[data-label="Manufacturer"]:first-child::before { display: none; }
   .badges { justify-content: flex-end; }

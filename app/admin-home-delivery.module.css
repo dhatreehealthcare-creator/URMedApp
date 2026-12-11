@@ -22,21 +22,21 @@
 .dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #102A43; box-shadow: 0 24px 70px rgba(16, 42, 67, .28); }
 .dialog::backdrop { background: rgba(16, 42, 67, .45); }
 .dialog header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 14px 18px; border-bottom: 1px solid #EDF3F1; background: #fff; }
-.dialog h2 { min-width: 0; margin: 0; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+.dialog h2 { min-width: 0; margin: 0; font-size: var(--fs-lead); font-weight: 800; overflow-wrap: anywhere; }
 .dialog header button { flex-shrink: 0; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #DCE7E3; border-radius: 10px; background: #fff; color: #243B53; cursor: pointer; }
-.body { padding: 4px 18px 18px; font-size: 13.5px; }
-.body h3 { margin: 14px 0 6px; color: #087F5B; font-size: 13px; font-weight: 800; }
+.body { padding: 4px 18px 18px; font-size: var(--fs-body-sm); }
+.body h3 { margin: 14px 0 6px; color: #087F5B; font-size: var(--fs-small); font-weight: 800; }
 .body dl { margin: 0; }
 .body dl div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid #EDF3F1; }
 .body dt { color: #52667A; }
 .body dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
 .body p { margin: 6px 0 0; color: #52667A; }
-.body p.warning { display: flex; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 11px; background: #FDF6E6; color: #8A5A06; font-size: 12.5px; }
+.body p.warning { display: flex; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 11px; background: #FDF6E6; color: #8A5A06; font-size: var(--fs-small); }
 .warning svg { flex-shrink: 0; }
 .body ol { margin: 0; padding: 0; list-style: none; }
 .body li { padding: 6px 0 6px 14px; border-left: 2px solid #CBE3D8; }
 .body li strong, .body li small { display: block; }
-.body li small { color: #52667A; font-size: 11.5px; }
+.body li small { color: #52667A; font-size: var(--fs-caption); }
 
 @media (max-width: 1439px) {
   .filters.filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }

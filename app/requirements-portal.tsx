@@ -249,7 +249,7 @@ function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; o
         ? <AdminProductCategories key={view.visit} onHome={() => open("overview")} />
       : isRegistrationSection(view.section)
         ? <AdminRegistrationList initialQuery={view.query} key={view.visit} onHome={() => open("overview")} onOpenStore={(name) => open("stores", { query: name })} onRoleChange={showRole} role={registrationRole} />
-        : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={{ ...view, section: view.section }} /></div>}
+        : <div className="portal-stack" key={view.visit}><h1 style={{ margin: 0, fontSize: "var(--fs-h3)", fontWeight: 800 }}>{adminTitles[view.section]}</h1><AdminPortal view={{ ...view, section: view.section }} /></div>}
   </AdminPortalShell>;
 }
 

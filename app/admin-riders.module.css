@@ -5,12 +5,12 @@
 .list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .list li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border: 1px solid #DFE8E4; border-radius: 12px; }
 .list li > div { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; }
-.list span { overflow-wrap: anywhere; color: #52667A; font-size: 13px; }
-.list em { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-style: normal; font-weight: 700; }
+.list span { overflow-wrap: anywhere; color: #52667A; font-size: var(--fs-small); }
+.list em { padding: 4px 10px; border-radius: 999px; font-size: var(--fs-caption); font-style: normal; font-weight: 700; }
 .list button { min-height: 40px; }
 .active { background: #E8F5EF; color: #05603F; }
 .waiting { background: #FDF4E0; color: #7A5200; }
 .paused { background: #EEF1F4; color: #52667A; }
-.pick { flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid #DFE8E4; border-radius: 10px; background: #fff; font-size: 14px; }
+.pick { flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid #DFE8E4; border-radius: 10px; background: #fff; font-size: var(--fs-body-sm); }
 /* Stacked on a phone, the heading's 260px basis would become 260px of blank height. */
 @media (max-width: 640px) { .panel > :global(.portal-panel-heading) > div:first-child { flex-basis: auto; } }

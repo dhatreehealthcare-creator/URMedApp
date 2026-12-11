@@ -47,7 +47,7 @@ function Illustration() {
       <path d="M232 214c46-10 68-48 66-84-36 10-68 42-66 84Z" />
     </g>
     <rect fill="#fff" height="204" rx="16" stroke="#087F5B" strokeWidth="4" width="164" x="62" y="12" />
-    <text fill="#087F5B" fontSize="17" fontWeight="800" textAnchor="middle" x="144" y="50">Balance Sheet</text>
+    <text fill="#087F5B" fontSize="18" fontWeight="800" textAnchor="middle" x="144" y="50">Balance Sheet</text>
     <g fill="#D8EFE5">
       <rect height="9" rx="4.5" width="124" x="82" y="68" />
       <rect height="9" rx="4.5" width="84" x="82" y="90" /><rect height="9" rx="4.5" width="28" x="178" y="90" />

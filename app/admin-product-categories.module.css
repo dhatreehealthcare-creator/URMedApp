@@ -1,8 +1,8 @@
 /* Product categories. Breadcrumb, badges, errors and pager come from the registrations styles. */
 .titleRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
-.titleRow h1 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
-.titleRow p { margin: 4px 0 0; color: #52667A; font-size: 14px; }
-.primary, .secondary, .danger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 24px; border-radius: 12px; font-family: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+.titleRow h1 { margin: 0; font-size: var(--fs-title); font-weight: 800; letter-spacing: -.02em; }
+.titleRow p { margin: 4px 0 0; color: #52667A; font-size: var(--fs-body-sm); }
+.primary, .secondary, .danger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 24px; border-radius: 12px; font-family: inherit; font-size: var(--fs-body-sm); font-weight: 700; cursor: pointer; }
 .primary { border: 1px solid #087F5B; background: #087F5B; color: #fff; }
 .primary:hover { background: #076447; }
 .secondary { border: 1px solid #DCE7E3; background: #fff; color: #102A43; }
@@ -12,19 +12,19 @@
 .card { min-width: 0; padding: 16px; border: 1px solid #E3EDE9; border-radius: 16px; background: #fff; box-shadow: 0 6px 22px rgba(16, 42, 67, .05); }
 .filters { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 16px; }
 .search { display: flex; align-items: center; gap: 10px; flex: 0 1 420px; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid #DCE7E3; border-radius: 11px; color: #52667A; }
-.search input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: #102A43; font: inherit; font-size: 14px; }
+.search input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: #102A43; font: inherit; font-size: var(--fs-body-sm); }
 .search:focus-within, .select:focus-visible { border-color: #087F5B; box-shadow: 0 0 0 3px rgba(8, 127, 91, .12); }
-.select { height: 46px; min-width: 200px; padding: 0 12px; border: 1px solid #DCE7E3; border-radius: 11px; background: #fff; color: #102A43; font: inherit; font-size: 14px; }
+.select { height: 46px; min-width: 200px; padding: 0 12px; border: 1px solid #DCE7E3; border-radius: 11px; background: #fff; color: #102A43; font: inherit; font-size: var(--fs-body-sm); }
 .card .reset { margin-left: auto; }
 
 .table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.table th { padding: 13px 14px; background: #F4F8F7; color: #243B53; font-size: 13.5px; font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
-.table td { padding: 11px 14px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: 14px; font-weight: 600; vertical-align: middle; overflow-wrap: anywhere; }
+.table th { padding: 13px 14px; background: #F4F8F7; color: #243B53; font-size: var(--fs-body-sm); font-weight: 700; text-align: left; text-transform: none; letter-spacing: 0; }
+.table td { padding: 11px 14px; border-bottom: 1px solid #EDF3F1; color: #102A43; font-size: var(--fs-body-sm); font-weight: 600; vertical-align: middle; overflow-wrap: anywhere; }
 .table th:nth-child(1) { width: 50%; }
 .table th:nth-child(2), .table td:nth-child(2) { width: 25%; text-align: center; }
 .table th:nth-child(3), .table td:nth-child(3) { width: 25%; text-align: center; }
 .table tbody tr:hover { background: #F8FCFA; }
-.badge { display: inline-block; min-width: 88px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700; text-align: center; }
+.badge { display: inline-block; min-width: 88px; padding: 5px 12px; border-radius: 999px; font-size: var(--fs-small); font-weight: 700; text-align: center; }
 .actions { display: inline-flex; gap: 14px; }
 .actions button { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 11px; background: #F4F8F7; color: #102A43; cursor: pointer; }
 .actions button:hover { background: #E8F5EF; }
@@ -34,20 +34,20 @@
 .overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(16, 42, 67, .4); }
 .modal { width: min(440px, 100%); max-height: 100%; overflow-y: auto; padding: 20px; border-radius: 16px; background: #fff; color: #102A43; box-shadow: 0 24px 60px rgba(16, 42, 67, .28); }
 .modal header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.modal h2 { margin: 0; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+.modal h2 { margin: 0; font-size: var(--fs-lead); font-weight: 800; overflow-wrap: anywhere; }
 .modal header button { flex-shrink: 0; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 10px; background: #F4F8F7; color: #102A43; cursor: pointer; }
 .modal footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding: 0; background: none; }
 .field { display: grid; gap: 6px; }
-.field span { font-size: 13px; font-weight: 700; }
+.field span { font-size: var(--fs-small); font-weight: 700; }
 .field em { color: #B4232A; font-style: normal; }
-.field input { width: 100%; height: 46px; padding: 0 12px; border: 1px solid #DCE7E3; border-radius: 11px; outline: 0; color: #102A43; font: inherit; font-size: 14px; }
+.field input { width: 100%; height: 46px; padding: 0 12px; border: 1px solid #DCE7E3; border-radius: 11px; outline: 0; color: #102A43; font: inherit; font-size: var(--fs-body-sm); }
 .field input:focus { border-color: #087F5B; box-shadow: 0 0 0 3px rgba(8, 127, 91, .12); }
 .field input[aria-invalid="true"] { border-color: #B4232A; }
-.formError { margin: 8px 0 0; color: #B4232A; font-size: 13px; font-weight: 600; }
-.explain { margin: 0; color: #243B53; font-size: 14px; line-height: 1.6; }
+.formError { margin: 8px 0 0; color: #B4232A; font-size: var(--fs-small); font-weight: 600; }
+.explain { margin: 0; color: #243B53; font-size: var(--fs-body-sm); line-height: 1.6; }
 
 @media (max-width: 560px) {
-  .titleRow h1 { font-size: 23px; }
+  .titleRow h1 { font-size: var(--fs-title); }
   .titleRow .primary { width: 100%; }
   .card { padding: 10px; }
   .filters { gap: 10px; }
