@@ -33,12 +33,23 @@ import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPi
 import { addCatalogOfferToCart } from "../lib/storefront-cart-actions";
 import type { CatalogAlternativeEntry, CatalogClinicalInfo, CatalogItemDto, CatalogSimilarNonEquivalentEntry } from "../lib/customer-catalog";
 import { MedicineSearchInput } from "./medicine-search-input";
+import type { ReferenceMedicineInfo } from "../lib/medicine-info";
+import type { DetailKey } from "../lib/medicine-detail-text";
+
+/** Headings for the unreviewed text, tab by tab. */
+const REFERENCE_SECTIONS: Record<string, [DetailKey, string][]> = {
+  details: [["about", "About the medicine"], ["howItWorks", "How it works"], ["faqs", "Common questions"]],
+  uses: [["indications", "Used for"]],
+  dosage: [["dosage", "Usual dosage"], ["howToUse", "How to take it"], ["missedDose", "If you miss a dose"], ["overdose", "If you take too much"]],
+  effects: [["sideEffects", "Possible side effects"]],
+  safety: [["doNotUse", "Do not use if"], ["precautions", "Take care if you have"], ["pregnancy", "Pregnancy"], ["breastFeeding", "Breast feeding"], ["children", "Children"], ["elderly", "Older people"], ["alcohol", "Alcohol"], ["interactions", "Other medicines"], ["storage", "Storage"], ["advice", "Advice"]],
+};
 
 type DetailPayload = {
   product: CatalogItemDto;
   categoryName?: string;
   clinicalInfo: CatalogClinicalInfo;
-  referenceInfo?: { uses: string[]; sideEffects: string[] } | null;
+  referenceInfo?: ReferenceMedicineInfo | null;
   alternatives: CatalogAlternativeEntry[];
   verifiedAlternatives?: CatalogAlternativeEntry[];
   unverifiedAlternatives?: CatalogAlternativeEntry[];
@@ -184,25 +195,37 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
 
   const goSearch = (q: string) => router.push(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : "/search");
 
+  /** The unreviewed text for a tab, under its warning, or null when there is none. */
+  const reference = (id: string): React.ReactNode => {
+    const info = data?.referenceInfo;
+    if (!info) return null;
+    // The short lists read better than the long text, so the text is only used when there is no list.
+    const items = id === "uses" ? info.uses : id === "effects" ? info.sideEffects : [];
+    const sections = items.length ? [] : (REFERENCE_SECTIONS[id] ?? []).filter(([key]) => info.details?.[key]);
+    if (!items.length && !sections.length) return null;
+    return <>
+      <p className="md-review-note" role="note"><AlertTriangle size={14} /> From a general medicine database, not reviewed by a Medby pharmacist. It may be incomplete or wrong. Ask your doctor or pharmacist before relying on it.</p>
+      {items.length > 0 && <ul className="md-reference-list">{items.map((item) => <li key={item}>{item}</li>)}</ul>}
+      {sections.map(([key, heading]) => <div className="md-reference-text" key={key}><h3>{heading}</h3><p>{info.details[key]}</p></div>)}
+    </>;
+  };
+
   const tabBody = (): React.ReactNode => {
     if (!product || !clinical) return null;
     const pending = <p className="md-pending">This section has not yet been reviewed or verified by Medby&apos;s clinical team, so no information is shown. Please follow your doctor&apos;s or pharmacist&apos;s advice.</p>;
-    const unreviewed = (items?: string[]) => items?.length ? <>
-      <p className="md-review-note" role="note"><AlertTriangle size={14} /> From a general medicine database, not reviewed by a Medby pharmacist. It may be incomplete. Ask your doctor or pharmacist before relying on it.</p>
-      <ul className="md-reference-list">{items.map((item) => <li key={item}>{item}</li>)}</ul>
-    </> : null;
+    const unreviewed = reference(tab);
     switch (tab) {
-      case "details": return <p>{clinical.plainDescription || product.composition || "Product overview is pending clinical review."}{clinical.howItWorks ? <><br /><br /><b>How it works: </b>{clinical.howItWorks}</> : null}</p>;
+      case "details": return <><p>{clinical.plainDescription || product.composition || "Product overview is pending clinical review."}{clinical.howItWorks ? <><br /><br /><b>How it works: </b>{clinical.howItWorks}</> : null}</p>{clinical.plainDescription ? null : unreviewed}</>;
       case "composition":
         return product.ingredients.length
           ? <ul className="md-ingredients">{product.ingredients.map((ing, i) => <li key={`${ing.normalizedName}-${i}`}><span>{ing.name}</span><b>{[ing.strengthValue, ing.strengthUnit].filter(Boolean).join(" ") || "As per pack"}</b></li>)}</ul>
           : <p>{product.composition || "Composition is under catalogue verification."}</p>;
-      case "uses": return clinical.approvedUses ? <p>{clinical.approvedUses}</p> : unreviewed(data?.referenceInfo?.uses) ?? pending;
-      case "dosage": return clinical.directionsForUse ? <p>{clinical.directionsForUse}</p> : pending;
-      case "effects": return clinical.commonSideEffects ? <p>{clinical.commonSideEffects}</p> : unreviewed(data?.referenceInfo?.sideEffects) ?? pending;
+      case "uses": return clinical.approvedUses ? <p>{clinical.approvedUses}</p> : unreviewed ?? pending;
+      case "dosage": return clinical.directionsForUse ? <p>{clinical.directionsForUse}</p> : unreviewed ?? pending;
+      case "effects": return clinical.commonSideEffects ? <p>{clinical.commonSideEffects}</p> : unreviewed ?? pending;
       case "safety": return clinical.importantWarnings || clinical.storageInstructions
         ? <>{clinical.importantWarnings && <p>{clinical.importantWarnings}</p>}{clinical.storageInstructions && <p><b>Storage: </b>{clinical.storageInstructions}</p>}</>
-        : pending;
+        : unreviewed ?? pending;
       case "manufacturer": return <p><b>{product.manufacturer || product.marketer || "Not specified"}</b>{product.marketer && product.marketer !== product.manufacturer ? <><br />Marketed by {product.marketer}</> : null}</p>;
     }
   };
@@ -351,7 +374,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
               <div className="md-about-text" role="tabpanel" id={`md-panel-${tab}`} aria-labelledby={`md-tab-${tab}`}>
                 <h2>{tab === "details" ? "About this Medicine" : TABS.find((t) => t.id === tab)?.label}</h2>
                 {tabBody()}
-                {clinical.needsClinicalReview && !((tab === "uses" && data?.referenceInfo?.uses.length) || (tab === "effects" && data?.referenceInfo?.sideEffects.length)) && (
+                {clinical.needsClinicalReview && !reference(tab) && (
                   <p className="md-review-note"><AlertTriangle size={14} /> Clinical overview not yet reviewed; only verified pack and regulatory fields are shown as facts.</p>
                 )}
               </div>

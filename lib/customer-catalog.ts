@@ -973,7 +973,7 @@ export async function getProductCatalogDetail(
 ): Promise<{
   product: CatalogItemDto;
   clinicalInfo: CatalogClinicalInfo;
-  /** Unreviewed third-party uses and side effects, for the parts a pharmacist has not written. */
+  /** Unreviewed third-party text, for the parts a pharmacist has not written. */
   referenceInfo: ReferenceMedicineInfo | null;
   composition: {
     genericName: string;
@@ -1234,9 +1234,7 @@ export async function getProductCatalogDetail(
   const ingredientsMap = await loadIngredientsMap(conn, [productId]);
   const product = mapRawCatalogRow(rawProduct, ingredientsMap, pincode);
   const clinicalInfo = normalizeClinicalInfo(rawClinical, String(rawProduct.productInformation ?? ""));
-  const referenceInfo = clinicalInfo.approvedUses && clinicalInfo.commonSideEffects
-    ? null
-    : await findReferenceMedicineInfo(conn, [product.name, product.tradeName, `${product.tradeName} ${product.dosageForm}`]);
+  const referenceInfo = await findReferenceMedicineInfo(conn, [product.name, product.tradeName, `${product.tradeName} ${product.dosageForm}`]);
 
   const baselineSig = buildExactIngredientSignature(product.ingredients);
   const baselineProfile = toMatchProfile(product);
