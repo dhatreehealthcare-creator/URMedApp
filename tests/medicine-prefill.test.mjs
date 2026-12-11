@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { medicinePrefill, referenceWarning } from "../lib/medicine-prefill.ts";
+import { medicinePrefill, referenceDosageFormId, referenceWarning } from "../lib/medicine-prefill.ts";
 
 const row = {
   id: 1, name: "Dolo 650 Tablet", brand: "Dolo", brandFamily: "Dolo", manufacturerName: "Micro Labs Ltd",
@@ -13,6 +13,7 @@ test("a picked medicine fills the product form", () => {
   assert.deepEqual(medicinePrefill(row), {
     tradeName: "Dolo 650 Tablet", genericName: "Paracetamol", strengthValue: "650", strengthUnit: "mg",
     packType: "strip", hsnCode: "30049099", gstPercent: "12", drugSchedule: "H",
+    packSizeValue: "15", packSizeUnit: "tablet", dispensingUom: "tablet", prescriptionRequired: "true",
   });
   assert.equal(referenceWarning(row), "");
 });
@@ -23,8 +24,24 @@ test("a strength written with spaces is still split from the drug name", () => {
 });
 
 test("missing reference values never blank what was already typed", () => {
-  const filled = medicinePrefill({ ...row, composition: "", packType: "", hsnCode: "", gstPercent: null, schedule: "" });
+  const filled = medicinePrefill({ ...row, composition: "", packaging: "", packType: "", hsnCode: "", gstPercent: null, schedule: "" });
   assert.deepEqual(filled, { tradeName: "Dolo 650 Tablet" });
+});
+
+test("prescription schedules switch Prescription Mandatory on; OTC switches it off", () => {
+  for (const schedule of ["H", "H1", "X"]) assert.equal(medicinePrefill({ ...row, schedule }).prescriptionRequired, "true");
+  assert.equal(medicinePrefill({ ...row, schedule: "OTC" }).prescriptionRequired, "false");
+  assert.equal(medicinePrefill({ ...row, schedule: "NS" }).prescriptionRequired, undefined);
+});
+
+test("a liquid's pack size and the product category come from the packaging", () => {
+  const syrup = { ...row, name: "Benadryl Syrup", packType: "bottle", packaging: "Bottle of 100ml Syrup" };
+  const filled = medicinePrefill(syrup);
+  assert.deepEqual([filled.packSizeValue, filled.packSizeUnit, filled.dispensingUom], ["100", "ml", "bottle"]);
+  const forms = [{ id: 1, name: "Tablet" }, { id: 8, name: "Syrup" }];
+  assert.equal(referenceDosageFormId(syrup, forms), "8");
+  assert.equal(referenceDosageFormId(row, forms), "1");
+  assert.equal(referenceDosageFormId({ ...row, name: "Face wash", packaging: "Tube of 100gm Face Wash" }, forms), "");
 });
 
 test("an unavailable medicine is flagged", () => {

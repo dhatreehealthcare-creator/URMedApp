@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Eye, Layers, Link2, Pencil, Pill, Plus, RotateCcw, Search, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { MedicineNameAutocomplete } from "./catalog-autocomplete";
-import { medicinePrefill, referenceWarning } from "../lib/medicine-prefill";
+import { medicinePrefill, referenceDosageFormId, referenceWarning } from "../lib/medicine-prefill";
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 
 type Product = {
@@ -63,11 +63,26 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
   const submitting = useRef(false);
   const set = (key: keyof Form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
   const [referenceNote, setReferenceNote] = useState("");
+  const [requested, setRequested] = useState("");
+  const [requesting, setRequesting] = useState(false);
+
+  // Manufacturers are shared by all pharmacies, so a new one goes to an administrator first.
+  const requestManufacturer = async () => {
+    const proposedName = mfQuery.trim();
+    setRequesting(true); setError("");
+    try {
+      await json(await authenticatedFetch("/api/vendor/manufacturers", { method: "POST", body: JSON.stringify({ requestType: "new", proposedName }) }));
+      setRequested(`“${proposedName}” sent for administrator approval. You can save this product once it is approved.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The manufacturer request could not be sent."); }
+    finally { setRequesting(false); }
+  };
 
   // Filling from the medicine database only saves typing: the product is still
   // submitted for administrator approval, and the manufacturer must be a registered one.
   const applyReference = (suggestion: CatalogMedicineSuggestion) => {
-    setForm((f) => ({ ...f, ...medicinePrefill(suggestion) }));
+    const category = referenceDosageFormId(suggestion, dosageForms);
+    setForm((f) => ({ ...f, ...medicinePrefill(suggestion), ...(category ? { dosageFormId: category } : {}) }));
+    setRequested("");
     if (!form.manufacturerId) setMfQuery(suggestion.manufacturerName);
     setReferenceNote(referenceWarning(suggestion));
   };
@@ -122,7 +137,8 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
             : <><div className="iv-search"><Search size={16} /><input aria-label="Search manufacturer" onChange={(e) => setMfQuery(e.target.value)} placeholder="Search registered manufacturers…" value={mfQuery} /></div>
               {mfSearching && <small className="muted">Searching…</small>}
               {mfQuery.trim().length >= 2 && mfResults.length > 0 && <ul className="iv-results">{mfResults.map((m) => <li key={m.id}><button onClick={() => { setForm((f) => ({ ...f, manufacturerId: String(m.id), manufacturerName: m.name })); }} type="button"><strong>{m.name}</strong></button></li>)}</ul>}
-              {mfQuery.trim().length >= 2 && !mfSearching && !mfResults.length && <small className="muted">No match. <button className="iv-link" onClick={onOpenManufacturers} type="button">Open Manufacturers</button></small>}</>}
+              {mfQuery.trim().length >= 2 && !mfSearching && !mfResults.length && <small className="muted">Not registered yet. <button className="iv-link" disabled={requesting} onClick={() => void requestManufacturer()} type="button">{requesting ? "Sending…" : `Send “${mfQuery.trim()}” for approval`}</button> · <button className="iv-link" onClick={onOpenManufacturers} type="button">Open Manufacturers</button></small>}
+              {requested && <small className="muted" role="status">{requested}</small>}</>}
         </div>
 
         <div className="iv-two"><label className="iv-field"><span>Pack Type <em>*</em></span><input onChange={(e) => set("packType")(e.target.value)} placeholder="strip" value={form.packType} /></label>
@@ -137,6 +153,8 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
           <label className="iv-field"><span>HSN</span><input inputMode="numeric" maxLength={8} onChange={(e) => set("hsnCode")(e.target.value.replace(/\D/g, ""))} value={form.hsnCode} /></label></div>
         <div className="iv-two"><label className="iv-field"><span>Drug Schedule</span><select onChange={(e) => set("drugSchedule")(e.target.value)} value={form.drugSchedule}>{SCHEDULES.map((s) => <option key={s} value={s}>{s === "UNCLASSIFIED" ? "Unclassified" : s}</option>)}</select></label>
           <label className="iv-field"><span>Cold chain</span><select onChange={(e) => set("coldChainRequired")(e.target.value)} value={form.coldChainRequired}><option value="false">Not required</option><option value="true">Required</option></select></label></div>
+
+        {form.drugSchedule === "UNCLASSIFIED" && <div className="pm-note" role="status"><AlertTriangle size={16} /> Choose the Drug Schedule. An unclassified medicine cannot be sold at the counter.</div>}
 
         <div className="pm-batch"><strong>Purchase Price, Sale Price and Batch No.</strong><span>These are recorded for each batch of stock, so they are entered in Stock Entry once the product is approved.</span><button className="iv-link" onClick={onOpenStockEntry} type="button">Open Stock Entry</button></div>
       </div>

@@ -16,15 +16,15 @@ DELETE FROM pharmacy_inventory WHERE vendor_id=2 AND batch_number LIKE 'DEMO-STG
 DELETE FROM products WHERE source='demo_staging_fixture';
 
 -- products ---------------------------------------------------------------------
-INSERT INTO products (legacy_id, category_id, name, normalized_name, manufacturer, prescription_required, gst_percent, hsn_code, packaging, source, generic_name, trade_name, active, dosage_form_id, units_per_pack, governance_status, reference_mrp_paise, reference_sale_price_paise, pack_description)
+INSERT INTO products (legacy_id, category_id, name, normalized_name, manufacturer, prescription_required, gst_percent, hsn_code, packaging, source, generic_name, trade_name, active, dosage_form_id, units_per_pack, governance_status, reference_mrp_paise, reference_sale_price_paise, pack_description, drug_schedule)
 VALUES
- (2001, 1, 'DEMO Paracetamol 500mg', 'demo paracetamol 500mg', 'Demo Pharma Ltd', 0, 12, '30049099', 'Strip of 10', 'demo_staging_fixture', 'Paracetamol', 'DEMO Paracetamol', 1, 1, 10, 'approved', 2000, 1800, 'Strip of 10 tablets'),
- (2002, 1, 'DEMO Azithromycin 500mg', 'demo azithromycin 500mg', 'Demo Pharma Ltd', 1, 12, '30041020', 'Strip of 5', 'demo_staging_fixture', 'Azithromycin', 'DEMO Azithromycin', 1, 1, 5, 'approved', 9500, 8800, 'Strip of 5 tablets'),
- (2003, 1, 'DEMO Vitamin C 500mg', 'demo vitamin c 500mg', 'Demo Pharma Ltd', 0, 5, '21069099', 'Strip of 15', 'demo_staging_fixture', 'Ascorbic Acid', 'DEMO Vitamin C', 1, 1, 15, 'approved', 1200, 1100, 'Strip of 15 tablets'),
- (2004, 1, 'DEMO Cetirizine 10mg', 'demo cetirizine 10mg', 'Demo Pharma Ltd', 0, 12, '30049099', 'Strip of 10', 'demo_staging_fixture', 'Cetirizine', 'DEMO Cetirizine', 1, 1, 10, 'approved', 800, 700, 'Strip of 10 tablets'),
- (2005, 1, 'DEMO Amoxicillin 500mg', 'demo amoxicillin 500mg', 'Demo Pharma Ltd', 1, 12, '30041020', 'Strip of 10', 'demo_staging_fixture', 'Amoxicillin', 'DEMO Amoxicillin', 1, 2, 10, 'approved', 6500, 6000, 'Strip of 10 capsules'),
- (2006, 1, 'DEMO Cough Syrup 100ml', 'demo cough syrup 100ml', 'Demo Pharma Ltd', 0, 12, '30049099', '100ml bottle', 'demo_staging_fixture', 'Dextromethorphan', 'DEMO Cough Syrup', 1, 1, 1, 'approved', 1500, 1350, '100ml bottle'),
- (2007, 1, 'DEMO Insulin Glargine Injection', 'demo insulin glargine injection', 'Demo Pharma Ltd', 1, 5, '30043190', 'Vial of 1', 'demo_staging_fixture', 'Insulin Glargine', 'DEMO Insulin Glargine', 1, 3, 1, 'approved', 13000, 12000, 'Vial of 1');
+ (2001, 1, 'DEMO Paracetamol 500mg', 'demo paracetamol 500mg', 'Demo Pharma Ltd', 0, 12, '30049099', 'Strip of 10', 'demo_staging_fixture', 'Paracetamol', 'DEMO Paracetamol', 1, 1, 10, 'approved', 2000, 1800, 'Strip of 10 tablets', 'OTC'),
+ (2002, 1, 'DEMO Azithromycin 500mg', 'demo azithromycin 500mg', 'Demo Pharma Ltd', 1, 12, '30041020', 'Strip of 5', 'demo_staging_fixture', 'Azithromycin', 'DEMO Azithromycin', 1, 1, 5, 'approved', 9500, 8800, 'Strip of 5 tablets', 'H'),
+ (2003, 1, 'DEMO Vitamin C 500mg', 'demo vitamin c 500mg', 'Demo Pharma Ltd', 0, 5, '21069099', 'Strip of 15', 'demo_staging_fixture', 'Ascorbic Acid', 'DEMO Vitamin C', 1, 1, 15, 'approved', 1200, 1100, 'Strip of 15 tablets', 'OTC'),
+ (2004, 1, 'DEMO Cetirizine 10mg', 'demo cetirizine 10mg', 'Demo Pharma Ltd', 0, 12, '30049099', 'Strip of 10', 'demo_staging_fixture', 'Cetirizine', 'DEMO Cetirizine', 1, 1, 10, 'approved', 800, 700, 'Strip of 10 tablets', 'OTC'),
+ (2005, 1, 'DEMO Amoxicillin 500mg', 'demo amoxicillin 500mg', 'Demo Pharma Ltd', 1, 12, '30041020', 'Strip of 10', 'demo_staging_fixture', 'Amoxicillin', 'DEMO Amoxicillin', 1, 2, 10, 'approved', 6500, 6000, 'Strip of 10 capsules', 'H'),
+ (2006, 1, 'DEMO Cough Syrup 100ml', 'demo cough syrup 100ml', 'Demo Pharma Ltd', 0, 12, '30049099', '100ml bottle', 'demo_staging_fixture', 'Dextromethorphan', 'DEMO Cough Syrup', 1, 1, 1, 'approved', 1500, 1350, '100ml bottle', 'OTC'),
+ (2007, 1, 'DEMO Insulin Glargine Injection', 'demo insulin glargine injection', 'Demo Pharma Ltd', 1, 5, '30043190', 'Vial of 1', 'demo_staging_fixture', 'Insulin Glargine', 'DEMO Insulin Glargine', 1, 3, 1, 'approved', 13000, 12000, 'Vial of 1', 'H');
 
 -- inventory batches --------------------------------------------------------------
 INSERT INTO pharmacy_inventory (vendor_id, product_id, batch_number, expiry_date, manufacturing_date, purchase_price_paise, sale_price_paise, mrp_paise, quantity, gst_percent, reorder_level, quarantine_status, active)

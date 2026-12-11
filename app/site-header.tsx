@@ -20,6 +20,7 @@ import {
   Tag,
   UserRound,
 } from "lucide-react";
+import { MedicineSearchInput } from "./medicine-search-input";
 
 export type SiteHeaderCategory = { label: string; icon: typeof Pill };
 
@@ -99,7 +100,7 @@ export function SiteHeader({
           role="search"
         >
           <Search size={17} />
-          <input
+          <MedicineSearchInput
             aria-label="Search for medicines, brands or salt composition"
             onChange={(event) => onSearchQueryChange(event.target.value)}
             placeholder={searchPlaceholder}

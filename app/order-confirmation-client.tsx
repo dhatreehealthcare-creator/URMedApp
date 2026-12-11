@@ -37,6 +37,7 @@ import { downloadInvoice } from "./invoice-client";
 import { STOREFRONT_CATEGORY_QUERIES } from "../lib/storefront-navigation";
 import { workflowStatusLabels } from "../lib/order-workflow";
 import { loadStoredCustomerCart, loadStoredCustomerPincode } from "../lib/customer-cart";
+import { MedicineSearchInput } from "./medicine-search-input";
 
 type Item = { id: number; productName: string; batchNumber: string; quantity: number; unitPricePaise: number; gstPercent: number; taxablePaise: number; lineTotalPaise: number; prescriptionRequired: boolean };
 type TrackEvent = { id: number; status: string; note: string; createdAt: string; actorName: string; actorRole: string };
@@ -224,7 +225,7 @@ export function OrderConfirmationClient({ orderId, justPlaced }: { orderId: numb
       <div className="content-section md-wrap">
         <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
           <Search size={18} />
-          <input aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
+          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
           <button aria-label="Search" type="submit"><Search size={18} /></button>
         </form>
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
