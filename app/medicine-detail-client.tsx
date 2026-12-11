@@ -36,11 +36,11 @@ import { MedicineSearchInput } from "./medicine-search-input";
 import type { ReferenceMedicineInfo } from "../lib/medicine-info";
 import type { DetailKey } from "../lib/medicine-detail-text";
 
-/** Headings for the unreviewed text, tab by tab. */
-const REFERENCE_SECTIONS: Record<string, [DetailKey, string][]> = {
-  details: [["about", "About the medicine"], ["howItWorks", "How it works"], ["faqs", "Common questions"]],
+/** Headings for the unreviewed text, tab by tab. "closed" parts open when tapped; warnings are never closed. */
+const REFERENCE_SECTIONS: Record<string, [DetailKey, string, "closed"?][]> = {
+  details: [["about", "About the medicine"], ["howItWorks", "How it works", "closed"], ["faqs", "Common questions", "closed"]],
   uses: [["indications", "Used for"]],
-  dosage: [["dosage", "Usual dosage"], ["howToUse", "How to take it"], ["missedDose", "If you miss a dose"], ["overdose", "If you take too much"]],
+  dosage: [["howToUse", "How to take it"], ["missedDose", "If you miss a dose"], ["dosage", "Show usual dosage", "closed"]],
   effects: [["sideEffects", "Possible side effects"]],
   safety: [["doNotUse", "Do not use if"], ["precautions", "Take care if you have"], ["pregnancy", "Pregnancy"], ["breastFeeding", "Breast feeding"], ["children", "Children"], ["elderly", "Older people"], ["alcohol", "Alcohol"], ["interactions", "Other medicines"], ["storage", "Storage"], ["advice", "Advice"]],
 };
@@ -206,7 +206,9 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
     return <>
       <p className="md-review-note" role="note"><AlertTriangle size={14} /> From a general medicine database, not reviewed by a Medby pharmacist. It may be incomplete or wrong. Ask your doctor or pharmacist before relying on it.</p>
       {items.length > 0 && <ul className="md-reference-list">{items.map((item) => <li key={item}>{item}</li>)}</ul>}
-      {sections.map(([key, heading]) => <div className="md-reference-text" key={key}><h3>{heading}</h3><p>{info.details[key]}</p></div>)}
+      {sections.map(([key, heading, closed]) => closed
+        ? <details className="md-reference-more" key={key}><summary>{heading}</summary>{key === "dosage" && <p><b>Follow your doctor&apos;s prescription.</b></p>}<p>{info.details[key]}</p></details>
+        : <div className="md-reference-text" key={key}><h3>{heading}</h3><p>{info.details[key]}</p></div>)}
     </>;
   };
 
@@ -373,6 +375,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
             <section className="md-about">
               <div className="md-about-text" role="tabpanel" id={`md-panel-${tab}`} aria-labelledby={`md-tab-${tab}`}>
                 <h2>{tab === "details" ? "About this Medicine" : TABS.find((t) => t.id === tab)?.label}</h2>
+                {tab === "dosage" && <p className="md-overdose" role="note"><ShieldAlert size={18} /><span><b>Taken too much?</b> Get medical help immediately, even if you feel well. <a href="tel:112">Call 112</a></span></p>}
                 {tabBody()}
                 {clinical.needsClinicalReview && !reference(tab) && (
                   <p className="md-review-note"><AlertTriangle size={14} /> Clinical overview not yet reviewed; only verified pack and regulatory fields are shown as facts.</p>

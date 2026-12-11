@@ -37,6 +37,7 @@ test("the loaded data answers for an exact name only", async () => {
   assert.ok(info.sideEffects.includes("Nausea"));
   assert.match(info.details.dosage, /Maximum dose: 4 g \/ day/);
   assert.match(info.details.storage, /Store at 15-30 degree C/);
+  assert.equal(info.details.overdose, undefined);
   assert.equal(await findReferenceMedicineInfo(db, ["Dolo", "Dolo 650 Extra Tablet"]), null);
 });
 
@@ -65,4 +66,13 @@ test("pharmacist text wins, and database text is labelled as unreviewed", () => 
     assert.match(page, new RegExp(`clinical\\.${field} \\? <p>\\{clinical\\.${field}\\}</p> : unreviewed \\?\\? pending`));
   }
   assert.match(page, /not reviewed by a Medby pharmacist/);
+});
+
+test("overdose is one clear line, and the long parts open on tap", () => {
+  const page = read("../app/medicine-detail-client.tsx");
+  assert.match(page, /Taken too much\?<\/b> Get medical help immediately, even if you feel well\. <a href="tel:112">/);
+  assert.doesNotMatch(page, /\["overdose",/);
+  assert.match(page, /\["dosage", "Show usual dosage", "closed"\]/);
+  // Warnings must be readable without tapping.
+  for (const key of ["doNotUse", "precautions", "pregnancy", "alcohol", "sideEffects"]) assert.doesNotMatch(page, new RegExp(`\\["${key}", "[^"]+", "closed"\\]`));
 });

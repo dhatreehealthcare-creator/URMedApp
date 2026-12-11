@@ -45,9 +45,12 @@ export async function findReferenceMedicineInfo(conn: D1Database | DbQueryable, 
   const text = await first<{ detailsJson: string }>((key) => `SELECT p.details_json AS "detailsJson"
     FROM medicine_detail_names n JOIN medicine_detail_profiles p ON p.id = n.profile_id WHERE n.name_key = ${key}`);
   if (!lists && !text) return null;
+  const details = text ? JSON.parse(text.detailsJson) as MedicineDetails : {};
+  // The overdose text is hospital treatment advice written for doctors, so it never leaves the server.
+  delete details.overdose;
   return {
     uses: lists ? list(lists.usesJson) : [],
     sideEffects: lists ? list(lists.sideEffectsJson) : [],
-    details: text ? JSON.parse(text.detailsJson) as MedicineDetails : {},
+    details,
   };
 }
