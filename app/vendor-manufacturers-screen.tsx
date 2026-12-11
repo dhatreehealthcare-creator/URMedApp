@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Eye, Factory, GitMerge, Info, Pencil, Plus, Search, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { ManufacturerMaster } from "./manufacturer-master";
+import { ManufacturerNameAutocomplete } from "./catalog-autocomplete";
 
 type Manufacturer = { id: number; name: string; linkedProducts: number };
 type Payload = { manufacturers: Manufacturer[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } };
@@ -45,7 +46,7 @@ function ManufacturerDrawer({ manufacturer, onClose, onSent }: { manufacturer: M
       <div className="iv-drawer-head"><span><Factory size={22} /></span><h2>{manufacturer ? "Edit Manufacturer" : "Add Manufacturer"}</h2><button aria-label="Close" onClick={onClose} type="button"><X size={22} /></button></div>
       <form className="iv-drawer-body" id="mf-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {error && <div className="vd-state error" role="alert"><AlertTriangle size={16} /> {error}</div>}
-        <label className="iv-field"><span>Business Name <em>*</em></span><input autoFocus maxLength={180} onChange={(e) => setName(e.target.value)} placeholder="Enter manufacturer business name" value={name} /></label>
+        <label className="iv-field"><span>Business Name <em>*</em></span><ManufacturerNameAutocomplete maxLength={180} onChange={setName} onSelect={(suggestion) => setName(suggestion.name)} placeholder="Type 3 letters to search manufacturers" value={name} /></label>
         <p className="po-info"><Info size={16} /> Manufacturers are shared by all pharmacies, so an administrator approves this before it appears in the list.</p>
       </form>
       <div className="iv-drawer-foot"><button className="od-btn" disabled={saving} onClick={onClose} type="button">Cancel</button>

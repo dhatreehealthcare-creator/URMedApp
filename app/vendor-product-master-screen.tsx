@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Eye, Layers, Link2, Pencil, Pill, Plus, RotateCcw, Search, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import { MedicineNameAutocomplete } from "./catalog-autocomplete";
+import { medicinePrefill, referenceWarning } from "../lib/medicine-prefill";
+import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
 
 type Product = {
   id: number; genericName: string; tradeName: string; dosageFormId: number; dosageFormName: string; manufacturerId: number; manufacturerName: string;
@@ -59,6 +62,15 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
   const set = (key: keyof Form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+  const [referenceNote, setReferenceNote] = useState("");
+
+  // Filling from the medicine database only saves typing: the product is still
+  // submitted for administrator approval, and the manufacturer must be a registered one.
+  const applyReference = (suggestion: CatalogMedicineSuggestion) => {
+    setForm((f) => ({ ...f, ...medicinePrefill(suggestion) }));
+    if (!form.manufacturerId) setMfQuery(suggestion.manufacturerName);
+    setReferenceNote(referenceWarning(suggestion));
+  };
 
   useEffect(() => {
     if (mfQuery.trim().length < 2) return;
@@ -97,8 +109,9 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
       <div className="iv-drawer-body">
         {error && <div className="vd-state error" role="alert"><AlertTriangle size={16} /> {error}</div>}
         <label className="iv-field"><span>Product Category <em>*</em></span><select onChange={(e) => set("dosageFormId")(e.target.value)} value={form.dosageFormId}><option value="">Select category</option>{dosageForms.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-        <label className="iv-field"><span>Drug Name <em>*</em></span><input maxLength={180} onChange={(e) => set("genericName")(e.target.value)} value={form.genericName} /></label>
-        <label className="iv-field"><span>Trade Name <em>*</em></span><input maxLength={240} onChange={(e) => set("tradeName")(e.target.value)} value={form.tradeName} /></label>
+        <label className="iv-field"><span>Drug Name <em>*</em></span><MedicineNameAutocomplete maxLength={180} onChange={set("genericName")} onSelect={applyReference} placeholder="Type 3 letters to search medicines" value={form.genericName} /></label>
+        <label className="iv-field"><span>Trade Name <em>*</em></span><MedicineNameAutocomplete maxLength={240} onChange={set("tradeName")} onSelect={applyReference} placeholder="Type 3 letters to search brands" value={form.tradeName} /></label>
+        {referenceNote && <div className="pm-note" role="status"><AlertTriangle size={16} /> {referenceNote}</div>}
         <label className="iv-field"><span>Product Information</span><textarea className="od-textarea" maxLength={2000} onChange={(e) => set("productInformation")(e.target.value)} rows={3} value={form.productInformation} /><small className="pm-count">{form.productInformation.length} / 2000</small></label>
         <div className="pm-note"><Link2 size={16} /> Alternate products can be proposed from the product&apos;s view after it is approved.</div>
         <div className="iv-two"><label className="iv-field"><span>Dosage Strength <em>*</em></span><input inputMode="decimal" onChange={(e) => set("strengthValue")(e.target.value)} placeholder="500" value={form.strengthValue} /></label>

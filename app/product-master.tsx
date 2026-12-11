@@ -6,24 +6,8 @@ import { authenticatedFetch } from "./marketplace-client";
 import { ProductAlternates } from "./product-alternates";
 import { ManufacturerMaster } from "./manufacturer-master";
 import { ManufacturerNameAutocomplete, MedicineNameAutocomplete } from "./catalog-autocomplete";
+import { medicinePrefill, referenceWarning } from "../lib/medicine-prefill";
 import type { CatalogMedicineSuggestion } from "../lib/medicine-catalog-search";
-
-const drugScheduleOptions = ["UNCLASSIFIED", "OTC", "G", "H", "H1", "X", "NDPS"];
-const gstPercentOptions = [0, 5, 12, 18, 28];
-
-function parseComposition(composition: string) {
-  const firstIngredient = composition.split(",")[0]?.trim() ?? "";
-  const match = firstIngredient.match(/^(.*?)\(([\d.]+)\s*([a-zA-Z/%]+)\)\s*$/);
-  if (match) {
-    return { genericName: match[1].trim(), strengthValue: match[2], strengthUnit: match[3] };
-  }
-  return { genericName: firstIngredient || composition.trim(), strengthValue: "", strengthUnit: "" };
-}
-
-function nearestGstPercent(value: number | null) {
-  if (value === null) return null;
-  return gstPercentOptions.reduce((closest, option) => (Math.abs(option - value) < Math.abs(closest - value) ? option : closest));
-}
 
 type ProductRole = "vendor" | "admin";
 
@@ -144,24 +128,9 @@ export function ProductMaster({ role, initialQuery = "" }: { role: ProductRole; 
   const field = (name: keyof typeof emptyForm, value: string | number) => setForm((current) => ({ ...current, [name]: value }));
 
   const applyCatalogSuggestion = (suggestion: CatalogMedicineSuggestion) => {
-    const { genericName, strengthValue, strengthUnit } = parseComposition(suggestion.composition);
-    setForm((current) => ({
-      ...current,
-      tradeName: suggestion.name,
-      genericName: genericName || current.genericName,
-      strengthValue: strengthValue || current.strengthValue,
-      strengthUnit: strengthUnit || current.strengthUnit,
-      packType: suggestion.packType || current.packType,
-      hsnCode: suggestion.hsnCode || current.hsnCode,
-      gstPercent: nearestGstPercent(suggestion.gstPercent) !== null ? String(nearestGstPercent(suggestion.gstPercent)) : current.gstPercent,
-      drugSchedule: drugScheduleOptions.includes(suggestion.schedule) ? suggestion.schedule : current.drugSchedule,
-    }));
+    setForm((current) => ({ ...current, ...medicinePrefill(suggestion) }));
     setManufacturerQuery(suggestion.manufacturerName);
-    setCatalogNotice(
-      suggestion.isAvailable
-        ? ""
-        : `Reference catalogue flags this product as "${suggestion.indiaStatus}"${suggestion.statusDetail ? ` — ${suggestion.statusDetail}` : ""}. Review before submitting.`,
-    );
+    setCatalogNotice(referenceWarning(suggestion));
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
