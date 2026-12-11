@@ -4658,6 +4658,31 @@ export async function runPhase0IntegrationSuite() {
     await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: added.agentId, active: true } }), 200, "reactivate the new rider");
     await expectStatus(api("/api/admin/riders", { token: context.tokens.admin, method: "PATCH", json: { agentId: rider.id, active: false } }), 409, "a rider with a delivery in progress cannot be paused");
 
+    // An order not yet picked up can be moved to another rider, or taken back.
+    await expectStatus(api("/api/delivery", { token: context.tokens.deliveryTwo, json: { availabilityStatus: "available", ...nextGpsProof() } }), 200, "second rider goes online");
+    const riderTwo = (await expectStatus(api("/api/admin/operations", { token: context.tokens.admin }), 200, "load both riders")).payload.deliveryAgents.find((a) => a.id !== rider.id && ["available", "online"].includes(a.availabilityStatus));
+    assert.ok(riderTwo?.id, "a second rider is online");
+    const waiting = (await expectStatus(api("/api/orders", { token: context.tokens.customer, json: { items: [{ inventoryId: codBatch.id, quantity: 1 }], paymentMethod: "cod", deliveryMethod: "urmed", placeOfSupplyStateCode: "36", customerAddressId: context.customerAddressId } }), 201, "create the order that will be moved")).payload.order.id;
+    for (const status of ["confirmed", "packed", "ready_for_pickup"]) await expectStatus(api(`/api/orders/${waiting}/tracking`, { token: context.tokens.vendor, json: { status, note: "To be moved" } }), 200, `moved order -> ${status}`);
+    const dispatch = (json, status, label, token = context.tokens.admin) => expectStatus(api("/api/admin/operations", { token, json: { orderId: waiting, ...json } }), status, label);
+    const sees = (token, status, label) => expectStatus(api(`/api/delivery?orderId=${waiting}`, { token }), status, label);
+    await dispatch({ action: "assign_delivery", reassign: true, agentId: rider.id }, 409, "an unassigned order cannot be moved");
+    await dispatch({ action: "assign_delivery", agentId: rider.id }, 200, "assign to the first rider");
+    await dispatch({ action: "assign_delivery", agentId: riderTwo.id }, 409, "assigning again by accident is still refused");
+    await dispatch({ action: "assign_delivery", reassign: true, agentId: rider.id }, 409, "moving to the same rider is refused");
+    await dispatch({ action: "unassign_delivery" }, 403, "only an administrator can remove a rider", context.tokens.vendor);
+    await dispatch({ action: "assign_delivery", reassign: true, agentId: riderTwo.id }, 200, "move to the second rider");
+    await sees(context.tokens.delivery, 404, "the first rider loses the job");
+    await sees(context.tokens.deliveryTwo, 200, "the second rider has it");
+    await dispatch({ action: "unassign_delivery" }, 200, "take it back");
+    await sees(context.tokens.deliveryTwo, 404, "the second rider loses it");
+    await dispatch({ action: "unassign_delivery" }, 409, "nothing left to remove");
+    await dispatch({ action: "assign_delivery", agentId: rider.id }, 200, "assign it again");
+    await expectStatus(api(`/api/orders/${waiting}/tracking`, { token: context.tokens.delivery, json: { status: "picked_up", ...nextGpsProof() } }), 200, "picked up");
+    await dispatch({ action: "assign_delivery", reassign: true, agentId: riderTwo.id }, 409, "cannot be moved after pickup");
+    await dispatch({ action: "unassign_delivery" }, 409, "cannot be taken back after pickup");
+    await sees(context.tokens.delivery, 200, "the rider carrying it keeps it");
+
     // A delivery that cannot be made: reported by the rider, then sent again or cancelled by the pharmacy.
     const missed = await createAndAdvanceUrmedCod(1, "COD-FAILED");
     const move = (token, json, status, label) => expectStatus(api(`/api/orders/${missed.orderId}/tracking`, { token, json }), status, label);

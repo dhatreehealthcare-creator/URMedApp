@@ -268,6 +268,8 @@ export async function GET(request: Request) {
   } catch(error){return errorResponse(error);}
 }
 
+const NOT_MOVABLE = "This delivery can only be moved before the rider picks it up. Afterwards, the rider uses \"Couldn't deliver\".";
+
 export async function POST(request: Request){
   try{
     const profile=await requireAdminProfile(request); const body=await request.json() as Record<string,unknown>; const action=String(body.action??"");
@@ -345,6 +347,8 @@ export async function POST(request: Request){
           const orderId = Number(body.orderId);
           const agentId = Number(body.agentId);
           const actorId = profile.id;
+          // Moving a delivery is only for an order a rider has been given but not yet picked up.
+          const moving = body.reassign === true;
           if (!Number.isInteger(orderId) || !Number.isInteger(agentId)) {
             return Response.json({ error: "Order and delivery agent are required" }, { status: 400 });
           }
@@ -364,8 +368,11 @@ export async function POST(request: Request){
                 `,
                 [agentId],
               );
-              if (!order || order.deliveryMethod !== "urmed" || order.deliveryStatus !== "ready_for_pickup" || ["completed", "cancelled"].includes(order.orderStatus)) {
-                return Response.json({ error: "Only ready-for-pickup Medby orders can be assigned" }, { status: 409 });
+              if (!order || order.deliveryMethod !== "urmed" || order.deliveryStatus !== (moving ? "assigned" : "ready_for_pickup") || ["completed", "cancelled"].includes(order.orderStatus)) {
+                return Response.json({ error: moving ? NOT_MOVABLE : "Only ready-for-pickup Medby orders can be assigned" }, { status: 409 });
+              }
+              if (moving && await tx.queryOne("SELECT id FROM delivery_assignments WHERE order_id = $1 AND agent_id = $2 AND status <> 'cancelled'", [orderId, agentId])) {
+                return Response.json({ error: "This rider already has the delivery" }, { status: 409 });
               }
               if (!agent || agent.status !== "active" || !["available", "online"].includes(agent.availabilityStatus)) {
                 return Response.json({ error: "Delivery agent is unavailable" }, { status: 409 });
@@ -387,6 +394,9 @@ export async function POST(request: Request){
                 `UPDATE delivery_assignments SET status = 'cancelled' WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled')`,
                 [orderId],
               );
+              if (moving) {
+                await tx.execute("UPDATE orders SET delivery_status = 'ready_for_pickup' WHERE id = $1 AND delivery_status = 'assigned'", [orderId]);
+              }
               await tx.execute(
                 `INSERT INTO delivery_assignments (order_id, agent_id, assigned_by_profile_id, status) VALUES ($1, $2, $3, 'assigned')`,
                 [orderId, agentId, actorId],
@@ -400,13 +410,13 @@ export async function POST(request: Request){
                 [orderId],
               );
               await tx.execute(
-                `INSERT INTO delivery_events (order_id, status, actor_profile_id, note) VALUES ($1, 'assigned', $2, 'Medby delivery agent assigned')`,
-                [orderId, actorId],
+                "INSERT INTO delivery_events (order_id, status, actor_profile_id, note) VALUES ($1, 'assigned', $2, $3)",
+                [orderId, actorId, moving ? "Delivery moved to another rider" : "Medby delivery agent assigned"],
               );
               await appendAuditEventInTransaction(tx, {
                 vendorId: Number(order.vendorId),
                 actorProfileId: actorId,
-                action: "delivery.assigned",
+                action: moving ? "delivery.reassigned" : "delivery.assigned",
                 entityType: "order",
                 entityId: orderId,
                 before: { deliveryStatus: order.deliveryStatus },
@@ -421,6 +431,22 @@ export async function POST(request: Request){
             }
             throw error;
           }
+        }
+        if (action === "unassign_delivery") {
+          const orderId = Number(body.orderId);
+          if (!Number.isInteger(orderId)) return Response.json({ error: "Order is required" }, { status: 400 });
+          return conn.transaction(async (tx) => {
+            const order = await tx.queryOne<{ vendorId: number }>(
+              `SELECT vendor_id AS "vendorId" FROM orders WHERE id = $1 AND delivery_method = 'urmed' AND delivery_status = 'assigned' AND order_status NOT IN ('completed', 'cancelled') FOR UPDATE`,
+              [orderId],
+            );
+            if (!order) return Response.json({ error: NOT_MOVABLE }, { status: 409 });
+            await tx.execute("UPDATE delivery_assignments SET status = 'cancelled' WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled')", [orderId]);
+            await tx.execute("UPDATE orders SET delivery_status = 'ready_for_pickup', updated_at = CURRENT_TIMESTAMP WHERE id = $1", [orderId]);
+            await tx.execute("INSERT INTO delivery_events (order_id, status, actor_profile_id, note) VALUES ($1, 'ready_for_pickup', $2, 'Rider removed from this delivery')", [orderId, profile.id]);
+            await appendAuditEventInTransaction(tx, { vendorId: Number(order.vendorId), actorProfileId: profile.id, action: "delivery.unassigned", entityType: "order", entityId: orderId, requestId });
+            return Response.json({ unassigned: true });
+          });
         }
         return Response.json({ error: "Admin operation is invalid" }, { status: 400 });
       }
@@ -451,10 +477,12 @@ export async function POST(request: Request){
       if(action==="assign_delivery"){
         const orderId=Number(body.orderId),agentId=Number(body.agentId);
         const actorId=profile.id;
+        const moving=body.reassign===true;
         if(!Number.isInteger(orderId)||!Number.isInteger(agentId))return Response.json({error:"Order and delivery agent are required"},{status:400});
         const order=await db.prepare(`SELECT id,vendor_id AS vendorId,delivery_method AS deliveryMethod,delivery_status AS deliveryStatus,order_status AS orderStatus FROM orders WHERE id=?`).bind(orderId).first<{id:number;vendorId:number;deliveryMethod:string;deliveryStatus:string;orderStatus:string}>();
         const agent=await db.prepare(`SELECT da.id,da.availability_status AS availabilityStatus,profile.status FROM delivery_agents da JOIN account_profiles profile ON profile.id=da.profile_id WHERE da.id=?`).bind(agentId).first<{id:number;availabilityStatus:string;status:string}>();
-        if(!order||order.deliveryMethod!=="urmed"||order.deliveryStatus!=="ready_for_pickup"||["completed","cancelled"].includes(order.orderStatus))return Response.json({error:"Only ready-for-pickup Medby orders can be assigned"},{status:409});
+        if(!order||order.deliveryMethod!=="urmed"||order.deliveryStatus!==(moving?"assigned":"ready_for_pickup")||["completed","cancelled"].includes(order.orderStatus))return Response.json({error:moving?NOT_MOVABLE:"Only ready-for-pickup Medby orders can be assigned"},{status:409});
+        if(moving&&await db.prepare("SELECT id FROM delivery_assignments WHERE order_id=? AND agent_id=? AND status<>'cancelled'").bind(orderId,agentId).first())return Response.json({error:"This rider already has the delivery"},{status:409});
         if(!agent||agent.status!=="active"||!["available","online"].includes(agent.availabilityStatus))return Response.json({error:"Delivery agent is unavailable"},{status:409});
         try {
           const policy = await getCodCustodyPolicy(db, agentId);
@@ -471,16 +499,33 @@ export async function POST(request: Request){
         try {
           await db.batch([
             db.prepare(`UPDATE delivery_assignments SET status='cancelled' WHERE order_id=? AND status NOT IN ('delivered','cancelled')`).bind(orderId),
+            // If the rider picked it up meanwhile, this changes nothing and the insert below is refused, undoing the whole batch.
+            ...(moving?[db.prepare("UPDATE orders SET delivery_status='ready_for_pickup' WHERE id=? AND delivery_status='assigned'").bind(orderId)]:[]),
             db.prepare(`INSERT INTO delivery_assignments (order_id,agent_id,assigned_by_profile_id,status) VALUES (?,?,?,'assigned')`).bind(orderId,agentId,actorId),
             db.prepare(`UPDATE orders SET delivery_status='assigned',order_status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND delivery_method='urmed' AND delivery_status='ready_for_pickup' AND order_status NOT IN ('completed','cancelled')`).bind(orderId),
-            db.prepare(`INSERT INTO delivery_events (order_id,status,actor_profile_id,note) VALUES (?,'assigned',?,'Medby delivery agent assigned')`).bind(orderId,actorId),
+            db.prepare("INSERT INTO delivery_events (order_id,status,actor_profile_id,note) VALUES (?,'assigned',?,?)").bind(orderId,actorId,moving?"Delivery moved to another rider":"Medby delivery agent assigned"),
           ]);
         } catch (error) {
           if (/delivery_assignment_invalid/i.test(error instanceof Error ? error.message : "")) return Response.json({error:"Order or rider availability changed. Refresh dispatch and retry."},{status:409});
           throw error;
         }
-        await appendAuditEvent({vendorId:order.vendorId,actorProfileId:actorId,action:"delivery.assigned",entityType:"order",entityId:orderId,before:{deliveryStatus:order.deliveryStatus},after:{deliveryStatus:"assigned",agentId},requestId:request.headers.get("cf-ray")??""});
+        await appendAuditEvent({vendorId:order.vendorId,actorProfileId:actorId,action:moving?"delivery.reassigned":"delivery.assigned",entityType:"order",entityId:orderId,before:{deliveryStatus:order.deliveryStatus},after:{deliveryStatus:"assigned",agentId},requestId:request.headers.get("cf-ray")??""});
         return Response.json({assigned:true});
+      }
+      if(action==="unassign_delivery"){
+        const orderId=Number(body.orderId);
+        if(!Number.isInteger(orderId))return Response.json({error:"Order is required"},{status:400});
+        const waiting="delivery_method='urmed' AND delivery_status='assigned' AND order_status NOT IN ('completed','cancelled')";
+        const order=await db.prepare(`SELECT vendor_id AS vendorId FROM orders WHERE id=? AND ${waiting}`).bind(orderId).first<{vendorId:number}>();
+        if(!order)return Response.json({error:NOT_MOVABLE},{status:409});
+        const stillWaiting=`EXISTS (SELECT 1 FROM orders WHERE id=? AND ${waiting})`;
+        await db.batch([
+          db.prepare(`UPDATE delivery_assignments SET status='cancelled' WHERE order_id=? AND status NOT IN ('delivered','cancelled') AND ${stillWaiting}`).bind(orderId,orderId),
+          db.prepare(`INSERT INTO delivery_events (order_id,status,actor_profile_id,note) SELECT ?,'ready_for_pickup',?,'Rider removed from this delivery' WHERE ${stillWaiting}`).bind(orderId,profile.id,orderId),
+          db.prepare(`UPDATE orders SET delivery_status='ready_for_pickup',updated_at=CURRENT_TIMESTAMP WHERE id=? AND ${waiting}`).bind(orderId),
+        ]);
+        await appendAuditEvent({vendorId:order.vendorId,actorProfileId:profile.id,action:"delivery.unassigned",entityType:"order",entityId:orderId,requestId:request.headers.get("cf-ray")??""});
+        return Response.json({unassigned:true});
       }
       return Response.json({error:"Admin operation is invalid"},{status:400});
     });
