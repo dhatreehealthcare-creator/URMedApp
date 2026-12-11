@@ -34,8 +34,13 @@ function niceStep(range: number) {
   return power * ([1, 2, 2.5, 5, 10].find((factor) => factor * power >= rough) ?? 10);
 }
 
-/** An amount over time: net sales here and on Sales Reports, spending on Expenses. A point can be a day, week or month. */
-export function SalesChart({ points, per = "day", measure = "Net sales" }: { points: { day: string; netSalesPaise: number; title?: string }[]; per?: string; measure?: string }) {
+/**
+ * An amount over time: net sales here and on Sales Reports, spending on Expenses, delivered orders on Home Delivery.
+ * A point can be a day, week or month. With unit "count", the value is a number of things rather than paise.
+ */
+export function SalesChart({ points, per = "day", measure = "Net sales", unit = "money" }: { points: { day: string; netSalesPaise: number; title?: string }[]; per?: string; measure?: string; unit?: "money" | "count" }) {
+  const counting = unit === "count";
+  const shownValue = (value: number) => (counting ? count(value) : rupees(value));
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
@@ -52,9 +57,10 @@ export function SalesChart({ points, per = "day", measure = "Net sales" }: { poi
   const height = 220, left = 46, right = 18, top = 12, bottom = 28;
   const values = points.map((point) => point.netSalesPaise);
   const lowest = Math.min(0, ...values);
-  // With no sales at all, still draw a readable axis up to ₹1,000.
-  const highest = Math.max(0, ...values) || (lowest ? 0 : 100_000);
-  const step = niceStep(highest - lowest);
+  // With nothing at all, still draw a readable axis (up to ₹1,000, or 5).
+  const highest = Math.max(0, ...values) || (lowest ? 0 : counting ? 5 : 100_000);
+  // Counts only step in whole numbers.
+  const step = counting ? Math.max(1, Math.ceil(niceStep(highest - lowest))) : niceStep(highest - lowest);
   const max = Math.max(step, Math.ceil(highest / step) * step), min = Math.floor(lowest / step) * step;
   const x = (index: number) => left + (points.length === 1 ? (width - left - right) / 2 : (index * (width - left - right)) / (points.length - 1));
   const y = (value: number) => top + ((max - value) / (max - min)) * (height - top - bottom);
@@ -79,7 +85,7 @@ export function SalesChart({ points, per = "day", measure = "Net sales" }: { poi
         setHover(Math.min(points.length - 1, Math.max(0, index)));
       }}>
       <defs><linearGradient id="adminSalesFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#087F5B" stopOpacity=".24" /><stop offset="1" stopColor="#087F5B" stopOpacity=".02" /></linearGradient></defs>
-      {ticks.map((tick) => <g key={tick}><line className={styles.grid} x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} /><text className={styles.tick} textAnchor="end" x={left - 8} y={y(tick) + 4}>{axisLabel(tick)}</text></g>)}
+      {ticks.map((tick) => <g key={tick}><line className={styles.grid} x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} /><text className={styles.tick} textAnchor="end" x={left - 8} y={y(tick) + 4}>{counting ? count(tick) : axisLabel(tick)}</text></g>)}
       {points.length > 1 && <path d={`${line} L ${x(points.length - 1)} ${y(0)} L ${x(0)} ${y(0)} Z`} fill="url(#adminSalesFill)" />}
       <path d={line} fill="none" stroke="#087F5B" strokeLinecap="round" strokeWidth="2.5" />
       {hover !== null && <line className={styles.crosshair} x1={x(hover)} x2={x(hover)} y1={top} y2={height - bottom} />}
@@ -88,8 +94,8 @@ export function SalesChart({ points, per = "day", measure = "Net sales" }: { poi
         {labelled(index) && <text className={styles.tick} textAnchor={index === points.length - 1 && points.length > 1 ? "end" : "middle"} x={x(index)} y={height - 8}>{dayLabel(point.day)}</text>}
       </g>)}
     </svg>
-    {shown && <div className={styles.tooltip} style={{ left: Math.min(width - 130, Math.max(0, x(hover!) - 65)), top: Math.max(0, y(shown.netSalesPaise) - 54) }}><small>{shown.title ?? dayLabel(shown.day, true)}</small><strong>{rupees(shown.netSalesPaise)}</strong></div>}
-    <table className={styles.srOnly}><caption>{measure} per {per}</caption><tbody>{points.map((point) => <tr key={point.day}><th scope="row">{point.title ?? dayLabel(point.day, true)}</th><td>{rupees(point.netSalesPaise)}</td></tr>)}</tbody></table>
+    {shown && <div className={styles.tooltip} style={{ left: Math.min(width - 130, Math.max(0, x(hover!) - 65)), top: Math.max(0, y(shown.netSalesPaise) - 54) }}><small>{shown.title ?? dayLabel(shown.day, true)}</small><strong>{shownValue(shown.netSalesPaise)}</strong></div>}
+    <table className={styles.srOnly}><caption>{measure} per {per}</caption><tbody>{points.map((point) => <tr key={point.day}><th scope="row">{point.title ?? dayLabel(point.day, true)}</th><td>{shownValue(point.netSalesPaise)}</td></tr>)}</tbody></table>
   </div>;
 }
 

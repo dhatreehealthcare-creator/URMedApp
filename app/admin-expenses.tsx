@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, ChartColumnBig, ChevronRight, ChartPie, Download, FileText, Layers, List, Plus, RefreshCw, Search, Store, TrendingUp, Wallet, X } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { SalesChart } from "./admin-dashboard";
+import { Donut } from "./admin-donut";
 import { Pager } from "./admin-store-ledgers";
 import { defaultReportDateRange, istDateString } from "../lib/date-controls";
 import shared from "./admin-registrations.module.css";
@@ -47,23 +48,8 @@ function HeadChart({ heads, total }: { heads: Payload["byHead"]; total: number }
   const slices = heads.slice(0, SLICE_COLOURS.length).map((head, index) => ({ label: head.expenseHead, amountPaise: head.amountPaise, colour: SLICE_COLOURS[index]! }));
   const rest = heads.slice(SLICE_COLOURS.length);
   if (rest.length) slices.push({ label: `${rest.length} other ${rest.length === 1 ? "head" : "heads"}`, amountPaise: rest.reduce((sum, head) => sum + head.amountPaise, 0), colour: REST_COLOUR });
-  // Each ring segment starts where the ones before it end; the circle's length is 100.
-  const starts = slices.map((_, index) => slices.slice(0, index).reduce((sum, slice) => sum + (slice.amountPaise * 100) / total, 0));
-  return <div className={styles.donut}>
-    <div className={styles.ring}>
-      <svg aria-hidden="true" viewBox="0 0 42 42">
-        {slices.map((slice, index) => {
-          const length = (slice.amountPaise * 100) / total;
-          const drawn = Math.max(0.2, length - (slices.length > 1 ? 0.6 : 0));
-          return <circle cx="21" cy="21" fill="none" key={slice.label} r="15.9155" stroke={slice.colour} strokeDasharray={`${drawn} ${100 - drawn}`} strokeDashoffset={25 - starts[index]!} strokeWidth="7" />;
-        })}
-      </svg>
-      <div><strong>{cardMoney(total)}</strong><small>Selected period</small></div>
-    </div>
-    <ul>
-      {slices.map((slice) => <li key={slice.label}><i style={{ background: slice.colour }} /><span>{slice.label}<small>{money(slice.amountPaise)}</small></span><strong>{share(slice.amountPaise, total)}</strong></li>)}
-    </ul>
-  </div>;
+  return <Donut caption="Selected period" centre={cardMoney(total)} total={total}
+    slices={slices.map((slice) => ({ label: slice.label, value: slice.amountPaise, colour: slice.colour, detail: money(slice.amountPaise) }))} />;
 }
 
 function AddExpense({ heads, onClose, onSaved }: { heads: string[]; onClose: () => void; onSaved: (date: string) => void }) {

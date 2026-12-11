@@ -10,8 +10,9 @@
 | 06 | Stock Reports | Implemented 11 December 2026; approved |
 | 07 | Sales Reports | Implemented 11 December 2026; approved |
 | 08 | Expenses | Implemented 11 December 2026; approved |
-| 09 | Balance Sheet (readiness notice) | Implemented 11 December 2026; awaiting owner review. The Balance Sheet itself does not exist |
-| 10 onwards | Home Delivery and others | Not started. They keep their earlier design inside the new frame. |
+| 09 | Balance Sheet (readiness notice) | Implemented 11 December 2026; approved. The Balance Sheet itself does not exist |
+| 10 | Home Delivery Report | Implemented 11 December 2026; awaiting owner review |
+| Others | Vendor approvals, Product Master, COD custody, Razorpay settlements, rider assignment, Settings | No approved design. They keep their earlier look inside the new frame. |
 
 ## Page 01 against the approved mockup
 
@@ -139,3 +140,14 @@
 | Breadcrumb, title, unavailable notice, illustration | Matches | |
 | Five prerequisite cards | Matches | statuses follow the records (Pending Approval, Not Validated, Required) instead of "Required" on all; each card adds where it stands today; a "status as of" date |
 | Sidebar | Balance Sheet added after Home Delivery | Users & Access not built (no approved design) |
+
+## Page 10 against the approved mockup
+
+| Area | Status | Difference from the mockup |
+|---|---|---|
+| Breadcrumb, title, four cards | Matches | each card says what it counts; Total includes cancelled |
+| Filters, Reset, Export | Matches | two date fields; search is order ID, store or rider (not customer) |
+| Orders table | Matches | payment shows mode and recorded status; modes are Online and COD only (UPI/Card are not recorded) |
+| View details | Matches | dialog with order, delivery, payment, cash record and status history |
+| Status overview, performance trend | Matches | trend counts delivered orders by order date |
+| Sidebar | Home Delivery has Delivery Report and Assign riders | the rider assignment tool moved to its own entry, unchanged |

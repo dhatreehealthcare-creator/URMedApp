@@ -96,3 +96,12 @@ The audit findings TF-020 and TF-022 to TF-025 were repaired in Stage 2B; the le
 | # | Question | Current behaviour |
 |---|---|---|
 | D26 | The mockup lists Profit & Loss as a prerequisite, while the cutover plan (CUT-OD-12) delivers the Balance Sheet first and Profit & Loss later. Which is right? | The page follows the mockup; the records are unchanged |
+
+## Page 10
+
+| # | Question or blocker | Current behaviour |
+|---|---|---|
+| B6 | COD cash collection is not proven on delivery (SA-002). Needs an approved cash workflow. | Shown as "Marked paid", with a warning; unchanged |
+| D27 | Should there be a delivery-time target (SLA)? | None shown. The earlier SLA, distance, fee, method and rider filters are not on the new page; the API still accepts them |
+| D28 | Should the trend count by delivery date instead of order date? | By order date, so it matches the Delivered card |
+| N4 | Distance needs the pharmacy to publish its location. | "Not available" until then |

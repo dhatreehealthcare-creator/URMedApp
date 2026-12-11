@@ -10,7 +10,7 @@ import styles from "./admin-portal.module.css";
 
 export type AdminSection =
   | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "products" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
-  | "stock_reports" | "sales_reports" | "expense_reports" | "delivery" | "balance_sheet" | "settings" | "architecture";
+  | "stock_reports" | "sales_reports" | "expense_reports" | "delivery" | "delivery_assign" | "balance_sheet" | "settings" | "architecture";
 export type AdminSearchScope = "registrations" | "stores" | "products" | "delivery";
 export type AdminPendingCounts = { vendorRegistrations: number; productApprovals: number; prescriptionReviews: number; lowStock: number };
 
@@ -31,7 +31,9 @@ const NAV: NavItem[] = [
   { key: "stock_reports", label: "Stock Reports", icon: <ChartColumnBig size={19} /> },
   { key: "sales_reports", label: "Sales Reports", icon: <ChartLine size={19} /> },
   { key: "expense_reports", label: "Expenses", icon: <WalletCards size={19} /> },
-  { key: "delivery", label: "Home Delivery", icon: <Truck size={19} /> },
+  { key: "delivery", label: "Home Delivery", icon: <Truck size={19} />, children: [
+    { key: "delivery", label: "Delivery Report" }, { key: "delivery_assign", label: "Assign riders" },
+  ] },
   { key: "balance_sheet", label: "Balance Sheet", icon: <Scale size={19} /> },
   { key: "settings", label: "Settings", icon: <Settings size={19} />, children: [
     { key: "settings", label: "System & email" }, { key: "architecture", label: "Database & archive" },

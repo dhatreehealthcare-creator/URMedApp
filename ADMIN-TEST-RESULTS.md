@@ -209,3 +209,16 @@ Read-only, as the staging administrator, at 957 px wide. Nothing was saved.
 | Balance Sheet | notice and five statuses shown, no figures. Found the message squeezed into a narrow column at this width; fixed in `e7cd698`, redeployed (version `1fa0ff38-b0b9-482d-9519-0dee2ff89e21`) and rechecked |
 
 This replaces the earlier "not yet checked" notes for these pages.
+
+# Page 10 Home Delivery Report, 11 December 2026
+
+| Suite | Result |
+|---|---|
+| Unit and source tests | 594 passed, 0 failed, 1 skipped |
+| PostgreSQL, all 37 files | 283 passed, 0 failed |
+| Home delivery on PostgreSQL (`PG_ADMIN_DELIVERY_TEST=1`) | 12 checks passed: access, status groups (including cancelled and unknown), all filters and search, Indian days, pagination, trend reconciliation, delivery vs payment status and cash records, location and customer privacy, status history, nothing changed by viewing, export of all 130 rows, empty and too-long ranges |
+| API integration on D1 against the production build | passed |
+| TypeScript, production build | passed |
+| Lint | 0 errors (31 existing warnings) |
+
+Headless Chrome with sample data: page and details dialog at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no overflow. Combined filters, exact-step filter, pagination, export, Reset, details and history, empty, error, export-failure and history-failure states, and the Assign riders entry worked; no script errors.

@@ -1839,6 +1839,13 @@ export async function runPhase0IntegrationSuite() {
       token: context.tokens.admin,
     }), 200, "stable delivery totals");
     assert.deepEqual(repeatedDelivery.payload.summary, delivery.payload.summary);
+
+    // Home Delivery screen on D1: the cards, the trend and any cash record load, and add up.
+    const screen = await expectStatus(api(`/api/admin/reports/home-delivery?dateFrom=${dateFrom}&dateTo=${dateTo}&details=1&pageSize=100`, { token: context.tokens.admin }), 200, "delivery screen data");
+    assert.equal(Object.values(screen.payload.groups).reduce((sum, value) => sum + value, 0), screen.payload.summary.total);
+    assert.equal(screen.payload.trend.reduce((sum, point) => sum + point.delivered, 0), screen.payload.groups.delivered);
+    assert.ok(screen.payload.stores.length);
+    assert.ok(screen.payload.rows.filter((row) => row.paymentMethod === "cod").every((row) => Object.hasOwn(row, "codCollection")));
     const crossStoreDelivery = await expectStatus(api(`/api/admin/reports/home-delivery?dateFrom=${dateFrom}&dateTo=${dateTo}&vendorId=${otherVendorId}&method=urmed&status=delivered&page=1&pageSize=5`, {
       token: context.tokens.admin,
     }), 200, "delivery report other-store scope");
@@ -1953,7 +1960,7 @@ export async function runPhase0IntegrationSuite() {
     const deliveryCsv = await expectStatus(api(`/api/admin/reports/home-delivery?${deliveryQuery}&format=csv`, {
       token: context.tokens.admin,
     }), 200, "home-delivery CSV report");
-    assertReportCsv(deliveryCsv, "medby-home-delivery-report.csv", "Order,Store,Method,Status,Rider,Assignment status,Payment method,Payment status,Delivery fee paise,Order total paise,Created at,Assigned at,Picked up at,Delivered at,Estimated straight-line distance km,Elapsed minutes,SLA status");
+    assertReportCsv(deliveryCsv, "medby-home-delivery-report.csv", "Order,Store,Method,Status,Status group,Rider,Assignment status,Payment method,Payment status,Delivery fee paise,Order total paise,Created at,Assigned at,Picked up at,Delivered at,Estimated straight-line distance km");
     for (const privateValue of ["URMED Test Customer", "0000000001", "17.4318", "78.4073", "17.4321", "78.4076"]) {
       assert.equal(deliveryCsv.text.includes(privateValue), false, `delivery CSV must not expose ${privateValue}`);
     }

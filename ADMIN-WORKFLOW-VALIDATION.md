@@ -268,3 +268,39 @@ Staging database, read on 11 December 2026: GL enabled for 0 entities; 76 accoun
 The statuses are written into the page. They do not update themselves: change `app/admin-balance-sheet.tsx` when a prerequisite is completed.
 
 **No accounting implementation or GL activation occurred:** no posting code, accounting API, migration, data or `gl_enabled` setting was changed.
+
+# Page 10 Home Delivery Report
+
+APIs reused: `GET /api/admin/reports/home-delivery` (extended with `details=1` and `group=`) and `GET /api/orders/[id]/tracking` (unchanged) for history. Read-only. No schema change.
+
+## What is listed
+
+Orders whose delivery method is pharmacy delivery or Medby rider, by the day they were placed (Indian time), up to 92 days and 5,000 orders at a time. Collect-in-store orders are not listed.
+
+## Status groups
+
+| Card | Delivery statuses |
+|---|---|
+| Delivered | delivered |
+| In Transit | picked_up, out_for_delivery |
+| Pending | awaiting_confirmation, pharmacist_review, confirmed, packed, ready_for_pickup, assigned |
+| Cancelled (in the total and chart, no card) | delivery or order cancelled, whatever step it reached |
+| Other | any unrecognised status; never counted as delivered or pending |
+
+Total Deliveries = all of the above. There is no failed or returned delivery status in the system; a later goods return leaves the delivery "delivered". Pending includes online orders still awaiting payment.
+
+## Chart and trend
+
+The ring uses the same filtered orders as the table and cards. The trend counts delivered orders by the day they were **placed**, so its points add up to the Delivered card. No delivery-time target, SLA or performance percentage is shown: none has been approved.
+
+## Payment and cash on delivery (SA-002, open)
+
+Payment status is shown exactly as recorded and apart from delivery status. The delivery workflow still marks a COD order paid when it is delivered, so the page calls this "Marked paid" and says it is not proof of cash. The details show the cash collection record if one exists, otherwise "None". No payment, custody or remittance behaviour changed.
+
+## Location privacy (SA-003, report part fixed)
+
+The report used a store's private registered coordinates when it had no published location. It now uses only the published location; otherwise distance is "Not available". No coordinates, customer name, phone or address are in the report or export. The other part of SA-003 (permission-check order in two vendor routes) was not touched.
+
+## Export
+
+CSV of the current filters, **all** matching orders (previously only the 100 on one page). Above 5,000 it refuses and asks for narrower filters. Added "Status group"; removed "Elapsed minutes" and "SLA status", which depended on an unapproved target.

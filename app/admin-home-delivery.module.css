@@ -1,0 +1,51 @@
+/* Home delivery report. Cards, filters, table and chart cards come from the sales and registrations styles. */
+.filters.filters { grid-template-columns: repeat(5, minmax(108px, 1fr)) minmax(170px, 1.4fr) auto auto; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+
+.layout .table td { overflow-wrap: break-word; }
+.order { display: inline-flex; align-items: center; gap: 8px; }
+.order svg { flex-shrink: 0; box-sizing: content-box; padding: 5px; border-radius: 8px; background: #E8F5EF; color: #087F5B; }
+.date { white-space: nowrap; }
+.status { display: inline-block; }
+.layout .table td small { color: #52667A; display: block; }
+.view { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #E3EDE9; border-radius: 10px; background: #fff; color: #102A43; cursor: pointer; }
+.view:hover { border-color: #087F5B; color: #087F5B; }
+.actionsHead { white-space: nowrap; }
+.deliveredPill { background: #E3F5EA; color: #0F7A3D; }
+.transitPill { background: #E2EEFC; color: #1D5FB0; }
+.pendingPill { background: #FDF0D2; color: #8A5A06; }
+.cancelledPill { background: #FCE4E5; color: #B4232A; }
+.otherPill { background: #EDF1F4; color: #52667A; }
+
+.dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #102A43; box-shadow: 0 24px 70px rgba(16, 42, 67, .28); }
+.dialog::backdrop { background: rgba(16, 42, 67, .45); }
+.dialog header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 14px 18px; border-bottom: 1px solid #EDF3F1; background: #fff; }
+.dialog h2 { min-width: 0; margin: 0; font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+.dialog header button { flex-shrink: 0; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #DCE7E3; border-radius: 10px; background: #fff; color: #243B53; cursor: pointer; }
+.body { padding: 4px 18px 18px; font-size: 13.5px; }
+.body h3 { margin: 14px 0 6px; color: #087F5B; font-size: 13px; font-weight: 800; }
+.body dl { margin: 0; }
+.body dl div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; border-bottom: 1px solid #EDF3F1; }
+.body dt { color: #52667A; }
+.body dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.body p { margin: 6px 0 0; color: #52667A; }
+.body p.warning { display: flex; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 11px; background: #FDF6E6; color: #8A5A06; font-size: 12.5px; }
+.warning svg { flex-shrink: 0; }
+.body ol { margin: 0; padding: 0; list-style: none; }
+.body li { padding: 6px 0 6px 14px; border-left: 2px solid #CBE3D8; }
+.body li strong, .body li small { display: block; }
+.body li small { color: #52667A; font-size: 11.5px; }
+
+@media (max-width: 1439px) {
+  .filters.filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .search { grid-column: auto; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .charts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); align-items: start; }
+}
+@media (max-width: 680px) {
+  .filters.filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .search { grid-column: 1 / -1; }
+  .filters > label:nth-of-type(5) { grid-column: 1 / -1; }
+}

@@ -36,7 +36,6 @@ test("there is one sales report screen, using the existing admin-only report API
   assert.match(page, /Date-wise/);
   assert.match(page, /Medicine-wise/);
   assert.match(read("../app/requirements-portal.tsx"), /<AdminSalesReports /);
-  assert.doesNotMatch(read("../app/admin-operational-reports.tsx"), /report === "sales"|id: "sales"/);
 });
 
 test("net and gross are labelled correctly, with no sample figures", () => {

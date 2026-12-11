@@ -30,7 +30,6 @@ test("one Expenses screen; the old entry form and report tab are gone", () => {
   assert.doesNotMatch(portal, /expense_entry|mode="accounts"/);
   assert.doesNotMatch(read("../app/admin-portal-shell.tsx"), /Expense entry/);
   assert.doesNotMatch(read("../app/operations-centers.tsx"), /Record expense|"expense"\)/);
-  assert.doesNotMatch(read("../app/admin-operational-reports.tsx"), /id: "expenses"|expenseHead/);
 });
 
 test("Add Expense sends the same fields and payment modes as before, once", () => {

@@ -12,18 +12,6 @@
 .layout table td { overflow-wrap: break-word; }
 td.date { white-space: nowrap; }
 
-.donut { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 16px; }
-.ring { position: relative; width: 156px; height: 156px; flex-shrink: 0; }
-.ring svg { width: 100%; height: 100%; }
-.ring > div { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; padding: 0 28px; text-align: center; }
-.ring strong { font-size: 15px; font-weight: 800; color: #102A43; overflow-wrap: anywhere; }
-.ring small { color: #52667A; font-size: 10.5px; }
-.donut ul { flex: 1 1 170px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.donut li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 13px; color: #102A43; }
-.donut li i { flex-shrink: 0; width: 11px; height: 11px; border-radius: 50%; }
-.donut li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.donut li small { display: block; color: #52667A; font-size: 11px; }
-
 .dialog { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #102A43; box-shadow: 0 24px 70px rgba(16, 42, 67, .28); }
 .dialog::backdrop { background: rgba(16, 42, 67, .45); }
 .dialog form { display: grid; gap: 10px; padding: 18px; }

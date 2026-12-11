@@ -25,7 +25,7 @@ const reportFields = [
   "originLongitude", "destinationLatitude", "destinationLongitude",
   "manufacturerKey", "nearBatchCount", "lowMedicineCount", "nearMedicineCount", "outMedicineCount", "expiredMedicineCount",
   "expiryDate", "reorderLevel", "category", "batchNumber",
-  "onlineTransactions", "offlineTransactions", "onlineNetPaise", "offlineNetPaise", "referenceNumber",
+  "onlineTransactions", "offlineTransactions", "onlineNetPaise", "offlineNetPaise", "referenceNumber", "orderStatus", "collectionStatus", "expectedPaise", "collectedPaise",
 ];
 const reportFieldNames = new Map(reportFields.map((field) => [field.toLowerCase(), field]));
 const numericReportFields = new Set([
@@ -668,7 +668,7 @@ export async function loadAdminExpenseReport(database: ReportDatabase, url: URL,
 
 type DeliveryCandidate = {
   orderId: number; orderNumber: string; vendorId: number; businessName: string; deliveryMethod: "pharmacy" | "urmed";
-  deliveryStatus: string; paymentMethod: "online" | "cod"; paymentStatus: string; deliveryFeePaise: number;
+  deliveryStatus: string; orderStatus?: string; paymentMethod: "online" | "cod"; paymentStatus: string; deliveryFeePaise: number;
   orderTotalPaise: number; createdAt: string; riderName: string; assignmentStatus: string;
   assignedAt: string | null; pickedUpAt: string | null; deliveredAt: string | null;
   originLatitude: string; originLongitude: string; destinationLatitude: string; destinationLongitude: string;
@@ -676,7 +676,26 @@ type DeliveryCandidate = {
 
 export type DeliveryReportRow = Omit<DeliveryCandidate, "originLatitude" | "originLongitude" | "destinationLatitude" | "destinationLongitude"> & {
   estimatedDistanceKm: number | null; elapsedMinutes: number; slaStatus: "met" | "missed" | "pending";
+  statusGroup: DeliveryStatusGroup; codCollection?: CodCollectionRecord | null;
 };
+
+export type DeliveryStatusGroup = "delivered" | "in_transit" | "pending" | "cancelled" | "other";
+
+/** What was actually recorded about a cash-on-delivery collection. Absent for most orders. */
+export type CodCollectionRecord = { status: string; expectedPaise: number; collectedPaise: number };
+
+/** The most orders one report or export covers. A larger selection is refused rather than cut short. */
+export const DELIVERY_REPORT_LIMIT = 5_000;
+
+const NOT_YET_PICKED_UP = ["awaiting_confirmation", "pharmacist_review", "confirmed", "packed", "ready_for_pickup", "assigned"];
+
+/** A cancelled order is cancelled whatever step it reached. An unrecognised status is never counted as pending or delivered. */
+export function deliveryStatusGroup(deliveryStatus: string, orderStatus = ""): DeliveryStatusGroup {
+  if (deliveryStatus === "cancelled" || orderStatus === "cancelled") return "cancelled";
+  if (deliveryStatus === "delivered") return "delivered";
+  if (deliveryStatus === "picked_up" || deliveryStatus === "out_for_delivery") return "in_transit";
+  return NOT_YET_PICKED_UP.includes(deliveryStatus) ? "pending" : "other";
+}
 
 function coordinate(value: string) {
   if (!value.trim()) return Number.NaN;
@@ -694,16 +713,18 @@ export function calculateDeliveryReportRow(candidate: DeliveryCandidate, slaTarg
   const slaStatus = !candidate.deliveredAt ? "pending" : elapsedMinutes <= slaTargetMinutes ? "met" : "missed";
   const { originLatitude: _originLatitude, originLongitude: _originLongitude, destinationLatitude: _destinationLatitude, destinationLongitude: _destinationLongitude, ...safe } = candidate;
   void _originLatitude; void _originLongitude; void _destinationLatitude; void _destinationLongitude;
-  return { ...safe, estimatedDistanceKm: Number.isFinite(rawDistance) ? Math.round(rawDistance * 10) / 10 : null, elapsedMinutes, slaStatus };
+  return { ...safe, estimatedDistanceKm: Number.isFinite(rawDistance) ? Math.round(rawDistance * 10) / 10 : null, elapsedMinutes, slaStatus,
+    statusGroup: deliveryStatusGroup(candidate.deliveryStatus, candidate.orderStatus) };
 }
 
-export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL, now = new Date()) {
+export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL, now = new Date(), options: { exportAll?: boolean } = {}) {
   const pg = isPostgres(database);
   const parameters = url.searchParams;
   const dates = parseReportDateRange(parameters, now, 92);
   const { page, pageSize } = pagination(parameters);
   const method = choice(parameters.get("method"), ["all", "pharmacy", "urmed"] as const, "all");
   const status = choice(parameters.get("status"), ["all", "awaiting_confirmation", "pharmacist_review", "confirmed", "packed", "ready_for_pickup", "assigned", "picked_up", "out_for_delivery", "delivered", "cancelled"] as const, "all");
+  const group = choice(parameters.get("group"), ["all", "delivered", "in_transit", "pending", "cancelled"] as const, "all");
   const rider = choice(parameters.get("rider"), ["all", "assigned", "unassigned"] as const, "all");
   const cod = choice(parameters.get("cod"), ["all", "cod", "prepaid", "due", "paid"] as const, "all");
   const sla = choice(parameters.get("sla"), ["all", "met", "missed", "pending"] as const, "all");
@@ -720,15 +741,15 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
   const query = boundedText(parameters.get("q"), 100);
   const search = like(query);
   const candidates = await reportAll<DeliveryCandidate>(database, `SELECT o.id AS orderId,o.order_number AS orderNumber,o.vendor_id AS vendorId,
-    v.business_name AS businessName,o.delivery_method AS deliveryMethod,o.delivery_status AS deliveryStatus,
+    v.business_name AS businessName,o.delivery_method AS deliveryMethod,o.delivery_status AS deliveryStatus,o.order_status AS orderStatus,
     o.payment_method AS paymentMethod,o.payment_status AS paymentStatus,o.delivery_fee_paise AS deliveryFeePaise,
     o.total_paise AS orderTotalPaise,o.created_at AS createdAt,COALESCE(rider_profile.name,'') AS riderName,
     COALESCE(assignment.status,'') AS assignmentStatus,assignment.assigned_at AS assignedAt,
     assignment.picked_up_at AS pickedUpAt,
     COALESCE(assignment.delivered_at,(SELECT MAX(event.created_at) FROM delivery_events event
       WHERE event.order_id=o.id AND event.status='delivered')) AS deliveredAt,
-    COALESCE(public_location.latitude,v.latitude) AS originLatitude,
-    COALESCE(public_location.longitude,v.longitude) AS originLongitude,
+    COALESCE(public_location.latitude,'') AS originLatitude,
+    COALESCE(public_location.longitude,'') AS originLongitude,
     o.latitude AS destinationLatitude,o.longitude AS destinationLongitude
     FROM orders o JOIN vendors v ON v.id=o.vendor_id
     LEFT JOIN vendor_public_locations public_location ON public_location.vendor_id=v.id
@@ -742,10 +763,11 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
       AND (?='all' OR o.delivery_status=?)
       AND (?='' OR lower(o.order_number) LIKE ? ESCAPE '\\' OR lower(v.business_name) LIKE ? ESCAPE '\\'
         OR lower(COALESCE(rider_profile.name,'')) LIKE ? ESCAPE '\\')
-    ORDER BY o.created_at DESC,o.id DESC LIMIT 5001`,
+    ORDER BY o.created_at DESC,o.id DESC LIMIT ${DELIVERY_REPORT_LIMIT + 1}`,
     [dates.dateFrom, dates.dateTo, vendorId, vendorId, method, method, status, status, query, search, search, search]);
-  if (candidates.length > 5_000) throw new AdminReportError("Narrow the delivery date range before running this report", 422);
+  if (candidates.length > DELIVERY_REPORT_LIMIT) throw new AdminReportError(`More than ${DELIVERY_REPORT_LIMIT} deliveries match. Narrow the dates or choose a store.`, 422);
   const rows = candidates.map((candidate) => calculateDeliveryReportRow(candidate, slaTargetMinutes, now)).filter((row) => {
+    if (group !== "all" && row.statusGroup !== group) return false;
     if (rider === "assigned" && !row.riderName) return false;
     if (rider === "unassigned" && row.riderName) return false;
     if (cod === "cod" && row.paymentMethod !== "cod") return false;
@@ -769,9 +791,10 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
   };
   rows.sort((left, right) => (direction === "asc" ? 1 : -1) * comparators[sort](left, right) || right.orderId - left.orderId);
   const total = rows.length;
-  const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize);
+  const pagedRows = options.exportAll ? rows : rows.slice((page - 1) * pageSize, page * pageSize);
+  const inGroup = (name: DeliveryStatusGroup) => rows.filter((row) => row.statusGroup === name).length;
   const distanceRows = rows.filter((row) => row.estimatedDistanceKm !== null);
-  return {
+  const result = {
     report: "home_delivery" as const,
     dates,
     slaTargetMinutes,
@@ -787,6 +810,36 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
       slaMissed: rows.filter((row) => row.slaStatus === "missed").length,
       averageEstimatedDistanceKm: distanceRows.length ? Math.round(distanceRows.reduce((sum, row) => sum + (row.estimatedDistanceKm ?? 0), 0) / distanceRows.length * 10) / 10 : null,
     },
-    pagination: pageMeta(page, pageSize, total),
+    groups: { delivered: inGroup("delivered"), inTransit: inGroup("in_transit"), pending: inGroup("pending"), cancelled: inGroup("cancelled"), other: inGroup("other") },
+    pagination: pageMeta(options.exportAll ? 1 : page, options.exportAll ? Math.max(1, total) : pageSize, total),
+  };
+  // What the Home Delivery screen needs on top of the figures: the trend, store choices and any cash records.
+  if (parameters.get("details") !== "1") return result;
+
+  const delivered = new Map<string, number>();
+  for (const row of rows) {
+    if (row.statusGroup !== "delivered") continue;
+    const day = istDateString(new Date(row.createdAt));
+    delivered.set(day, (delivered.get(day) ?? 0) + 1);
+  }
+  const trend: { day: string; delivered: number }[] = [];
+  for (let day = new Date(`${dates.dateFrom}T00:00:00Z`); day.toISOString().slice(0, 10) <= dates.dateTo; day.setUTCDate(day.getUTCDate() + 1)) {
+    const key = day.toISOString().slice(0, 10);
+    trend.push({ day: key, delivered: delivered.get(key) ?? 0 });
+  }
+  const codIds = pagedRows.filter((row) => row.paymentMethod === "cod").map((row) => row.orderId);
+  const [stores, collections] = await Promise.all([
+    reportAll<{ id: number; name: string }>(database, `SELECT v.id AS id,v.business_name AS name FROM vendors v
+      WHERE EXISTS (SELECT 1 FROM orders o WHERE o.vendor_id=v.id AND o.delivery_method IN ('pharmacy','urmed')) ORDER BY v.business_name,v.id LIMIT 500`, []),
+    codIds.length ? reportAll<{ orderId: number; collectionStatus: string; expectedPaise: number; collectedPaise: number }>(database,
+      `SELECT order_id AS orderId,status AS collectionStatus,expected_amount_paise AS expectedPaise,collected_amount_paise AS collectedPaise
+        FROM cod_collections WHERE order_id IN (${codIds.map(() => "?").join(",")})`, codIds) : Promise.resolve([]),
+  ]);
+  const cash = new Map(collections.map((item) => [Number(item.orderId), { status: item.collectionStatus, expectedPaise: Number(item.expectedPaise), collectedPaise: Number(item.collectedPaise) }]));
+  return {
+    ...result,
+    rows: pagedRows.map((row) => (row.paymentMethod === "cod" ? { ...row, codCollection: cash.get(Number(row.orderId)) ?? null } : row)),
+    trend,
+    stores: stores.map((store) => ({ id: Number(store.id), name: store.name })),
   };
 }

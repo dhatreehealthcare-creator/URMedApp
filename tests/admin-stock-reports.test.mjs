@@ -10,7 +10,6 @@ test("there is one stock report screen, using the existing admin-only report API
   assert.match(page, /Medicine-wise/);
   assert.match(page, /Manufacturer-wise/);
   assert.match(read("../app/requirements-portal.tsx"), /<AdminStockReports initialStatus=\{view\.filter\}/);
-  assert.doesNotMatch(read("../app/admin-operational-reports.tsx"), /report === "stock"|id: "stock"/);
 });
 
 test("export asks for every matching row, with the filters on screen", () => {

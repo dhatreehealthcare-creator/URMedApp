@@ -147,7 +147,7 @@ test("home-delivery report returns operational metrics without coordinates or cu
   assert.equal(unavailable.slaStatus, "pending");
 });
 
-test("every dedicated report API is admin-only, private, bounded, and UI uses authenticated requests", () => {
+test("every dedicated report API is admin-only, private and bounded", () => {
   for (const name of ["stock", "sales", "expenses", "home-delivery"]) {
     const source = readFileSync(new URL(`../app/api/admin/reports/${name}/route.ts`, import.meta.url), "utf8");
     assert.equal(source.match(/requireAdminProfile\(request\)/g)?.length, 1);
@@ -158,10 +158,4 @@ test("every dedicated report API is admin-only, private, bounded, and UI uses au
   assert.match(domain, /pageSize.*100/);
   assert.match(domain, /maximumDays = 366/);
   assert.doesNotMatch(domain, /balance sheet/i);
-  const component = readFileSync(new URL("../app/admin-operational-reports.tsx", import.meta.url), "utf8");
-  assert.match(component, /authenticatedFetch\(`\/api\/admin\/reports\/\$\{report\}/);
-  assert.match(component, /does not represent a balance sheet/i);
-  for (const deliveryFilter of ["rider", "sla", "minDistanceKm", "maxDistanceKm", "minFeePaise", "maxFeePaise"]) {
-    assert.match(component, new RegExp(`next\\.set\\(\"${deliveryFilter}\"`), `delivery UI must submit ${deliveryFilter}`);
-  }
 });
