@@ -1,5 +1,5 @@
 /* Balance Sheet readiness notice. */
-.hero { display: grid; grid-template-columns: minmax(200px, 340px) minmax(0, 1fr); align-items: center; gap: 30px; padding: 28px 34px; border: 6px solid #fff; border-radius: 18px; background: #E8F5EF; box-shadow: 0 6px 22px rgba(16, 42, 67, .06); }
+.hero { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1fr); align-items: center; gap: 30px; padding: 28px 34px; border: 6px solid #fff; border-radius: 18px; background: #E8F5EF; box-shadow: 0 6px 22px rgba(16, 42, 67, .06); }
 .art { width: 100%; max-width: 320px; justify-self: center; }
 .hero > div { padding-left: 30px; border-left: 1px solid #CBE3D8; }
 .hero h2 { margin: 0; color: #102A43; font-size: clamp(22px, 2.4vw, 34px); font-weight: 800; line-height: 1.2; }
