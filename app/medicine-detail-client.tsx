@@ -38,6 +38,7 @@ type DetailPayload = {
   product: CatalogItemDto;
   categoryName?: string;
   clinicalInfo: CatalogClinicalInfo;
+  referenceInfo?: { uses: string[]; sideEffects: string[] } | null;
   alternatives: CatalogAlternativeEntry[];
   verifiedAlternatives?: CatalogAlternativeEntry[];
   unverifiedAlternatives?: CatalogAlternativeEntry[];
@@ -186,15 +187,19 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   const tabBody = (): React.ReactNode => {
     if (!product || !clinical) return null;
     const pending = <p className="md-pending">This section has not yet been reviewed or verified by Medby&apos;s clinical team, so no information is shown. Please follow your doctor&apos;s or pharmacist&apos;s advice.</p>;
+    const unreviewed = (items?: string[]) => items?.length ? <>
+      <p className="md-review-note" role="note"><AlertTriangle size={14} /> From a general medicine database, not reviewed by a Medby pharmacist. It may be incomplete. Ask your doctor or pharmacist before relying on it.</p>
+      <ul className="md-reference-list">{items.map((item) => <li key={item}>{item}</li>)}</ul>
+    </> : null;
     switch (tab) {
       case "details": return <p>{clinical.plainDescription || product.composition || "Product overview is pending clinical review."}{clinical.howItWorks ? <><br /><br /><b>How it works: </b>{clinical.howItWorks}</> : null}</p>;
       case "composition":
         return product.ingredients.length
           ? <ul className="md-ingredients">{product.ingredients.map((ing, i) => <li key={`${ing.normalizedName}-${i}`}><span>{ing.name}</span><b>{[ing.strengthValue, ing.strengthUnit].filter(Boolean).join(" ") || "As per pack"}</b></li>)}</ul>
           : <p>{product.composition || "Composition is under catalogue verification."}</p>;
-      case "uses": return clinical.approvedUses ? <p>{clinical.approvedUses}</p> : pending;
+      case "uses": return clinical.approvedUses ? <p>{clinical.approvedUses}</p> : unreviewed(data?.referenceInfo?.uses) ?? pending;
       case "dosage": return clinical.directionsForUse ? <p>{clinical.directionsForUse}</p> : pending;
-      case "effects": return clinical.commonSideEffects ? <p>{clinical.commonSideEffects}</p> : pending;
+      case "effects": return clinical.commonSideEffects ? <p>{clinical.commonSideEffects}</p> : unreviewed(data?.referenceInfo?.sideEffects) ?? pending;
       case "safety": return clinical.importantWarnings || clinical.storageInstructions
         ? <>{clinical.importantWarnings && <p>{clinical.importantWarnings}</p>}{clinical.storageInstructions && <p><b>Storage: </b>{clinical.storageInstructions}</p>}</>
         : pending;
@@ -346,7 +351,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
               <div className="md-about-text" role="tabpanel" id={`md-panel-${tab}`} aria-labelledby={`md-tab-${tab}`}>
                 <h2>{tab === "details" ? "About this Medicine" : TABS.find((t) => t.id === tab)?.label}</h2>
                 {tabBody()}
-                {clinical.needsClinicalReview && (
+                {clinical.needsClinicalReview && !((tab === "uses" && data?.referenceInfo?.uses.length) || (tab === "effects" && data?.referenceInfo?.sideEffects.length)) && (
                   <p className="md-review-note"><AlertTriangle size={14} /> Clinical overview not yet reviewed; only verified pack and regulatory fields are shown as facts.</p>
                 )}
               </div>

@@ -12,6 +12,7 @@ import {
 } from "./medicine-matching.ts";
 import { currentOperationalVendorPredicate } from "./operational-vendor.ts";
 import { attachPublishedVendorLocation } from "./vendor-public-location.ts";
+import { findReferenceMedicineInfo, type ReferenceMedicineInfo } from "./medicine-info.ts";
 import { searchCatalogMedicines, type CatalogMedicineSuggestion } from "./medicine-catalog-search.ts";
 
 export type CatalogSearchMode = "all" | "brand" | "generic" | "composition";
@@ -972,6 +973,8 @@ export async function getProductCatalogDetail(
 ): Promise<{
   product: CatalogItemDto;
   clinicalInfo: CatalogClinicalInfo;
+  /** Unreviewed third-party uses and side effects, for the parts a pharmacist has not written. */
+  referenceInfo: ReferenceMedicineInfo | null;
   composition: {
     genericName: string;
     composition: string;
@@ -1231,6 +1234,9 @@ export async function getProductCatalogDetail(
   const ingredientsMap = await loadIngredientsMap(conn, [productId]);
   const product = mapRawCatalogRow(rawProduct, ingredientsMap, pincode);
   const clinicalInfo = normalizeClinicalInfo(rawClinical, String(rawProduct.productInformation ?? ""));
+  const referenceInfo = clinicalInfo.approvedUses && clinicalInfo.commonSideEffects
+    ? null
+    : await findReferenceMedicineInfo(conn, [product.name, product.tradeName, `${product.tradeName} ${product.dosageForm}`]);
 
   const baselineSig = buildExactIngredientSignature(product.ingredients);
   const baselineProfile = toMatchProfile(product);
@@ -1578,6 +1584,7 @@ export async function getProductCatalogDetail(
   return {
     product,
     clinicalInfo,
+    referenceInfo,
     composition: {
       genericName: product.genericName,
       composition: product.composition,
