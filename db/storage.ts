@@ -1,10 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
+import { s3Storage, type S3Config } from "./s3-storage.ts";
 
 type StagingStorageConfig = {
   provider: string;
   url?: string;
   secretKey?: string;
   bucket?: string;
+  s3?: S3Config;
 };
 
 function stagingStorage(): R2Bucket {
@@ -50,6 +52,8 @@ export function getR2(): R2Bucket {
   const config = (globalThis as typeof globalThis & { __URMED_DOCUMENT_STORAGE__?: StagingStorageConfig })
     .__URMED_DOCUMENT_STORAGE__;
   if (config?.provider === "supabase") return stagingStorage();
+  // Chosen explicitly: a missing setting fails rather than writing somewhere else.
+  if (config?.provider === "s3") return s3Storage(config.s3 ?? {});
   if (config?.provider && config.provider !== "r2") {
     throw new Error("Medby secure document storage provider is invalid");
   }

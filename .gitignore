@@ -43,3 +43,9 @@ next-env.d.ts
 /outputs/
 /work/
 /.vinext/
+
+# Medicine source spreadsheets: large third-party data, kept on this computer only
+Seed/
+
+# Local assistant settings
+.claude/

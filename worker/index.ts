@@ -28,6 +28,10 @@ interface Env {
   SUPABASE_STORAGE_SECRET_KEY?: string;
   SUPABASE_STORAGE_BUCKET?: string;
   URMED_DOCUMENT_STORAGE?: string;
+  S3_BUCKET?: string;
+  S3_REGION?: string;
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   RAZORPAY_KEY_ID?: string;
@@ -201,11 +205,13 @@ function installRuntimeBindings(env: Env) {
   (globalThis as typeof globalThis & { __URMED_R2__?: R2Bucket }).__URMED_R2__ = env.BUCKET;
   (globalThis as typeof globalThis & { __URMED_DOCUMENT_STORAGE__?: {
     provider: string; url?: string; secretKey?: string; bucket?: string;
+    s3?: { bucket?: string; region?: string; accessKeyId?: string; secretAccessKey?: string };
   } }).__URMED_DOCUMENT_STORAGE__ = {
     provider: env.URMED_DOCUMENT_STORAGE ?? "r2",
     url: env.SUPABASE_URL,
     secretKey: env.SUPABASE_STORAGE_SECRET_KEY,
     bucket: env.SUPABASE_STORAGE_BUCKET,
+    s3: { bucket: env.S3_BUCKET, region: env.S3_REGION, accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
   };
   (globalThis as typeof globalThis & { __URMED_RUNTIME__?: Record<string, string | undefined> }).__URMED_RUNTIME__ = {
     URMED_USE_POSTGRES: env.URMED_USE_POSTGRES,
