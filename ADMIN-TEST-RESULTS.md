@@ -197,3 +197,15 @@ Headless Chrome at 1672, 1440, 1280, 1024, 768, 390 and 360 px: no horizontal ov
 ## Staging (Page 09)
 
 Commit `83b30dd`, version `2cf770d6-2cdc-4d19-91ff-b38dc73aba36`. `/admin` and `/` load; the GL APIs refuse signed-out requests (401); after deployment GL is enabled for 0 entities and there are 0 journal entries. The signed-in pages for 07, 08 and 09 have **not** been checked on staging: no administrator was signed in.
+
+## Signed-in check of pages 07–09 on staging, 11 December 2026
+
+Read-only, as the staging administrator, at 957 px wide. Nothing was saved.
+
+| Page | Result |
+|---|---|
+| Sales Reports | ₹27 net, 2 counter sales, 3 units, 1 store: matches the direct database read. Date, medicine, daily/weekly/monthly and CSV export agree; no errors or overflow |
+| Expenses | empty as expected (no expense records); all three views load; Export disabled with nothing to export; Add Expense shows the five fields and was closed without saving; old menu item gone |
+| Balance Sheet | notice and five statuses shown, no figures. Found the message squeezed into a narrow column at this width; fixed in `e7cd698`, redeployed (version `1fa0ff38-b0b9-482d-9519-0dee2ff89e21`) and rechecked |
+
+This replaces the earlier "not yet checked" notes for these pages.
