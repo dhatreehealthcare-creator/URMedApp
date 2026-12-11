@@ -103,7 +103,6 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      /* eslint-disable-next-line react-hooks/set-state-in-effect */
       setLoading(true); setError(""); setNotFound(false);
       try {
         const qs = /^\d{6}$/.test(pincode) ? `?pincode=${pincode}` : "";
@@ -203,7 +202,7 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
           <>
             <section className="alt-summary">
               <Link className="alt-sum-img" href={detailHref} aria-label={product.name}>
-                {product.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" src={product.imageUrl} /> : <Pill size={44} strokeWidth={1.3} />}
+                {product.imageUrl ? <img alt="" src={product.imageUrl} /> : <Pill size={44} strokeWidth={1.3} />}
               </Link>
               <div className="alt-sum-info">
                 <h1><Link href={detailHref}>{product.name}</Link> <span>({packOf(product)})</span></h1>
@@ -256,7 +255,7 @@ export function MedicineAlternativesClient({ productId, initialPincode = "" }: {
                     return (
                       <article className="md-alt alt-card" key={alt.id}>
                         <Link className="md-alt-img" href={medicineDetailUrl(alt.id, pincode)} aria-label={alt.name}>
-                          {alt.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" loading="lazy" src={alt.imageUrl} /> : <Pill size={36} strokeWidth={1.4} />}
+                          {alt.imageUrl ? <img alt="" loading="lazy" src={alt.imageUrl} /> : <Pill size={36} strokeWidth={1.4} />}
                           {alt.prescriptionRequired && <b className="sr-rx">Rx</b>}
                         </Link>
                         <h3><Link href={medicineDetailUrl(alt.id, pincode)}>{alt.name}</Link></h3>

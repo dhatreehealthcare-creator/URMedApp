@@ -103,6 +103,8 @@ function pastDate(days) {
 
 test("PG-IMPL-20 Procurement, Suppliers, POs, GRN, Supplier Returns, Payments & GL Boundary on PostgreSQL 16", async (t) => {
   const pool = createPgPool(DATABASE_URL, 10);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   const prevUsePg = process.env.URMED_USE_POSTGRES;

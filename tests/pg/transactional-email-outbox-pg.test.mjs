@@ -66,6 +66,9 @@ test("PG-IMPL-06 Transactional Email Outbox End-to-End on PostgreSQL 16", async 
 
   const outboxDbUrl = withDbName(ADMIN_DATABASE_URL, isolatedDbName);
   const pool = createPgPool(outboxDbUrl, 8);
+  // Dropping the database at the end can close idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
+  adminPool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   t.after(async () => {

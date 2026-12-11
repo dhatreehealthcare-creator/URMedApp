@@ -79,6 +79,8 @@ function exportDrizzleSchemaSql() {
 
 test("PG-IMPL-10 Vendor Onboarding, Compliance, Bank Review, Public Location & Operational Eligibility on PostgreSQL 16", async (t) => {
   const pool = createPgPool(DATABASE_URL, 8);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   const prevUsePg = process.env.URMED_USE_POSTGRES;

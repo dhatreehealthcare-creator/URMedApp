@@ -13,6 +13,14 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    rules: {
+      // Pictures come from private storage and uploads, which Next's image loader cannot serve on this hosting.
+      "@next/next/no-img-element": "off",
+      // Signing in or out, and finishing registration, deliberately reload the whole page.
+      "@next/next/no-location-assign-relative-destination": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;

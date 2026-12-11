@@ -918,7 +918,6 @@ export function VendorPurchaseUpload({
             {activeAttachment.mimeType === "application/pdf" ? (
               <iframe className="rx-pdf-frame" src={activeAttachment.previewUrl} title={`Preview ${activeAttachment.filename}`} />
             ) : (
-              // eslint-disable-next-line @next/next/no-img-element
               <img alt={`Preview ${activeAttachment.filename}`} className="rx-image-frame" src={activeAttachment.previewUrl} />
             )}
           </div>

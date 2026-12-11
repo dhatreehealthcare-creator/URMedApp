@@ -84,6 +84,8 @@ function authedReq(url, token, method = "GET", body = undefined) {
 
 test("PG-IMPL-19 Tax Invoice Generation, Triggers, Immutability, Routes, PDF & Ownership on PostgreSQL 16", async (t) => {
   const pool = createPgPool(DATABASE_URL, 10);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   const prevUsePg = process.env.URMED_USE_POSTGRES;

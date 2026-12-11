@@ -230,7 +230,12 @@ export function DeliveryOperationsCenter({ view, onViewChange }: { view: RiderVi
   const online = Boolean(data && (liveTracking || data.agent.availabilityStatus !== "offline"));
   const showList = (next: List) => { setList(next); setOpenOrderId(null); onViewChange("deliveries"); };
   const openDetails = (orderId: number) => { setError(""); setMessage(""); setOpenOrderId(orderId); };
-  const toggleOnline = () => { if (online) setLiveTracking(false); void availability(online ? "offline" : "available"); };
+  const toggleOnline = () => {
+    // Going offline does not cancel anything, but the rider should know it before they do it.
+    if (online && active.length > 0 && !window.confirm(`You have ${active.length} ${active.length === 1 ? "delivery" : "deliveries"} in progress. Going offline will not cancel ${active.length === 1 ? "it" : "them"}. Go offline anyway?`)) return;
+    if (online) setLiveTracking(false);
+    void availability(online ? "offline" : "available");
+  };
 
   const tabs = [
     { key: "deliveries", label: "Deliveries", icon: Home, current: view === "deliveries" && list === "active", open: () => showList("active") },

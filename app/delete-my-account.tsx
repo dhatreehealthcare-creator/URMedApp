@@ -25,7 +25,6 @@ export function DeleteMyAccount() {
       if (!response.ok) throw new Error(payload.error || "Your account could not be deleted. Try again.");
       await signOutCurrentSession().catch(() => {});
       // A full page load, so nothing about the deleted account stays on screen.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/delete-account");
     } catch (reason) {
       setError((reason as Error).message);

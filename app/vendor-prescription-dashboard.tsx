@@ -829,7 +829,6 @@ export function VendorPrescriptionDashboard() {
                     <iframe className="rx-pdf-frame tall" src={previewDoc.url} title={selected.documentName} />
                   ) : (
                     <div className={`rx-image-stage ${zoomed ? "zoomed" : ""}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img alt={selected.documentName} className="rx-image-frame tall" src={previewDoc.url} />
                     </div>
                   )

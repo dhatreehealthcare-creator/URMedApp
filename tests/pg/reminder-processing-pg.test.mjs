@@ -61,6 +61,8 @@ test("PG-IMPL-07 Reminder Processing End-to-End on PostgreSQL 16", async (t) => 
 
   const remindersDbUrl = withDbName(ADMIN_DATABASE_URL, isolatedDbName);
   const pool = createPgPool(remindersDbUrl, 8);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   t.after(async () => {

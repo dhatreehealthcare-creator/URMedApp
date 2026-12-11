@@ -255,7 +255,7 @@ export function CustomerCartClient() {
                       return (
                         <li className="ct-line" key={l.inventoryId}>
                           <Link className="ct-img" href={medicineDetailUrl(l.productId, pincode)} aria-label={l.productName}>
-                            {l.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" src={l.imageUrl} /> : <Pill size={34} strokeWidth={1.4} />}
+                            {l.imageUrl ? <img alt="" src={l.imageUrl} /> : <Pill size={34} strokeWidth={1.4} />}
                           </Link>
                           <div className="ct-info">
                             <div className="ct-name"><Link href={medicineDetailUrl(l.productId, pincode)}>{l.productName}</Link><span className={`md-tag ${l.prescriptionRequired ? "rx" : "otc"}`}>{l.prescriptionRequired ? "Rx" : "OTC"}</span></div>

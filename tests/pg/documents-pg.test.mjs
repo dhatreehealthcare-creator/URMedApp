@@ -115,6 +115,8 @@ function uploadFormRequest(token, { file, purpose, extra = {} }) {
 
 test("PG-IMPL-11 Document Access, Upload Quota, Concurrency & R2 Rollback on PostgreSQL 16", async (t) => {
   const pool = createPgPool(DATABASE_URL, 10);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   const prevUsePg = process.env.URMED_USE_POSTGRES;

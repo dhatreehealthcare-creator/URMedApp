@@ -437,7 +437,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
       <VendorAuthBrand label={portalName} />
       <h1>{title}</h1>
       <p className="va-lead">{lead}</p>
-      {!config?.supabase.ready && <div className="va-tip"><KeyRound aria-hidden="true" size={24} /><p>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "Sign-in is not connected yet."}</p></div>}
+      {config && !config.supabase.ready && <div className="va-tip"><KeyRound aria-hidden="true" size={24} /><p>{config?.localTestAuth ? "Use a provisioned local test account. No OTP or email is sent." : "Sign-in is not connected yet."}</p></div>}
       {!provisionedRole && !config?.localTestAuth && <div className="auth-switch"><button className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setMethod("email"); resetAuthView(); }} type="button">Register</button><button className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); resetAuthView(); }} type="button">Login</button></div>}
       {!provisionedRole && !config?.localTestAuth && <div className="auth-switch compact"><button className={method === "email" ? "active" : ""} onClick={() => setMethod("email")} type="button"><MailCheck size={14} /> Email</button>{mode === "login" && <button className={method === "phone" ? "active" : ""} onClick={() => setMethod("phone")} type="button"><MessageSquareText size={14} /> Phone OTP</button>}</div>}
       {message && !showVerifyPanel && <div className="va-notice success" role="status">{message}</div>}{error && <div className="va-notice error" role="alert">{error}</div>}

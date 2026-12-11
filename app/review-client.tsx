@@ -353,7 +353,7 @@ export function ReviewClient() {
                 <ul className={`rv-lines ${open.items ? "open" : ""}`}>
                   {group.lines.map((l) => (
                     <li key={l.inventoryId}>
-                      <span className="rv-img">{l.imageUrl /* eslint-disable-next-line @next/next/no-img-element */ ? <img alt="" src={l.imageUrl} /> : <Pill size={26} strokeWidth={1.4} />}</span>
+                      <span className="rv-img">{l.imageUrl  ? <img alt="" src={l.imageUrl} /> : <Pill size={26} strokeWidth={1.4} />}</span>
                       <div>
                         <strong>{l.productName}</strong>
                         {l.prescriptionRequired && <em className="rv-rxtag">Prescription Required</em>}
@@ -410,7 +410,7 @@ export function ReviewClient() {
         <div className="sr-drawer-scrim pu-scrim" onClick={() => setViewer(null)}>
           <div aria-label={`Preview ${viewer.name}`} aria-modal="true" className="pu-preview" onClick={(e) => e.stopPropagation()} role="dialog">
             <div className="pu-preview-head"><strong>{viewer.name}</strong><button aria-label="Close preview" onClick={() => setViewer(null)} type="button"><X size={20} /></button></div>
-            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : /* eslint-disable-next-line @next/next/no-img-element */ <img alt={viewer.name} src={viewer.url} />}
+            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : <img alt={viewer.name} src={viewer.url} />}
           </div>
         </div>
       )}

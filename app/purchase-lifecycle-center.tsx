@@ -578,7 +578,6 @@ export function PurchaseLifecycleCenter({
                     {docPreview.mimeType === "application/pdf" ? (
                       <iframe className="rx-pdf-frame" src={docPreview.url} title={docPreview.title} />
                     ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
                       <img alt={docPreview.title} className="rx-image-frame" src={docPreview.url} />
                     )}
                   </div>

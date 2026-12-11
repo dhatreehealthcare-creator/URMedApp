@@ -309,7 +309,7 @@ export default function SearchResultsPage() {
     return (
       <article className="sr-card" key={`${p.id}-${p.inventoryId ?? 0}`}>
         <Link className="sr-img" href={medicineDetailUrl(p.id, pincode)} aria-label={p.name}>
-          {p.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" loading="lazy" src={p.imageUrl} /> : <Pill size={40} strokeWidth={1.4} />}
+          {p.imageUrl ? <img alt="" loading="lazy" src={p.imageUrl} /> : <Pill size={40} strokeWidth={1.4} />}
           {p.prescriptionRequired && <b className="sr-rx">Rx</b>}
         </Link>
         <div className="sr-info">

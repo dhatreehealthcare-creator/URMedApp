@@ -174,7 +174,6 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!ready || !signedIn) { if (ready) setLoading(false); return; }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [ready, signedIn, load]);
 
@@ -308,7 +307,7 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
               <section className="rs-card">
                 <h2><ClipboardCheck size={22} /> Prescription Details</h2>
                 <div className="rs-details">
-                  <span className="rs-thumb">{thumb /* eslint-disable-next-line @next/next/no-img-element */ ? <img alt="" src={thumb} /> : <FileText size={34} />}</span>
+                  <span className="rs-thumb">{thumb  ? <img alt="" src={thumb} /> : <FileText size={34} />}</span>
                   <dl>
                     <div><dt>Prescription ID</dt><dd>{current.prescriptionNumber}</dd></div>
                     <div><dt>Uploaded on</dt><dd>{dt(current.createdAt)}</dd></div>
@@ -368,7 +367,7 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
         <div className="sr-drawer-scrim pu-scrim" onClick={() => setViewer(null)}>
           <div aria-label={`Preview ${viewer.name}`} aria-modal="true" className="pu-preview" onClick={(e) => e.stopPropagation()} role="dialog">
             <div className="pu-preview-head"><strong>{viewer.name}</strong><button aria-label="Close preview" onClick={() => setViewer(null)} type="button"><X size={20} /></button></div>
-            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : /* eslint-disable-next-line @next/next/no-img-element */ <img alt={viewer.name} src={viewer.url} />}
+            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : <img alt={viewer.name} src={viewer.url} />}
           </div>
         </div>
       )}

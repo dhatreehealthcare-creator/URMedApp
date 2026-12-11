@@ -138,7 +138,6 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      /* eslint-disable-next-line react-hooks/set-state-in-effect */
       setLoading(true); setError(""); setNotFound(false);
       try {
         const qs = /^\d{6}$/.test(pincode) ? `?pincode=${pincode}` : "";
@@ -299,7 +298,6 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
               <div className="md-gallery">
                 <div className="md-main-img">
                   {product.imageUrl
-                    // eslint-disable-next-line @next/next/no-img-element
                     ? <img alt={`${product.name} pack`} src={product.imageUrl} />
                     : <div className="md-noimg"><Pill size={64} strokeWidth={1.3} /><span>Image not available</span></div>}
                 </div>
@@ -407,7 +405,7 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
                     return (
                       <article className="md-alt" key={alt.id}>
                         <Link className="md-alt-img" href={medicineDetailUrl(alt.id, pincode)} aria-label={alt.name}>
-                          {alt.imageUrl ? /* eslint-disable-next-line @next/next/no-img-element */ <img alt="" loading="lazy" src={alt.imageUrl} /> : <Pill size={36} strokeWidth={1.4} />}
+                          {alt.imageUrl ? <img alt="" loading="lazy" src={alt.imageUrl} /> : <Pill size={36} strokeWidth={1.4} />}
                         </Link>
                         <h3><Link href={medicineDetailUrl(alt.id, pincode)}>{alt.name}</Link></h3>
                         <p className="sr-pack">({alt.packaging || `${alt.unitsPerPack} unit(s)`})</p>

@@ -478,7 +478,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
         <div className="sr-drawer-scrim pu-scrim" onClick={() => setPreview(null)}>
           <div aria-label={`Preview ${preview.name}`} aria-modal="true" className="pu-preview" onClick={(e) => e.stopPropagation()} role="dialog">
             <div className="pu-preview-head"><strong>{preview.name}</strong><button aria-label="Close preview" onClick={() => setPreview(null)} type="button"><X size={20} /></button></div>
-            {preview.pdf ? <iframe src={preview.url} title={preview.name} /> : /* eslint-disable-next-line @next/next/no-img-element */ <img alt={preview.name} src={preview.url} />}
+            {preview.pdf ? <iframe src={preview.url} title={preview.name} /> : <img alt={preview.name} src={preview.url} />}
           </div>
         </div>
       )}

@@ -364,7 +364,7 @@ export function OrderConfirmationClient({ orderId, justPlaced }: { orderId: numb
         <div className="sr-drawer-scrim pu-scrim" onClick={() => setViewer(null)}>
           <div aria-label={`Preview ${viewer.name}`} aria-modal="true" className="pu-preview" onClick={(e) => e.stopPropagation()} role="dialog">
             <div className="pu-preview-head"><strong>{viewer.name}</strong><button aria-label="Close preview" onClick={() => setViewer(null)} type="button"><X size={20} /></button></div>
-            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : /* eslint-disable-next-line @next/next/no-img-element */ <img alt={viewer.name} src={viewer.url} />}
+            {viewer.pdf ? <iframe src={viewer.url} title={viewer.name} /> : <img alt={viewer.name} src={viewer.url} />}
           </div>
         </div>
       )}

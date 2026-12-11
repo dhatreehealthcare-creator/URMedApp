@@ -51,6 +51,8 @@ async function computeExpectedAuditHash(row) {
 
 test("PG-IMPL-05 Notification Preferences End-to-End on PostgreSQL 16", async (t) => {
   const pool = createPgPool(DATABASE_URL, 6);
+  // Dropping the test database at the end closes idle connections; that is not a failure of the test.
+  pool.on("error", () => {});
   const db = createPgPoolDbClient(pool, { ownsPool: true });
 
   t.after(async () => {

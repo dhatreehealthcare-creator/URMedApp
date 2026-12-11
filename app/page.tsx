@@ -676,7 +676,7 @@ export default function Home() {
           {displayedProducts.map((product) => (
             <article className="product-card" key={product.id}>
               <div className={`product-art ${product.tone}`}>
-                {product.imageUrl /* eslint-disable-next-line @next/next/no-img-element */ ? <img alt="" loading="lazy" src={product.imageUrl} /> : <Pill size={44} strokeWidth={1.5} />}
+                {product.imageUrl  ? <img alt="" loading="lazy" src={product.imageUrl} /> : <Pill size={44} strokeWidth={1.5} />}
                 <span>{product.discount}</span>
                 {product.rx && <b>Rx</b>}
               </div>
