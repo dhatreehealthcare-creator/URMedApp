@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { medicinePrefill, referenceDosageFormId, referenceWarning } from "../lib/medicine-prefill.ts";
+import { uniqueMedicines } from "../lib/medicine-catalog-search.ts";
 
 const row = {
   id: 1, name: "Dolo 650 Tablet", brand: "Dolo", brandFamily: "Dolo", manufacturerName: "Micro Labs Ltd",
@@ -20,7 +21,7 @@ test("a picked medicine fills the product form", () => {
 
 test("a strength written with spaces is still split from the drug name", () => {
   const filled = medicinePrefill({ ...row, composition: "Choline Salicylate(8.7% w/w), Lidocaine(2% w/w)" });
-  assert.deepEqual([filled.genericName, filled.strengthValue, filled.strengthUnit], ["Choline Salicylate", "8.7", "% w/w"]);
+  assert.deepEqual([filled.genericName, filled.strengthValue, filled.strengthUnit], ["Choline Salicylate + Lidocaine", "8.7", "% w/w"]);
 });
 
 test("missing reference values never blank what was already typed", () => {
@@ -54,4 +55,16 @@ test("the vendor, admin and prescription forms use the medicine database", () =>
     assert.match(read(file), /<MedicineNameAutocomplete/, file);
   }
   assert.match(read("../app/vendor-manufacturers-screen.tsx"), /<ManufacturerNameAutocomplete/);
+});
+
+test("a combination medicine keeps every ingredient and says so", () => {
+  const combo = { ...row, composition: "Aceclofenac(100mg), Paracetamol(325mg), Vitamin D3(1,000IU)" };
+  const filled = medicinePrefill(combo);
+  assert.deepEqual([filled.genericName, filled.strengthValue, filled.strengthUnit], ["Aceclofenac + Paracetamol + Vitamin D3", "100", "mg"]);
+  assert.match(referenceWarning(combo), /Combination medicine: Aceclofenac\(100mg\), Paracetamol\(325mg\)/);
+});
+
+test("a product repeated in the source list is suggested once", () => {
+  const repeats = [row, { ...row, id: 2, name: "DOLO 650  Tablet", mrpPaise: 2900 }, { ...row, id: 3, manufacturerName: "Another Maker" }, { ...row, id: 4, packaging: "Strip of 10 Tablet" }];
+  assert.deepEqual(uniqueMedicines(repeats).map((item) => item.id), [1, 3, 4]);
 });

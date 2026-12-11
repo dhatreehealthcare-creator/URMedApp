@@ -22,13 +22,20 @@ export function referenceDosageFormId(suggestion: CatalogMedicineSuggestion, for
   return found ? String(found.id) : "";
 }
 
+/** "A(50mg), B(1,000IU)" -> ["A(50mg)", "B(1,000IU)"]; commas inside brackets do not split. */
+const ingredients = (composition: string) => composition.split(/,(?![^(]*\))/).map((part) => part.trim()).filter(Boolean);
+
+/** The drug name lists every ingredient; the strength fields hold the first one's. */
 function parseComposition(composition: string) {
-  const firstIngredient = composition.split(",")[0]?.trim() ?? "";
-  const match = firstIngredient.match(/^(.*?)\(([\d.]+)\s*([a-zA-Z/%][a-zA-Z/% ]*?)\s*\)\s*$/);
-  if (match) {
-    return { genericName: match[1].trim(), strengthValue: match[2], strengthUnit: match[3] };
-  }
-  return { genericName: firstIngredient || composition.trim(), strengthValue: "", strengthUnit: "" };
+  const parts = ingredients(composition).map((part) => {
+    const match = part.match(/^(.*?)\(([\d.]+)\s*([a-zA-Z/%][a-zA-Z/% ]*?)\s*\)\s*$/);
+    return match ? { name: match[1].trim(), value: match[2], unit: match[3] } : { name: part.split("(")[0].trim() || part, value: "", unit: "" };
+  });
+  return {
+    genericName: parts.map((part) => part.name).join(" + ").slice(0, 180),
+    strengthValue: parts[0]?.value ?? "",
+    strengthUnit: parts[0]?.unit ?? "",
+  };
 }
 
 /**
@@ -60,7 +67,11 @@ export function medicinePrefill(suggestion: CatalogMedicineSuggestion) {
 }
 
 export function referenceWarning(suggestion: CatalogMedicineSuggestion) {
-  return suggestion.isAvailable
+  const unavailable = suggestion.isAvailable
     ? ""
     : `Reference catalogue flags this product as "${suggestion.indiaStatus}"${suggestion.statusDetail ? ` — ${suggestion.statusDetail}` : ""}. Review before submitting.`;
+  const combination = ingredients(suggestion.composition ?? "").length > 1
+    ? `Combination medicine: ${suggestion.composition}. The strength shows the first ingredient only.`
+    : "";
+  return [unavailable, combination].filter(Boolean).join(" ");
 }

@@ -75,6 +75,20 @@ function mapMedicineRow(row: RawMedicineRow): CatalogMedicineSuggestion {
 }
 
 /**
+ * The source list repeats some products (same name, maker, composition and pack),
+ * so only the first of each is shown. The rows themselves are left in place.
+ */
+export function uniqueMedicines<T extends Pick<CatalogMedicineSuggestion, "name" | "manufacturerName" | "composition" | "packaging">>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const key = [row.name, row.manufacturerName, row.composition, row.packaging].map(normalizeName).join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
  * Typeahead search over the ungoverned catalog_medicines reference table imported
  * from a third-party Indian medicine database (see db/pg/0012_medicine_catalog_reference.sql).
  * Purely a fill-helper for the product-master "Submit a medicine" form — results are
@@ -105,8 +119,8 @@ export async function searchCatalogMedicines(
         name ASC
       LIMIT $3
     `;
-    const result = await conn.query<RawMedicineRow>(sql, [likeParam, prefixParam, limit]);
-    return result.rows.map(mapMedicineRow);
+    const result = await conn.query<RawMedicineRow>(sql, [likeParam, prefixParam, limit * 3]);
+    return uniqueMedicines(result.rows.map(mapMedicineRow)).slice(0, limit);
   }
 
   const db = conn as D1Database;
@@ -123,8 +137,8 @@ export async function searchCatalogMedicines(
       name ASC
     LIMIT ?3
   `;
-  const result = await db.prepare(sql).bind(likeParam, prefixParam, limit).all<RawMedicineRow>();
-  return (result.results ?? []).map(mapMedicineRow);
+  const result = await db.prepare(sql).bind(likeParam, prefixParam, limit * 3).all<RawMedicineRow>();
+  return uniqueMedicines((result.results ?? []).map(mapMedicineRow)).slice(0, limit);
 }
 
 type RawManufacturerRow = {

@@ -27,6 +27,7 @@ const STATUS: Record<Product["governanceStatus"], { label: string; tone: string 
   approved: { label: "Active", tone: "ok" }, pending: { label: "Pending approval", tone: "warn" }, rejected: { label: "Rejected", tone: "bad" }, inactive: { label: "Inactive", tone: "neutral" },
 };
 const GST = [0, 5, 12, 18, 28];
+const sameName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const SCHEDULES = ["UNCLASSIFIED", "OTC", "G", "H", "H1", "X", "NDPS"];
 
 function pagesOf(page: number, total: number): (number | "…")[] {
@@ -65,6 +66,7 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
   const [referenceNote, setReferenceNote] = useState("");
   const [requested, setRequested] = useState("");
   const [requesting, setRequesting] = useState(false);
+  const referenceMaker = useRef("");
 
   // Manufacturers are shared by all pharmacies, so a new one goes to an administrator first.
   const requestManufacturer = async () => {
@@ -83,7 +85,7 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
     const category = referenceDosageFormId(suggestion, dosageForms);
     setForm((f) => ({ ...f, ...medicinePrefill(suggestion), ...(category ? { dosageFormId: category } : {}) }));
     setRequested("");
-    if (!form.manufacturerId) setMfQuery(suggestion.manufacturerName);
+    if (!form.manufacturerId) { referenceMaker.current = suggestion.manufacturerName; setMfQuery(suggestion.manufacturerName); }
     setReferenceNote(referenceWarning(suggestion));
   };
 
@@ -92,7 +94,13 @@ function ProductDrawer({ product, dosageForms, onClose, onSaved, onOpenStockEntr
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setMfSearching(true);
-      try { setMfResults((await json<Data>(await authenticatedFetch(`/api/vendor/products?manufacturerQ=${encodeURIComponent(mfQuery.trim())}&pageSize=5`, { cache: "no-store", signal: controller.signal }))).manufacturers.slice(0, 8)); }
+      try {
+        const found = (await json<Data>(await authenticatedFetch(`/api/vendor/products?manufacturerQ=${encodeURIComponent(mfQuery.trim())}&pageSize=5`, { cache: "no-store", signal: controller.signal }))).manufacturers;
+        setMfResults(found.slice(0, 8));
+        const wanted = sameName(referenceMaker.current);
+        const match = wanted && sameName(mfQuery) === wanted ? found.find((m) => sameName(m.name) === wanted) : undefined;
+        if (match) { referenceMaker.current = ""; setForm((f) => f.manufacturerId ? f : { ...f, manufacturerId: String(match.id), manufacturerName: match.name }); }
+      }
       catch (reason) { if ((reason as Error).name !== "AbortError") setMfResults([]); }
       finally { if (!controller.signal.aborted) setMfSearching(false); }
     }, 300);
