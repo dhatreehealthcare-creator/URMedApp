@@ -177,3 +177,7 @@ Commit `1cb2dd7`, version `7b9cf14c-d299-4321-8673-ec2d0eb83ac9`. `/admin` loads
 Headless Chrome with sample data: all three views and the Add Expense form at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no horizontal overflow. Chart grouping, combined filters kept across views, export, export failure, Reset, pagination, empty and error states, save, save failure and cancel worked; no script errors.
 
 Found and fixed: the CSV export held only the current page (at most 100 rows); while building, repeated fast clicks on Save could post an expense more than once (now blocked in the form).
+
+## Staging (Page 08)
+
+Commit `3d0e735`, version `44d17412-2482-40e3-8bab-c30d7f8490fb`. `/admin` loads; the expense report, its export and expense posting refuse signed-out requests (401). A direct read shows the staging database has no expense records, so the report there is expected to be empty. The signed-in pages for 07 and 08 have **not** been checked on staging: no administrator was signed in. No test expense was posted to staging, because posted expenses cannot be removed.
