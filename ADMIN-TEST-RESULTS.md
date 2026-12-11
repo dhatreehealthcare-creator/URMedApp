@@ -222,3 +222,11 @@ This replaces the earlier "not yet checked" notes for these pages.
 | Lint | 0 errors (31 existing warnings) |
 
 Headless Chrome with sample data: page and details dialog at 1672, 1440, 1280, 1024, 768, 390 and 360 px had no overflow. Combined filters, exact-step filter, pagination, export, Reset, details and history, empty, error, export-failure and history-failure states, and the Assign riders entry worked; no script errors.
+
+## Staging (Page 10), signed in, 11 December 2026
+
+Final version `4fd44eca-a7f2-448e-b0e8-b725f73bc1df` (commit `bcbd18f`). Signed out, the report, export and order history are refused (401).
+
+Signed in, read-only: 12 deliveries = 3 delivered, 3 in transit, 4 pending, 2 cancelled, matching a direct database read. Online/UPI (10) and COD (2) add up. Ring and trend agree with the cards; the CSV for "Delivered" held the same 3 orders; order details opened (these demo orders have no recorded history or rider); Reset works; no overflow at 957 px.
+
+Found on staging and fixed there: orders recorded as `upi` were labelled "Online" and missed by the paid-ahead filter; times stored without a zone showed in the wrong day after midnight India time. Unit tests after the fixes: 595 passed, 1 skipped; delivery PostgreSQL test and D1 integration passed. The full PostgreSQL run (283) was made before these two fixes.
