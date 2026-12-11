@@ -6,8 +6,9 @@ import { authenticatedFetch } from "./marketplace-client";
 import { SalesChart } from "./admin-dashboard";
 import { Donut } from "./admin-donut";
 import { Pager } from "./admin-store-ledgers";
-import { defaultReportDateRange, storedInstant } from "../lib/date-controls";
+import { defaultReportDateRange } from "../lib/date-controls";
 import { workflowStatusLabels } from "../lib/order-workflow";
+import { parseStoredTime } from "../lib/india-time";
 import shared from "./admin-registrations.module.css";
 import report from "./admin-sales.module.css";
 import styles from "./admin-home-delivery.module.css";
@@ -52,10 +53,10 @@ const stepLabel = (status: string) => workflowStatusLabels[status] ?? status.rep
 const words = (value: string) => value ? value.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase()) : "—";
 /** Shows the recorded method: normally "online" or "cod", but some records say "upi". */
 const modeLabel = (mode: string) => mode === "cod" || mode === "upi" ? mode.toUpperCase() : words(mode);
-/** For cash on delivery, "paid" is set automatically on delivery, so it is shown as a marking, not as money received. */
+/** For cash on delivery, "paid" is set by the delivery step, so it is shown as a marking, not as verified money. */
 const paymentLabel = (row: Pick<Row, "paymentMethod" | "paymentStatus">) => row.paymentMethod === "cod" && row.paymentStatus === "paid" ? "Marked paid" : words(row.paymentStatus);
-const dayLabel = (value: string) => storedInstant(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-const timeLabel = (value: string | null) => value ? storedInstant(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
+const dayLabel = (value: string) => parseStoredTime(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+const timeLabel = (value: string | null) => value ? parseStoredTime(value).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
 
 function Details({ row, onClose }: { row: Row; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -99,7 +100,7 @@ function Details({ row, onClose }: { row: Row; onClose: () => void }) {
         ["Recorded payment status", paymentLabel(row)],
         ...(row.paymentMethod === "cod" ? [["Cash collection record", row.codCollection ? `${COLLECTION_LABELS[row.codCollection.status] ?? words(row.codCollection.status)}: ${money(row.codCollection.collectedPaise)} of ${money(row.codCollection.expectedPaise)}` : "None"]] as [string, string][] : []),
       ])}
-      {row.paymentMethod === "cod" && <p className={styles.warning}><AlertTriangle size={16} /><span>Cash-on-delivery orders are marked paid automatically when delivered. That is not proof the cash was collected.</span></p>}
+      {row.paymentMethod === "cod" && <p className={styles.warning}><AlertTriangle size={16} /><span>A cash-on-delivery order is marked paid by the delivery step itself. Only a verified cash record shows the money was received.</span></p>}
       <h3>Status history</h3>
       {error ? <div className={shared.error} role="alert"><AlertTriangle size={16} /><span>{error}</span><button onClick={() => void load()} type="button"><RefreshCw size={14} /> Try again</button></div>
         : !events ? <p role="status">Loading the history…</p>
@@ -247,7 +248,7 @@ export function AdminHomeDelivery({ onHome, initialQuery = "" }: { onHome: () =>
                 <td data-label="Actions"><button aria-label={`View order ${row.orderNumber}`} className={styles.view} onClick={() => setOpened(row)} type="button"><Eye size={17} /></button></td>
               </tr>)}</tbody>
             </table>
-            <p className={report.hint}>Payment shows what is recorded on the order. A delivered cash-on-delivery order is not proof the cash was collected.</p>
+            <p className={report.hint}>Payment shows what is recorded on the order. &ldquo;Marked paid&rdquo; on cash on delivery does not mean the money has been verified.</p>
             <Pager busy={loading} noun="deliveries" onPage={setPage} {...payload.pagination} />
           </>}
         </section>

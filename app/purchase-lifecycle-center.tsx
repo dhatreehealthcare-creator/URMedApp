@@ -9,6 +9,7 @@ import {
   type StoredPurchaseStatus,
 } from "../lib/purchase-status";
 import { authenticatedFetch } from "./marketplace-client";
+import { indiaDateTime } from "../lib/india-time";
 
 type PurchaseSummary = {
   id: number;
@@ -401,13 +402,13 @@ export function PurchaseLifecycleCenter({
             </div>
 
             <div className="timeline-chips">
-              {detail.createdAt && <small>Created: {new Date(detail.createdAt).toLocaleString("en-IN")}</small>}
-              {detail.ocrProcessedAt && <small>OCR: {new Date(detail.ocrProcessedAt).toLocaleString("en-IN")}</small>}
-              {detail.submittedAt && <small>Submitted: {new Date(detail.submittedAt).toLocaleString("en-IN")}</small>}
-              {detail.approvedAt && <small>Approved: {new Date(detail.approvedAt).toLocaleString("en-IN")}</small>}
-              {detail.postedAt && <small>Completed: {new Date(detail.postedAt).toLocaleString("en-IN")}</small>}
-              {detail.rejectedAt && <small>Rejected: {new Date(detail.rejectedAt).toLocaleString("en-IN")}</small>}
-              {detail.cancelledAt && !detail.rejectedAt && <small>Cancelled: {new Date(detail.cancelledAt).toLocaleString("en-IN")}</small>}
+              {detail.createdAt && <small>Created: {indiaDateTime(detail.createdAt)}</small>}
+              {detail.ocrProcessedAt && <small>OCR: {indiaDateTime(detail.ocrProcessedAt)}</small>}
+              {detail.submittedAt && <small>Submitted: {indiaDateTime(detail.submittedAt)}</small>}
+              {detail.approvedAt && <small>Approved: {indiaDateTime(detail.approvedAt)}</small>}
+              {detail.postedAt && <small>Completed: {indiaDateTime(detail.postedAt)}</small>}
+              {detail.rejectedAt && <small>Rejected: {indiaDateTime(detail.rejectedAt)}</small>}
+              {detail.cancelledAt && !detail.rejectedAt && <small>Cancelled: {indiaDateTime(detail.cancelledAt)}</small>}
             </div>
 
             {detail.status === "draft" && detailStage !== "rejected" && (
@@ -590,7 +591,7 @@ export function PurchaseLifecycleCenter({
                 <summary><FileText size={14} /> View OCR extraction &amp; manual verification audit</summary>
                 {detail.ocrCorrections?.verifiedAt && (
                   <p className="ocr-audit-note">
-                    Verified: {new Date(detail.ocrCorrections.verifiedAt).toLocaleString("en-IN")} · Confirmed matches:{" "}
+                    Verified: {indiaDateTime(detail.ocrCorrections.verifiedAt)} · Confirmed matches:{" "}
                     {detail.ocrCorrections.confirmedMatches ?? 0} / {detail.ocrCorrections.reviewedLineCount ?? detail.items.length}
                     {detail.ocrCorrections.correctedHeaderFields?.length
                       ? ` · Manual header edits: ${detail.ocrCorrections.correctedHeaderFields.join(", ")}`

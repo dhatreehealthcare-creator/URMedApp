@@ -1,4 +1,5 @@
-import { defaultReportDateRange, istDateString, storedInstant } from "./date-controls.ts";
+import { defaultReportDateRange, istDateString } from "./date-controls.ts";
+import { parseStoredTime } from "./india-time.ts";
 import { nearExpiryEnd } from "./expiry-window.ts";
 import { haversineKm, isValidGeoPoint } from "./geo.ts";
 import type { DbClient } from "../db/client.ts";
@@ -820,7 +821,7 @@ export async function loadAdminDeliveryReport(database: ReportDatabase, url: URL
   const delivered = new Map<string, number>();
   for (const row of rows) {
     if (row.statusGroup !== "delivered") continue;
-    const day = istDateString(storedInstant(row.createdAt));
+    const day = istDateString(parseStoredTime(row.createdAt));
     delivered.set(day, (delivered.get(day) ?? 0) + 1);
   }
   const trend: { day: string; delivered: number }[] = [];

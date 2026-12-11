@@ -6,6 +6,7 @@ import type { CustomerReorderRequest } from "../lib/customer-order-history";
 import { workflowStatusLabels } from "../lib/order-workflow";
 import { authenticatedFetch } from "./marketplace-client";
 import { downloadInvoice, printInvoice } from "./invoice-client";
+import { parseStoredTime } from "../lib/india-time";
 import styles from "./customer-order-history.module.css";
 
 type HistoryOrder = {
@@ -48,7 +49,7 @@ function money(paise: number) {
 }
 
 function dateTime(value: string) {
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(parseStoredTime(value));
 }
 
 function label(value: string) {

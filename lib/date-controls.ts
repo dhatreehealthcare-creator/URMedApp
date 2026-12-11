@@ -9,17 +9,6 @@ export function istDateString(now = new Date()): string {
 }
 
 /** The inclusive default reporting window, measured in Indian business dates. */
-/**
- * Reads a stored timestamp. D1 writes UTC with no zone ("2026-12-03 18:51:13"), which JavaScript would otherwise
- * take as local time; PostgreSQL writes a short offset ("+00").
- */
-export function storedInstant(value: string): Date {
-  const iso = value.trim().replace(" ", "T");
-  if (!iso.includes("T")) return new Date(iso);
-  if (/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) return new Date(iso);
-  return new Date(/[+-]\d{2}$/.test(iso) ? `${iso}:00` : `${iso}Z`);
-}
-
 export function defaultReportDateRange(now = new Date()) {
   const dateTo = istDateString(now);
   const start = new Date(`${dateTo}T00:00:00.000Z`);

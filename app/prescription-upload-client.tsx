@@ -33,6 +33,7 @@ import { ProgressSteps } from "./progress-steps";
 import { accessToken, authenticatedFetch, getAuthClient } from "./marketplace-client";
 import { STOREFRONT_CATEGORY_QUERIES } from "../lib/storefront-navigation";
 import { loadStoredCustomerCart, loadStoredCustomerPincode } from "../lib/customer-cart";
+import { parseStoredTime } from "../lib/india-time";
 
 // Real limits (enforced again on the server in /api/documents): 8 MB, JPG/JPEG/PNG/PDF.
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -417,7 +418,7 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
                     <span className={`pu-ficon ${isPdf(r.documentName) ? "pdf" : "img"}`}>{isPdf(r.documentName) ? <FileText size={22} /> : <FileImage size={22} />}</span>
                     <div className="pu-fmeta">
                       <strong>{r.documentName || r.prescriptionNumber}</strong>
-                      <small>{r.prescriptionNumber} • {r.businessName} • {new Date(r.createdAt).toLocaleDateString("en-IN")}</small>
+                      <small>{r.prescriptionNumber} • {r.businessName} • {parseStoredTime(r.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</small>
                       {r.orderNumbers && <small>Used for order {r.orderNumbers}</small>}
                     </div>
                     <span className={`pu-badge ${statusTone(r.status)}`}>{statusLabel(r)}</span>

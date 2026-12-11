@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Boxes, Building2, CheckCircle2, ClipboardList, MapPin, Plus, RefreshCw, Search } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import type { VendorBranchDto } from "../lib/vendor-branches";
+import { indiaDateTime } from "../lib/india-time";
 
 type StockLedgerEntry = {
   id: number;
@@ -603,7 +604,7 @@ export function VendorBranchManager({
                         <small>{entry.referenceType}#{entry.referenceId ?? "—"} · {entry.reason}</small>
                       </td>
                       <td>{entry.actorName}</td>
-                      <td>{new Date(entry.createdAt).toLocaleString("en-IN")}</td>
+                      <td>{indiaDateTime(entry.createdAt)}</td>
                     </tr>
                   );
                 })
