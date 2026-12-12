@@ -12,6 +12,8 @@ export type UrmedRuntimeEnv = {
   RAZORPAY_WEBHOOK_SECRET?: string;
   DATA_ENCRYPTION_KEY?: string;
   APP_STAGE?: string;
+  /** "1" on staging only: pharmacies may register without a verified mobile number. See lib/phone-policy.ts. */
+  PHONE_OPTIONAL_FOR_TESTING?: string;
   INTEGRATION_TEST_AUTH_SECRET?: string;
   URMED_LOCAL_TEST_AUTH?: string;
   REMINDER_JOB_SECRET?: string;

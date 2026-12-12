@@ -11,6 +11,7 @@ import { VendorPublicLocation } from "./vendor-public-location";
 import { VendorSetup } from "./vendor-setup";
 import { isProviderIdentityConflict, verifiedContactConflictMessage } from "../lib/auth-identity-messages";
 import { isVerifiedPhoneChangeReady, licenceDisplayState, selectCurrentLicence } from "../lib/vendor-profile";
+import { usePhoneRequiredForVendors } from "./use-phone-policy";
 import { bankErrors, passwordErrors, profileErrors, type BankForm, type FieldErrors, type ProfileForm } from "../lib/vendor-account-form";
 
 export type AccountTab = "profile" | "bank" | "password";
@@ -60,6 +61,7 @@ function PasswordInput({ label, value, onChange, autoComplete }: { label: string
 }
 
 function ProfileTab({ setup, onSaved, onReload }: { setup: Setup; onSaved: (next: Setup) => void; onReload: () => void }) {
+  const phoneRequired = usePhoneRequiredForVendors();
   const saved = toForm(setup);
   const [form, setForm] = useState<ProfileForm>(saved);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -112,7 +114,7 @@ function ProfileTab({ setup, onSaved, onReload }: { setup: Setup; onSaved: (next
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    const found = profileErrors(form, phoneVerified);
+    const found = profileErrors(form, phoneVerified, phoneRequired);
     setErrors(found);
     if (Object.keys(found).length) { setNote({ ok: false, text: "Check the highlighted fields." }); return; }
     setBusy("save"); setNote(null);
@@ -149,7 +151,7 @@ function ProfileTab({ setup, onSaved, onReload }: { setup: Setup; onSaved: (next
       <Field error={errors.businessName} icon={<Store size={22} />} label="Shop / Business Name" required>{text("businessName", "Shop or business name", { maxLength: 180 })}</Field>
       <Field error={errors.ownerName} icon={<UserRound size={22} />} label="Owner Name" required>{text("ownerName", "Owner name", { maxLength: 120 })}</Field>
 
-      <Field error={errors.phone} icon={<Phone size={22} />} label="Phone" required>
+      <Field error={errors.phone} icon={<Phone size={22} />} label={phoneRequired ? "Phone" : "Phone (optional while we test)"} required={phoneRequired}>
         <div className="ac-phone"><span className="ac-prefix">+91</span>
           <input aria-invalid={Boolean(errors.phone)} aria-label="Phone" inputMode="numeric" onChange={(e) => { set("phone", digits(e.target.value)); setOtpSent(false); }} value={form.phone} />
           {phoneVerified ? <span className="ac-verified"><CheckCircle2 size={16} /> Verified</span>

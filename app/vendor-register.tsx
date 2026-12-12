@@ -8,12 +8,14 @@ import { GENERIC_VERIFICATION_RESEND_NOTICE } from "../lib/account-access";
 import { vendorVerificationReturnUrl } from "../lib/vendor-registration-status";
 import { emailInboxUrl, maskEmail, validateVendorSignup, vendorSignupMetadata, type VendorSignupErrors, type VendorSignupForm } from "../lib/vendor-auth-form";
 import { getAuthClient } from "./marketplace-client";
+import { usePhoneRequiredForVendors } from "./use-phone-policy";
 import { useResendCooldown, VendorAuthBrand, VendorAuthField, VendorAuthShell, VendorMailArt } from "./vendor-auth-ui";
 
 const emptyForm: VendorSignupForm = { businessName: "", ownerName: "", phone: "", landline: "", email: "", password: "", gstNumber: "" };
 const UNAVAILABLE = "Registration is not available right now. Please try again shortly.";
 
 export function VendorRegister() {
+  const phoneRequired = usePhoneRequiredForVendors();
   const [form, setForm] = useState<VendorSignupForm>(emptyForm);
   const [errors, setErrors] = useState<VendorSignupErrors>({});
   const [busy, setBusy] = useState(false);
@@ -30,7 +32,7 @@ export function VendorRegister() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setError("");
-    const problems = validateVendorSignup(form);
+    const problems = validateVendorSignup(form, phoneRequired);
     setErrors(problems);
     if (Object.keys(problems).length) return;
     setBusy(true);
@@ -119,7 +121,7 @@ export function VendorRegister() {
         <form className="va-grid" noValidate onSubmit={submit}>
           <VendorAuthField autoComplete="organization" error={errors.businessName} icon={<Building2 size={18} />} label="Shop / Business Name" maxLength={180} onChange={(event) => set("businessName", event.target.value)} placeholder="Enter shop / business name" required value={form.businessName} />
           <VendorAuthField autoComplete="name" error={errors.ownerName} icon={<UserRound size={18} />} label="Owner Name" maxLength={120} onChange={(event) => set("ownerName", event.target.value)} placeholder="Enter owner name" required value={form.ownerName} />
-          <VendorAuthField autoComplete="tel-national" error={errors.phone} hint="You will confirm this number with an OTP after verifying your email." icon={<Smartphone size={18} />} inputMode="numeric" label="Phone" onChange={(event) => set("phone", digits(event.target.value))} placeholder="10-digit mobile" prefix="+91" required value={form.phone} />
+          <VendorAuthField autoComplete="tel-national" error={errors.phone} hint={phoneRequired ? "You will confirm this number with an OTP after verifying your email." : "Optional while we test. You can add it later."} icon={<Smartphone size={18} />} inputMode="numeric" label="Phone" onChange={(event) => set("phone", digits(event.target.value))} optional={!phoneRequired} placeholder="10-digit mobile" prefix="+91" required={phoneRequired} value={form.phone} />
           <VendorAuthField error={errors.landline} icon={<Phone size={18} />} inputMode="numeric" label="Landline" onChange={(event) => set("landline", digits(event.target.value))} optional placeholder="10-digit landline" value={form.landline} />
           <VendorAuthField autoComplete="email" error={errors.email} icon={<Mail size={18} />} label="Email" maxLength={180} onChange={(event) => set("email", event.target.value)} placeholder="Enter email address" required type="email" value={form.email} />
           <VendorAuthField autoComplete="new-password" error={errors.password} hint="12+ characters with upper and lower case, a number and a symbol." icon={<Lock size={18} />} label="Password" onChange={(event) => set("password", event.target.value)} placeholder="Enter password" required type="password" value={form.password} />

@@ -6,6 +6,7 @@ import { authenticatedFetch, getAuthClient } from "./marketplace-client";
 import styles from "./admin-screens.module.css";
 import { GeoLocationPicker } from "./geo-location-picker";
 import { useResendCooldown } from "./vendor-auth-ui";
+import { usePhoneRequiredForVendors } from "./use-phone-policy";
 import { licenceFileError } from "../lib/vendor-auth-form";
 import { isValidGeoPoint } from "../lib/geo";
 import { isProviderIdentityConflict, verifiedContactConflictMessage } from "../lib/auth-identity-messages";
@@ -79,6 +80,7 @@ const licenceStateLabels: Record<LicenceDisplayState, string> = {
 };
 
 export function VendorSetup({ registrationMode = false, section = "all" }: { registrationMode?: boolean; section?: "all" | "profile" | "bank" | "password" | "compliance" }) {
+  const phoneRequired = usePhoneRequiredForVendors();
   const [setup, setSetup] = useState<Setup | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -263,9 +265,9 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
     setError(""); setMessage("");
     if (registrationStep === 1) {
       if (!registrationDraft.businessName.trim() || !registrationDraft.ownerName.trim()) return setError("Shop or business name and owner name are required");
-      if (!/^\d{10}$/.test(phoneDraft)) return setError("Phone must contain exactly 10 digits");
+      if (phoneDraft ? !/^\d{10}$/.test(phoneDraft) : phoneRequired) return setError("Phone must contain exactly 10 digits");
       if (registrationDraft.landline && !/^\d{10}$/.test(registrationDraft.landline)) return setError("Landline must contain exactly 10 digits when entered");
-      if (!isVerifiedPhoneChangeReady({ originalPhone: vendor.phone, originalPhoneVerified: Boolean(vendor.phoneVerified), draftPhone: phoneDraft, providerVerifiedPhone })) return setError("Verify the mobile number with OTP before continuing");
+      if (phoneRequired && !isVerifiedPhoneChangeReady({ originalPhone: vendor.phone, originalPhoneVerified: Boolean(vendor.phoneVerified), draftPhone: phoneDraft, providerVerifiedPhone })) return setError("Verify the mobile number with OTP before continuing");
     }
     if (registrationStep === 2) {
       if (!registrationDraft.address.trim()) return setError("Enter the private registered address");
@@ -375,7 +377,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
         {registrationStep === 1 && <div className={styles.formGrid}>
           <label className={styles.field}><span>Pharmacy name</span><input autoComplete="organization" maxLength={180} onChange={(event) => updateRegistration("businessName", event.target.value)} required value={registrationDraft.businessName} /></label>
           <label className={styles.field}><span>Owner name</span><input autoComplete="name" maxLength={120} onChange={(event) => updateRegistration("ownerName", event.target.value)} required value={registrationDraft.ownerName} /></label>
-          <label className={styles.field}><span>Mobile number (10 digits)</span><input inputMode="numeric" maxLength={10} onChange={(event) => { setPhoneDraft(event.target.value.replace(/\D/g, "")); setProviderVerifiedPhone(""); setPhoneOtpSent(false); }} pattern="[0-9]{10}" required value={phoneDraft} /><small className={styles.sub}>{phoneChangeReady ? "Verified" : "Needs an OTP to verify"}</small></label>
+          <label className={styles.field}><span>{phoneRequired ? "Mobile number (10 digits)" : "Mobile number (optional while we test)"}</span><input inputMode="numeric" maxLength={10} onChange={(event) => { setPhoneDraft(event.target.value.replace(/\D/g, "")); setProviderVerifiedPhone(""); setPhoneOtpSent(false); }} pattern="[0-9]{10}" required={phoneRequired} value={phoneDraft} /><small className={styles.sub}>{phoneChangeReady ? "Verified" : phoneRequired ? "Needs an OTP to verify" : "You can add and verify it later"}</small></label>
           <label className={styles.field}><span>Landline (optional)</span><input inputMode="numeric" maxLength={10} onChange={(event) => updateRegistration("landline", event.target.value.replace(/\D/g, ""))} pattern="[0-9]{10}" value={registrationDraft.landline} /></label>
           <label className={styles.field}><span>Account email</span><input readOnly value={vendor.email} /><small className={styles.sub}>{vendor.emailVerified ? "Verified" : "Not verified yet. Open the link we emailed you."}</small></label>
           <label className={styles.field}><span>GST number (optional)</span><input maxLength={15} onChange={(event) => updateRegistration("gstNumber", event.target.value.toUpperCase())} pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]" value={registrationDraft.gstNumber} /><small className={styles.sub}>You need it before selling GST-rated items.</small></label>
@@ -402,7 +404,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
           <li className={styles.card}><div className={styles.cardHead}><div className={styles.grow}><small className={styles.sub}>Your drug licence</small><strong>{registrationDraft.licenceNumber} · Form {registrationDraft.formType}</strong><span className={styles.sub}>Valid {registrationDraft.validFrom} to {registrationDraft.validUntil} · {licenceFile?.name}</span></div><button className={styles.secondary} onClick={() => setRegistrationStep(3)} type="button">Edit</button></div></li>
           <li className={`${styles.notice} ${styles.noticeInfo}`}><ShieldCheck size={18} /><span>Your address and exact location stay private. Only compliance and your own team can see them.</span></li>
         </ul>}
-        <div className={styles.pager}>{registrationStep > 1 ? <button className={styles.secondary} disabled={Boolean(busy)} onClick={() => setRegistrationStep((current) => current - 1)} type="button"><ChevronLeft size={16} /> Back</button> : <span />}{registrationStep < 4 ? <button className={styles.primary} disabled={Boolean(busy)} onClick={continueRegistration} type="button">{busy === "registration_draft" ? "Saving…" : "Save and continue"} <ChevronRight size={16} /></button> : <button className={styles.primary} disabled={Boolean(busy) || !vendor.emailVerified || !phoneChangeReady} onClick={submitRegistration} type="button">{busy === "registration" ? "Sending…" : "Send for review"} <ShieldCheck size={16} /></button>}</div>
+        <div className={styles.pager}>{registrationStep > 1 ? <button className={styles.secondary} disabled={Boolean(busy)} onClick={() => setRegistrationStep((current) => current - 1)} type="button"><ChevronLeft size={16} /> Back</button> : <span />}{registrationStep < 4 ? <button className={styles.primary} disabled={Boolean(busy)} onClick={continueRegistration} type="button">{busy === "registration_draft" ? "Saving…" : "Save and continue"} <ChevronRight size={16} /></button> : <button className={styles.primary} disabled={Boolean(busy) || !vendor.emailVerified || (phoneRequired && !phoneChangeReady)} onClick={submitRegistration} type="button">{busy === "registration" ? "Sending…" : "Send for review"} <ShieldCheck size={16} /></button>}</div>
       </section>}
     </div>;
   }
@@ -425,7 +427,7 @@ export function VendorSetup({ registrationMode = false, section = "all" }: { reg
         <label className="portal-field"><span>Home delivery</span><select defaultValue={vendor.homeDelivery ? "1" : ""} name="homeDelivery"><option value="1">Yes</option><option value="">No</option></select></label>
         <label className="portal-field"><span>Delivery radius (km)</span><input defaultValue={vendor.deliveryRadiusKm || 5} max="50" min="1" name="deliveryRadiusKm" type="number" /></label>
         <div className="phone-verify-row wide"><button className="portal-outline" disabled={Boolean(busy) || phoneChangeReady} onClick={() => void sendPhoneOtp()} type="button">{phoneChangeReady ? "Phone verified" : busy === "phone-otp" ? "Sending…" : "Send phone OTP"}</button>{phoneOtpSent && <><input aria-label="Phone OTP" inputMode="numeric" maxLength={6} onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, ""))} placeholder="6-digit OTP" value={phoneOtp} /><button className="portal-secondary" disabled={Boolean(busy) || phoneOtp.length !== 6} onClick={() => void verifyPhoneOtp()} type="button">Verify OTP</button></>}</div>
-        <button className="portal-primary wide" disabled={Boolean(busy) || !phoneChangeReady} type="submit">{busy === "profile" ? "Saving…" : "Save pharmacy profile"}</button>
+        <button className="portal-primary wide" disabled={Boolean(busy) || (phoneRequired && !phoneChangeReady)} type="submit">{busy === "profile" ? "Saving…" : "Save pharmacy profile"}</button>
       </form>
     </section>
 

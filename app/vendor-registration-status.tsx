@@ -14,6 +14,7 @@ import {
 import { BrandLogo } from "./brand-logo";
 import { authenticatedFetch } from "./marketplace-client";
 import { VendorSetup } from "./vendor-setup";
+import { usePhoneRequiredForVendors } from "./use-phone-policy";
 
 type StatusPayload = TrackerInput & {
   identity: TrackerInput["identity"] & { email: string };
@@ -45,6 +46,7 @@ function ChecklistIcon({ item }: { item: ChecklistItem }) {
  * pharmacies still being onboarded.
  */
 export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { embedded?: boolean; onOpenBank?: () => void }) {
+  const phoneRequired = usePhoneRequiredForVendors();
   const [data, setData] = useState<StatusPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ message: string; signIn: boolean } | null>(null);
@@ -109,7 +111,7 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
   const approved = data?.registration.nextAction === "operational";
   const incomplete = overall?.key === "incomplete";
   // The owner can add bank details as soon as a verified registration is submitted.
-  const canEditBank = Boolean(data && !incomplete && overall?.key !== "suspended" && data.identity.emailVerified && data.identity.phoneVerified);
+  const canEditBank = Boolean(data && !incomplete && overall?.key !== "suspended" && data.identity.emailVerified && (data.identity.phoneVerified || !phoneRequired));
   const openBank = onOpenBank ?? (canEditBank ? () => setDrawer("bank") : undefined);
 
   const action = (row: VerificationRow) => {
@@ -164,7 +166,7 @@ export function VendorRegistrationStatus({ embedded = false, onOpenBank }: { emb
           </dl>
           <div className="vrs-actions">
             {!data.identity.emailVerified && <Link className="vrs-button" href="/vendor/verification-pending">Resend email verification</Link>}
-            {!embedded && (incomplete || !data.identity.phoneVerified) && <Link className="vrs-button" href="/vendor">Complete registration</Link>}
+            {!embedded && (incomplete || (phoneRequired && !data.identity.phoneVerified)) && <Link className="vrs-button" href="/vendor">Complete registration</Link>}
             {!embedded && approved && <Link className="vrs-button" href="/vendor">Go to Vendor Portal</Link>}
             {!incomplete && overall.key !== "suspended" && <button className="vrs-button outline" onClick={() => setDrawer("compliance")} type="button">Update licence or pharmacist</button>}
             {openBank && <button className="vrs-button outline" onClick={openBank} type="button">{data.bank ? "Update bank details" : "Add bank details"}</button>}

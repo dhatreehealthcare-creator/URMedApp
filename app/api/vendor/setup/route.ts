@@ -7,6 +7,7 @@ import { requireVendorOnboardingAccess, requireVendorPermission, type VendorPerm
 import { requireIsoDate } from "../../../../lib/date-controls";
 import { validateVendorRegistration, VendorRegistrationValidationError } from "../../../../lib/vendor-registration";
 import { IdentityConflictError } from "../../../../lib/identity-conflicts";
+import { phoneRequiredForVendors } from "../../../../lib/phone-policy";
 import { validateVendorOnboardingDraft, VendorOnboardingDraftError } from "../../../../lib/vendor-onboarding-draft";
 
 const licenceForms = new Set(["20", "21", "20B", "21B", "20F", "21F"]);
@@ -308,7 +309,7 @@ export async function POST(request: Request) {
       if (!profile.emailVerified) {
         return Response.json({ error: "Verify the account email before submitting vendor registration" }, { status: 400 });
       }
-      if (!profile.phoneVerified || profile.phone !== registration.phone) {
+      if (phoneRequiredForVendors() && (!profile.phoneVerified || profile.phone !== registration.phone)) {
         return Response.json({ error: "Verify this phone number with OTP before submitting vendor registration" }, { status: 400 });
       }
 
@@ -322,7 +323,7 @@ export async function POST(request: Request) {
               `,
               [registration.phone, profile.id, registration.phone, vendorId],
             );
-            if (duplicate) throw new IdentityConflictError(["phone"]);
+            if (registration.phone && duplicate) throw new IdentityConflictError(["phone"]);
             const documentId = await verifiedVendorDocument(tx, vendorId, registration.documentId, "drug_licence");
             const before = await tx.queryOne("SELECT * FROM vendors WHERE id = $1 FOR UPDATE", [vendorId]);
             await tx.execute(
@@ -364,7 +365,7 @@ export async function POST(request: Request) {
           SELECT id FROM account_profiles WHERE phone = ? AND id <> ?
           UNION SELECT profile_id AS id FROM vendors WHERE phone = ? AND id <> ? LIMIT 1
         `).bind(registration.phone, profile.id, registration.phone, vendorId).first();
-        if (duplicate) throw new IdentityConflictError(["phone"]);
+        if (registration.phone && duplicate) throw new IdentityConflictError(["phone"]);
         const documentId = await verifiedVendorDocument(db, vendorId, registration.documentId, "drug_licence");
         const before = await db.prepare("SELECT * FROM vendors WHERE id = ? LIMIT 1").bind(vendorId).first();
         await db.batch([
@@ -408,10 +409,10 @@ export async function POST(request: Request) {
       const longitude = text(body.longitude, 24);
       const deliveryRadiusKm = Math.max(1, Math.min(Number(body.deliveryRadiusKm) || 5, 50));
       if (!businessName || !ownerName || !address) return Response.json({ error: "Business name, owner name and registered address are required" }, { status: 400 });
-      if (!/^\d{10}$/.test(phone)) return Response.json({ error: "Phone must contain exactly 10 digits" }, { status: 400 });
+      if (phone ? !/^\d{10}$/.test(phone) : phoneRequiredForVendors()) return Response.json({ error: "Phone must contain exactly 10 digits" }, { status: 400 });
       if (landline && !/^\d{10}$/.test(landline)) return Response.json({ error: "Landline must contain exactly 10 digits" }, { status: 400 });
       if (gstNumber && !gstPattern.test(gstNumber)) return Response.json({ error: "GSTIN format is invalid" }, { status: 400 });
-      if (!profile.phoneVerified || profile.phone !== phone) return Response.json({ error: "Verify this phone number with OTP before saving the pharmacy profile" }, { status: 400 });
+      if (phoneRequiredForVendors() && (!profile.phoneVerified || profile.phone !== phone)) return Response.json({ error: "Verify this phone number with OTP before saving the pharmacy profile" }, { status: 400 });
       const lat = Number(latitude); const lon = Number(longitude);
       if (!latitude || !longitude || !Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) return Response.json({ error: "Valid latitude and longitude are required" }, { status: 400 });
 
@@ -426,7 +427,7 @@ export async function POST(request: Request) {
               `,
               [phone, profile.id, phone, vendorId],
             );
-            if (duplicate) throw new IdentityConflictError(["phone"]);
+            if (phone && duplicate) throw new IdentityConflictError(["phone"]);
             await tx.execute(
               `UPDATE vendors SET business_name = $1, owner_name = $2, phone = $3, landline = $4, gst_number = $5,
                  address = $6, latitude = $7, longitude = $8, home_delivery = $9, delivery_radius_km = $10, updated_at = NOW()
@@ -454,7 +455,7 @@ export async function POST(request: Request) {
           SELECT id FROM account_profiles WHERE phone = ? AND id <> ?
           UNION SELECT profile_id AS id FROM vendors WHERE phone = ? AND id <> ? LIMIT 1
         `).bind(phone, profile.id, phone, vendorId).first();
-        if (duplicate) throw new IdentityConflictError(["phone"]);
+        if (phone && duplicate) throw new IdentityConflictError(["phone"]);
         await db.batch([
           db.prepare(`UPDATE vendors SET business_name = ?, owner_name = ?, phone = ?, landline = ?, gst_number = ?,
             address = ?, latitude = ?, longitude = ?, home_delivery = ?, delivery_radius_km = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)

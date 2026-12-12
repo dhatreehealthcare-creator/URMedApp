@@ -13,12 +13,13 @@ const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 const inRange = (value: string, limit: number) => value.trim() !== "" && Number.isFinite(Number(value)) && Math.abs(Number(value)) <= limit;
 
-export function profileErrors(form: ProfileForm, phoneVerified: boolean): FieldErrors {
+export function profileErrors(form: ProfileForm, phoneVerified: boolean, phoneRequired = true): FieldErrors {
   const errors: FieldErrors = {};
   if (!form.businessName.trim()) errors.businessName = "Enter the shop or business name.";
   if (!form.ownerName.trim()) errors.ownerName = "Enter the owner name.";
-  if (!/^\d{10}$/.test(form.phone)) errors.phone = "Enter a 10-digit mobile number.";
-  else if (!phoneVerified) errors.phone = "Verify this number with the OTP before saving.";
+  if (!form.phone) { if (phoneRequired) errors.phone = "Enter a 10-digit mobile number."; }
+  else if (!/^\d{10}$/.test(form.phone)) errors.phone = "Enter a 10-digit mobile number.";
+  else if (phoneRequired && !phoneVerified) errors.phone = "Verify this number with the OTP before saving.";
   if (form.landline && !/^\d{10}$/.test(form.landline)) errors.landline = "Landline must be 10 digits.";
   if (form.gstNumber && !GSTIN.test(form.gstNumber)) errors.gstNumber = "That GST number is not in the right format.";
   if (!form.address.trim()) errors.address = "Enter the address.";

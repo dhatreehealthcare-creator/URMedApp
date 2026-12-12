@@ -52,6 +52,9 @@ export function makeFreeStagingConfig(built, values) {
       URMED_DOCUMENT_STORAGE: "supabase",
       SUPABASE_URL: supabaseUrl.origin,
       SUPABASE_STORAGE_BUCKET: values.storageBucket,
+      // Testing only: pharmacies may register without a verified phone until text-message codes are set up.
+      // Delete this line to make the phone mandatory again. See lib/phone-policy.ts.
+      PHONE_OPTIONAL_FOR_TESTING: "1",
     },
     d1_databases: [{
       binding: "DB",

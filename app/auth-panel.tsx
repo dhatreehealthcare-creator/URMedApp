@@ -212,7 +212,7 @@ export function AuthPanel({ role, onProfileChange, hidden = false }: { role: Wor
       if (mode === "register") {
         if (role !== "delivery" && !name.trim()) throw new Error("Name is required");
         if (role === "vendor" && !businessName.trim()) throw new Error("Shop or business name is required");
-        if ((role === "vendor" || role === "customer") && !/^\d{10}$/.test(phone)) throw new Error(`Enter the ${role}’s 10-digit mobile number`);
+        if ((role === "customer" || (role === "vendor" && (phone || config?.phoneRequiredForVendors !== false))) && !/^\d{10}$/.test(phone)) throw new Error(`Enter the ${role}’s 10-digit mobile number`);
         if (role === "customer" && password !== confirmPassword) throw new Error("Password and confirmation must match");
         if (role === "delivery" && password !== confirmPassword) throw new Error("Password and confirmation must match");
         const emailRedirectTo = role === "vendor"

@@ -21,11 +21,14 @@ export type VendorSignupForm = {
 
 export type VendorSignupErrors = Partial<Record<keyof VendorSignupForm, string>>;
 
-export function validateVendorSignup(form: VendorSignupForm): VendorSignupErrors {
+/** The phone is optional only while staging lets testers skip it (lib/phone-policy.ts). */
+export function validateVendorSignup(form: VendorSignupForm, phoneRequired = true): VendorSignupErrors {
   const errors: VendorSignupErrors = {};
   if (!form.businessName.trim()) errors.businessName = "Enter your shop or business name";
   if (!form.ownerName.trim()) errors.ownerName = "Enter the owner’s name";
-  if (!/^[6-9]\d{9}$/.test(form.phone)) errors.phone = "Enter a 10-digit mobile number";
+  if (form.phone || phoneRequired) {
+    if (!/^[6-9]\d{9}$/.test(form.phone)) errors.phone = phoneRequired ? "Enter a 10-digit mobile number" : "Enter a 10-digit mobile number, or leave it blank";
+  }
   if (form.landline && !/^\d{10}$/.test(form.landline)) errors.landline = "Landline must be 10 digits, or leave it blank";
   if (!emailPattern.test(form.email.trim())) errors.email = "Enter a valid email address";
   const passwordError = accountPasswordPolicyMessage(form.password);

@@ -1,3 +1,4 @@
+import { phoneRequiredForVendors } from "./phone-policy.ts";
 export type IdentityVerificationStatus =
   | "email_and_phone_pending"
   | "email_pending"
@@ -71,7 +72,8 @@ export function getVendorAccessStatus(input: {
   vendorComplianceStatus?: string | null;
 }): VendorAccessStatus {
   if (input.status !== "active") return "account_inactive";
-  const identityStatus = getIdentityVerificationStatus(input.emailVerified, input.phoneVerified);
+  // While phone numbers are optional for testing (staging only), a missing phone does not hold a pharmacy back.
+  const identityStatus = getIdentityVerificationStatus(input.emailVerified, input.phoneVerified || !phoneRequiredForVendors());
   if (identityStatus !== "verified") return identityStatus;
   if (input.vendorRegistrationStatus !== "submitted") return "registration_draft";
   if (input.vendorApprovalStatus !== "approved" || input.vendorComplianceStatus !== "verified") return "review_pending";

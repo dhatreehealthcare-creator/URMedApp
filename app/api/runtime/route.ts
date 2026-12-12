@@ -1,3 +1,4 @@
+import { phoneRequiredForVendors } from "../../../lib/phone-policy";
 import { getRuntimeEnv } from "../../../lib/runtime-env";
 import { isLocalTestAuthenticationEnabled } from "../../../lib/test-auth";
 
@@ -6,6 +7,7 @@ export async function GET(request: Request) {
   return Response.json({
     stage: env.APP_STAGE || "testing",
     localTestAuth: isLocalTestAuthenticationEnabled(request, env),
+    phoneRequiredForVendors: phoneRequiredForVendors(env),
     supabase: env.SUPABASE_URL && env.SUPABASE_ANON_KEY ? {
       url: env.SUPABASE_URL,
       anonKey: env.SUPABASE_ANON_KEY,

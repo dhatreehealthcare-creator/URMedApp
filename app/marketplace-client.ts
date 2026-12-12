@@ -3,6 +3,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 export type RuntimeConfig = {
   stage: string;
   localTestAuth: boolean;
+  /** False only on staging while phone numbers are optional for testing. */
+  phoneRequiredForVendors?: boolean;
   supabase: { url: string; anonKey: string; ready: boolean };
   integrations: { otpAndAuth: boolean; email: boolean; payments: boolean; paymentWebhooks: boolean };
   razorpayKeyId: string;

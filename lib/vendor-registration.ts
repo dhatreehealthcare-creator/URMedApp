@@ -1,5 +1,6 @@
 import { requireIsoDate } from "./date-controls.ts";
 import { isValidGeoPoint } from "./geo.ts";
+import { phoneRequiredForVendors } from "./phone-policy.ts";
 
 export const VENDOR_LICENCE_FORMS = ["20", "21", "20B", "21B", "20F", "21F"] as const;
 
@@ -62,7 +63,8 @@ export function validateVendorRegistration(input: Record<string, unknown>): Vend
   const homeDelivery = input.homeDelivery === true || input.homeDelivery === 1 || input.homeDelivery === "1";
 
   if (!businessName || !ownerName) throw new VendorRegistrationValidationError("Shop or business name and owner name are required");
-  if (!/^\d{10}$/.test(phone)) throw new VendorRegistrationValidationError("Phone must contain exactly 10 digits");
+  // Optional while testing on staging (lib/phone-policy.ts); when given, it must still be 10 digits.
+  if (phone ? !/^\d{10}$/.test(phone) : phoneRequiredForVendors()) throw new VendorRegistrationValidationError("Phone must contain exactly 10 digits");
   if (landline && !/^\d{10}$/.test(landline)) throw new VendorRegistrationValidationError("Landline must contain exactly 10 digits when entered");
   if (gstNumber && !gstPattern.test(gstNumber)) throw new VendorRegistrationValidationError("GSTIN format is invalid");
   if (!address) throw new VendorRegistrationValidationError("The private registered address is required");
