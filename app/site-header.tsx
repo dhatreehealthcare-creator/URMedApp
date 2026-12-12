@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import Link from "next/link";
 import { BrandLogo } from "./brand-logo";
 import {
@@ -45,6 +45,10 @@ export function SiteHeader({
   activeNav,
   accountLabel,
   onSignOut,
+  searchMode,
+  onSearchModeChange,
+  searchPanel,
+  searchInputProps,
 }: {
   deliveryLabel?: string;
   onDeliveryClick?: () => void;
@@ -57,8 +61,16 @@ export function SiteHeader({
   activeNav?: string;
   accountLabel?: string | null;
   onSignOut?: () => void;
+  /** The home page lets people pick All, Brand, Generic or Salt inside the one search bar. */
+  searchMode?: string;
+  onSearchModeChange?: (mode: string) => void;
+  /** Extra content under the search bar, such as live suggestions. */
+  searchPanel?: ReactNode;
+  searchInputProps?: InputHTMLAttributes<HTMLInputElement>;
 }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  // Each category appears once, under All Categories. The page you are on is marked there.
+  const activeNavLabel = ({ medicines: "Medicines", wellness: "Wellness", baby: "Baby Care", devices: "Health Devices" } as Record<string, string>)[activeNav ?? ""] ?? "";
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -91,6 +103,7 @@ export function SiteHeader({
           <ChevronDown size={15} />
         </button>
 
+        <div className="site-header-search-wrap">
         <form
           className="site-header-search"
           onSubmit={(event) => {
@@ -100,14 +113,35 @@ export function SiteHeader({
           role="search"
         >
           <Search size={17} />
-          <MedicineSearchInput
-            aria-label="Search for medicines, brands or salt composition"
-            onChange={(event) => onSearchQueryChange(event.target.value)}
-            placeholder={searchPlaceholder}
-            value={searchQuery}
-          />
+          {onSearchModeChange && (
+            <select aria-label="Search type" className="site-header-search-type" onChange={(event) => onSearchModeChange(event.target.value)} value={searchMode ?? "all"}>
+              <option value="all">All</option>
+              <option value="brand">Brand</option>
+              <option value="generic">Generic</option>
+              <option value="composition">Salt</option>
+            </select>
+          )}
+          {searchPanel !== undefined ? (
+            <input
+              aria-label="Search for medicines, brands or salt composition"
+              autoComplete="off"
+              {...searchInputProps}
+              onChange={(event) => { onSearchQueryChange(event.target.value); searchInputProps?.onChange?.(event); }}
+              placeholder={searchPlaceholder}
+              value={searchQuery}
+            />
+          ) : (
+            <MedicineSearchInput
+              aria-label="Search for medicines, brands or salt composition"
+              onChange={(event) => onSearchQueryChange(event.target.value)}
+              placeholder={searchPlaceholder}
+              value={searchQuery}
+            />
+          )}
           <button type="submit">Search</button>
         </form>
+        {searchPanel}
+        </div>
 
         <div className="site-header-actions">
           <Link className="site-header-action" href="/customer?section=history">
@@ -177,6 +211,8 @@ export function SiteHeader({
             <div className="site-header-categories-menu" role="menu">
               {SITE_HEADER_CATEGORIES.map(({ label, icon: Icon }) => (
                 <button
+                  aria-current={activeNavLabel === label ? "true" : undefined}
+                  className={activeNavLabel === label ? "active" : ""}
                   key={label}
                   onClick={() => {
                     setCategoriesOpen(false);
@@ -192,12 +228,6 @@ export function SiteHeader({
             </div>
           )}
         </div>
-        <Link className={activeNav === "medicines" ? "active" : ""} href="/search">Medicines</Link>
-        <button className={activeNav === "wellness" ? "active" : ""} onClick={() => onSelectCategory?.("Wellness")} type="button">Wellness</button>
-        <button className={activeNav === "baby" ? "active" : ""} onClick={() => onSelectCategory?.("Baby Care")} type="button">Baby Care</button>
-        <button className={activeNav === "devices" ? "active" : ""} onClick={() => onSelectCategory?.("Health Devices")} type="button">Health Devices</button>
-        <button onClick={() => onSelectCategory?.("Personal Care")} type="button">Personal Care</button>
-        <button onClick={() => onSelectCategory?.("Hospital Essentials")} type="button">Hospital Essentials</button>
         <Link className="site-header-nav-offers" href="/search?sort=discount_desc"><Tag size={14} /> Offers</Link>
         <Link className="site-header-nav-mobile-only" href="/"><Home size={15} /> Home</Link>
       </nav>

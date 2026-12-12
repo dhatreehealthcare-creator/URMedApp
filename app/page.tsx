@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "./brand-logo";
 import { SiteHeader } from "./site-header";
+import { HomeBanners } from "./home-banners";
 import { getAuthClient } from "./marketplace-client";
 import {
   STOREFRONT_CATEGORY_QUERIES,
@@ -391,6 +392,69 @@ export default function Home() {
   };
 
   const visibleSuggestions = query.trim().length >= 2 ? suggestions : [];
+  const suggestionsPanel = showSuggestions && query.trim().length >= 2 ? (
+    <div className="search-suggestions" id="catalog-suggestions-listbox" role="listbox" aria-label="Medicine suggestions">
+      {settledSuggestQuery !== query.trim() && visibleSuggestions.length === 0 ? (
+        <div className="suggestion-empty-row">Finding matching brands and salt compositions…</div>
+      ) : visibleSuggestions.length === 0 ? (
+        <div className="suggestion-empty-row">No instant suggestions — press Search to query full catalogue.</div>
+      ) : (
+        visibleSuggestions.map((item) => (
+          <Link
+            className="suggestion-row"
+            href={medicineDetailUrl(item.id, activePincode)}
+            key={item.id}
+            onMouseDown={(event) => event.preventDefault()}
+            role="option"
+          >
+            <div>
+              <strong>{item.name}</strong>
+              <small>
+                {item.composition}
+                {item.dosageForm ? ` · ${item.dosageForm}` : ""}
+                {item.packDescription ? ` · ${item.packDescription}` : ""}
+              </small>
+            </div>
+            <span className="suggestion-right">
+              <em className={item.matchType === "exact_brand" || item.matchType === "brand" ? "match-brand" : "match-comp"}>
+                {item.matchType === "exact_brand"
+                  ? "Exact brand"
+                  : item.matchType === "brand"
+                    ? "Brand match"
+                    : item.matchType === "generic"
+                      ? "Generic"
+                      : "Composition"}
+              </em>
+              {item.unitPricePaise !== null && <b>{formatRupees(item.unitPricePaise)} / unit</b>}
+            </span>
+          </Link>
+        ))
+      )}
+      {referenceSuggestions.length > 0 && (
+        <div className="suggestion-reference-group">
+          <div className="suggestion-reference-heading">Also found in the medicine reference database (not stocked near you yet)</div>
+          {referenceSuggestions.map((item) => (
+            <button
+              className="suggestion-row suggestion-row-reference"
+              key={item.id}
+              onClick={() => setQuery(item.name)}
+              type="button"
+            >
+              <div>
+                <strong>{item.name}</strong>
+                <small>
+                  {[item.composition, item.manufacturerName].filter(Boolean).join(" · ")}
+                </small>
+              </div>
+              <span className="suggestion-right">
+                <em className="match-reference">Not available to order</em>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
   const searchingRecoveredCatalogue = query.trim().length >= 2;
   const displayedProducts = catalogResults;
 
@@ -401,8 +465,20 @@ export default function Home() {
         cartCount={cartCount}
         deliveryLabel={activePincode ? `PIN ${activePincode}` : undefined}
         onDeliveryClick={() => setLocationOpen((current) => !current)}
+        onSearchModeChange={(mode) => { setSearchMode(mode as CatalogSearchMode); setCatalogPage(1); }}
         onSearchQueryChange={(value) => { setQuery(value); setCatalogPage(1); }}
         onSearchSubmit={() => selectMedicineSearch(query)}
+        searchInputProps={{
+          "aria-autocomplete": "list",
+          "aria-controls": "catalog-suggestions-listbox",
+          "aria-expanded": showSuggestions && visibleSuggestions.length > 0,
+          onBlur: () => window.setTimeout(() => setShowSuggestions(false), 180),
+          onChange: (event) => { if (event.target.value.trim().length < 2) setSuggestions([]); setShowSuggestions(true); },
+          onFocus: () => setShowSuggestions(true),
+          role: "combobox",
+        }}
+        searchMode={searchMode}
+        searchPanel={suggestionsPanel}
         onSelectCategory={(label) => selectMedicineSearch(STOREFRONT_CATEGORY_QUERIES[label] ?? label)}
         onSignOut={() => { void getAuthClient().then((client) => client?.auth.signOut()); }}
         searchQuery={query}
@@ -456,157 +532,7 @@ export default function Home() {
         </div>
       )}
 
-      <section className="mb-hero" id="top">
-        <div className="mb-hero-inner">
-          <div className="mb-hero-copy">
-            <h1>Your Neighbourhood<br />Pharmacy</h1>
-            <p>Order Medicines Online from<br />Trusted Local Pharmacies</p>
-            <ul className="mb-hero-trust" aria-label="Why choose Medby">
-              <li><ShieldCheck size={26} strokeWidth={1.6} /><span>Genuine<br />Medicines</span></li>
-              <li><UserRound size={26} strokeWidth={1.6} /><span>Pharmacist-<br />Reviewed</span></li>
-              <li><Truck size={26} strokeWidth={1.6} /><span>Fast<br />Delivery</span></li>
-            </ul>
-          </div>
-
-          <div className="mb-hero-actions">
-            <div className="search-shell">
-              <div className="mb-hero-search" role="search">
-                <input
-                  aria-autocomplete="list"
-                  aria-controls="catalog-suggestions-listbox"
-                  aria-expanded={showSuggestions && visibleSuggestions.length > 0}
-                  aria-label="Search medicines by brand name, generic, or composition"
-                  onBlur={() => window.setTimeout(() => setShowSuggestions(false), 180)}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setQuery(next);
-                    setCatalogPage(1);
-                    if (next.trim().length < 2) setSuggestions([]);
-                    setShowSuggestions(true);
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  onKeyDown={(event) => { if (event.key === "Enter") selectMedicineSearch(query); }}
-                  placeholder="Search medicines, brands, salts"
-                  role="combobox"
-                  value={query}
-                />
-                <button
-                  aria-label="Search"
-                  onClick={() => selectMedicineSearch(query)}
-                  type="button"
-                >
-                  <Search size={20} />
-                </button>
-              </div>
-              <div className="mb-search-modes" role="group" aria-label="Search type">
-                {([
-                  ["all", "All"],
-                  ["brand", "Brand"],
-                  ["generic", "Generic"],
-                  ["composition", "Salt"],
-                ] as const).map(([modeValue, label]) => (
-                  <button
-                    className={searchMode === modeValue ? "active" : ""}
-                    key={modeValue}
-                    onClick={() => { setSearchMode(modeValue); setCatalogPage(1); }}
-                    type="button"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {showSuggestions && query.trim().length >= 2 && (
-                <div className="search-suggestions" id="catalog-suggestions-listbox" role="listbox" aria-label="Medicine suggestions">
-                  {settledSuggestQuery !== query.trim() && visibleSuggestions.length === 0 ? (
-                    <div className="suggestion-empty-row">Finding matching brands and salt compositions…</div>
-                  ) : visibleSuggestions.length === 0 ? (
-                    <div className="suggestion-empty-row">No instant suggestions — press Search to query full catalogue.</div>
-                  ) : (
-                    visibleSuggestions.map((item) => (
-                      <Link
-                        className="suggestion-row"
-                        href={medicineDetailUrl(item.id, activePincode)}
-                        key={item.id}
-                        onMouseDown={(event) => event.preventDefault()}
-                        role="option"
-                      >
-                        <div>
-                          <strong>{item.name}</strong>
-                          <small>
-                            {item.composition}
-                            {item.dosageForm ? ` · ${item.dosageForm}` : ""}
-                            {item.packDescription ? ` · ${item.packDescription}` : ""}
-                          </small>
-                        </div>
-                        <span className="suggestion-right">
-                          <em className={item.matchType === "exact_brand" || item.matchType === "brand" ? "match-brand" : "match-comp"}>
-                            {item.matchType === "exact_brand"
-                              ? "Exact brand"
-                              : item.matchType === "brand"
-                                ? "Brand match"
-                                : item.matchType === "generic"
-                                  ? "Generic"
-                                  : "Composition"}
-                          </em>
-                          {item.unitPricePaise !== null && <b>{formatRupees(item.unitPricePaise)} / unit</b>}
-                        </span>
-                      </Link>
-                    ))
-                  )}
-                  {referenceSuggestions.length > 0 && (
-                    <div className="suggestion-reference-group">
-                      <div className="suggestion-reference-heading">Also found in the medicine reference database (not stocked near you yet)</div>
-                      {referenceSuggestions.map((item) => (
-                        <button
-                          className="suggestion-row suggestion-row-reference"
-                          key={item.id}
-                          onClick={() => setQuery(item.name)}
-                          type="button"
-                        >
-                          <div>
-                            <strong>{item.name}</strong>
-                            <small>
-                              {[item.composition, item.manufacturerName].filter(Boolean).join(" · ")}
-                            </small>
-                          </div>
-                          <span className="suggestion-right">
-                            <em className="match-reference">Not available to order</em>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="mb-or">or</div>
-
-            <Link className="mb-upload-rx" href="/prescription-upload">
-              <CloudUpload size={34} strokeWidth={1.5} />
-              <span><strong>Upload Prescription</strong><small>Upload a photo or PDF of your prescription</small></span>
-              <b aria-hidden="true"><ArrowRight size={18} /></b>
-            </Link>
-          </div>
-
-          <div className="mb-hero-visual" aria-hidden="true">
-            <svg viewBox="0 0 320 380" role="img">
-              <defs>
-                <linearGradient id="mbHeroBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#d3efe3" /><stop offset="1" stopColor="#eef9f4" /></linearGradient>
-              </defs>
-              <circle cx="190" cy="190" r="170" fill="url(#mbHeroBg)" />
-              <path d="M60 380c0-70 50-110 100-110s100 40 100 110z" fill="#fff" stroke="#cfe3dc" />
-              <path d="M130 270l30 60 30-60" fill="#e8f5ef" />
-              <circle cx="160" cy="190" r="52" fill="#f1c9a5" />
-              <path d="M104 190c0-50 24-76 58-76s60 28 56 80c-14-30-34-42-60-40-26 2-42 14-54 36z" fill="#2b2f3a" />
-              <rect x="196" y="318" width="38" height="26" rx="6" fill="#087f5b" />
-              <path d="M215 324v14M208 331h14" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-            </svg>
-          </div>
-        </div>
-      </section>
-
-      <div className="mb-dots" aria-hidden="true"><span className="on" /><span /><span /></div>
+      <HomeBanners />
 
       <section className="content-section mb-category-tiles" aria-label="Shop by category">
         {HOME_TILES.map(({ name, icon: Icon, tone }) => (
