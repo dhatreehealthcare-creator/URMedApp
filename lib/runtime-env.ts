@@ -4,6 +4,7 @@ export type UrmedRuntimeEnv = {
   URMED_PG_DATABASE_URL?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
   RAZORPAY_KEY_ID?: string;

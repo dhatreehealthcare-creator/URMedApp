@@ -90,3 +90,48 @@ test("the policy pages exist, are linked, and deletion needs an explicit confirm
   // Records the law requires are never deleted.
   assert.doesNotMatch(read("../lib/account-deletion.ts"), /DELETE FROM (orders|prescriptions|tax_invoices|audit_events|stored_documents)/);
 });
+
+test("the sign-in is removed from the provider after the data is deleted", async () => {
+  const { removeProviderLogin } = await import("../lib/supabase-admin.ts");
+  const id = "0b6f6f0e-4b5a-4c8e-9d41-0f2f4a1b7c11";
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.__URMED_RUNTIME__ = { SUPABASE_URL: "https://example.supabase.co/", SUPABASE_SERVICE_ROLE_KEY: "service-key-for-test" };
+  try {
+    globalThis.fetch = async (url, init) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200 }); };
+    assert.equal(await removeProviderLogin(id), "removed");
+    assert.equal(calls[0].url, `https://example.supabase.co/auth/v1/admin/users/${id}`);
+    assert.equal(calls[0].init.method, "DELETE");
+
+    globalThis.fetch = async () => new Response("{}", { status: 404 });
+    assert.equal(await removeProviderLogin(id), "removed", "a login that is already gone counts as removed");
+
+    globalThis.fetch = async () => new Response("{}", { status: 500 });
+    assert.equal(await removeProviderLogin(id), "failed");
+
+    globalThis.fetch = async () => { throw new Error("network down"); };
+    assert.equal(await removeProviderLogin(id), "failed");
+
+    calls.length = 0;
+    globalThis.fetch = async (url) => { calls.push(String(url)); return new Response("{}"); };
+    assert.equal(await removeProviderLogin("../../admin/users"), "failed", "only a real id is put in the address");
+    assert.equal(calls.length, 0);
+
+    globalThis.__URMED_RUNTIME__ = { SUPABASE_URL: "https://example.supabase.co" };
+    assert.equal(await removeProviderLogin(id), "not_configured");
+    assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = original;
+    delete globalThis.__URMED_RUNTIME__;
+  }
+});
+
+test("the delete route removes the login only after the data is deleted and never leaks the key", () => {
+  const route = read("../app/api/customer/account/route.ts");
+  const helper = read("../lib/supabase-admin.ts");
+  assert.ok(route.indexOf("deleteCustomerAccount(db") < route.indexOf("removeProviderLogin("), "the login goes last");
+  assert.match(route, /account\.login_removal_pending/);
+  assert.doesNotMatch(route, /SERVICE_ROLE/);
+  assert.doesNotMatch(helper, /console\./);
+  assert.match(helper, /\^\[0-9a-f\]\{8\}/);
+});

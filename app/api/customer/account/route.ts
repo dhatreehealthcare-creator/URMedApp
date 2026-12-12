@@ -1,6 +1,8 @@
 import { withDomainDb } from "../../../../db/runtime";
 import { AccountDeletionError, deleteCustomerAccount } from "../../../../lib/account-deletion";
+import { appendAuditEvent } from "../../../../lib/audit";
 import { errorResponse, requireAuthUser, synchronizeProviderIdentity } from "../../../../lib/auth-server";
+import { removeProviderLogin } from "../../../../lib/supabase-admin";
 
 const privateJson = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 
@@ -14,7 +16,13 @@ export async function DELETE(request: Request) {
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     if (body.confirm !== "DELETE") return privateJson({ error: "Type DELETE to confirm" }, 400);
     await withDomainDb((db) => deleteCustomerAccount(db, profile, request.headers.get("cf-ray") ?? ""));
-    return privateJson({ deleted: true });
+    // The data is gone. Now the login itself, so the password stops working and the email can be used again.
+    const login = await removeProviderLogin(profile.authUserId);
+    await appendAuditEvent({
+      actorProfileId: profile.id, action: login === "removed" ? "account.login_removed" : "account.login_removal_pending",
+      entityType: "account_profile", entityId: profile.id, after: { result: login }, requestId: request.headers.get("cf-ray") ?? "",
+    }).catch(() => {});
+    return privateJson({ deleted: true, loginRemoved: login === "removed" });
   } catch (error) {
     if (error instanceof AccountDeletionError) return privateJson({ error: error.message }, error.status);
     return errorResponse(error);
