@@ -76,5 +76,5 @@ test("application error, loading, and not-found surfaces are accessible and acti
   assert.match(error, /onClick=\{reset\}/);
   assert.match(loading, /aria-live="polite"[\s\S]*role="status"/);
   assert.match(notFound, /href="\/"/);
-  assert.match(notFound, /Page not found/);
+  assert.match(notFound, /We cannot find that page/);
 });

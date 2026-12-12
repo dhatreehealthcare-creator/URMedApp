@@ -1,0 +1,23 @@
+.page { min-height: 100vh; display: grid; align-content: start; gap: 16px; padding: 18px 16px 40px; background: #F4F7F6; }
+.brand { display: flex; align-items: center; gap: 8px; max-width: 520px; width: 100%; margin: 0 auto; font-size: var(--fs-body-sm); font-weight: 700; color: #243B53; text-decoration: none; }
+.mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: #087F5B; color: #fff; font-size: var(--fs-small); font-weight: 800; }
+.card { display: grid; justify-items: center; gap: 12px; max-width: 520px; width: 100%; margin: 0 auto; padding: 28px 20px; border: 1px solid #DFE8E4; border-radius: 16px; background: #fff; text-align: center; }
+.icon { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 50%; }
+.warn { background: #FDF4E0; color: #7A5200; }
+.info { background: #E2EEFC; color: #1D5FB0; }
+.card h1 { margin: 0; font-size: var(--fs-h4); }
+.card p { margin: 0; color: #52667A; font-size: var(--fs-body-sm); }
+.actions { display: grid; gap: 8px; width: 100%; }
+.primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: var(--fs-body-sm); font-weight: 700; text-decoration: none; cursor: pointer; }
+.primary { border: 1px solid #087F5B; background: #087F5B; color: #fff; }
+.secondary { border: 1px solid #C9D8D1; background: #fff; color: #243B53; }
+.links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 1px solid #C9D8D1; border-radius: 999px; color: #243B53; font-size: var(--fs-small); font-weight: 600; text-decoration: none; }
+.ref { color: #7B8794; font-size: var(--fs-caption); }
+.skel { display: grid; gap: 12px; max-width: 520px; width: 100%; margin: 0 auto; }
+.bone { border-radius: 10px; background: #E3EBE7; animation: pulse 1.4s ease-in-out infinite; }
+.item { display: flex; gap: 12px; padding: 14px; border: 1px solid #DFE8E4; border-radius: 14px; background: #fff; }
+.lines { flex: 1; display: grid; gap: 8px; align-content: center; }
+.hint { text-align: center; color: #52667A; font-size: var(--fs-small); }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
