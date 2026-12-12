@@ -4,6 +4,7 @@ import { requireAdminProfile } from "../../../../lib/admin-access";
 import { errorResponse } from "../../../../lib/auth-server";
 import { ComplianceReviewError, reviewVendorCompliance } from "../../../../lib/vendor-compliance-review";
 import { BankAccountReviewError, reviewVendorBankAccount } from "../../../../lib/bank-account-review";
+import { approveVendorForTesting, TestingApprovalError } from "../../../../lib/vendor-testing-approval";
 
 function isPgClient(db: D1Database | DbClient): db is DbClient {
   return Boolean(db && typeof db === "object" && "engine" in db && db.engine === "postgres");
@@ -126,6 +127,11 @@ export async function POST(request: Request) {
     const entity = String(body.entity ?? "");
     const decision = String(body.decision ?? "");
     const id = Number(body.id);
+    // Testing only: approve a pharmacy without documents. Refuses unless the staging switch is on.
+    if (entity === "vendor_testing_approval") {
+      await withDomainDb((db) => approveVendorForTesting(db, id, profile.id, request.headers.get("cf-ray") ?? ""));
+      return Response.json(await withDomainDb(listApplications), { headers: { "Cache-Control": "private, no-store" } });
+    }
     const reason = String(body.reason ?? "").trim().slice(0, 500);
     if (!["licence", "pharmacist", "bank_account"].includes(entity) || !["verified", "rejected"].includes(decision) || !Number.isInteger(id) || id < 1) {
       return Response.json({ error: "Choose a valid compliance record and decision" }, { status: 400 });
@@ -156,7 +162,7 @@ export async function POST(request: Request) {
     });
     return Response.json(payload);
   } catch (error) {
-    if (error instanceof ComplianceReviewError || error instanceof BankAccountReviewError) return Response.json({ error: error.message }, { status: error.status });
+    if (error instanceof ComplianceReviewError || error instanceof BankAccountReviewError || error instanceof TestingApprovalError) return Response.json({ error: error.message }, { status: error.status });
     return errorResponse(error);
   }
 }

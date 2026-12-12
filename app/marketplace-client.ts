@@ -5,6 +5,8 @@ export type RuntimeConfig = {
   localTestAuth: boolean;
   /** False only on staging while phone numbers are optional for testing. */
   phoneRequiredForVendors?: boolean;
+  /** Staging-only testing switches that are on. Empty in production. */
+  testingSwitches?: string[];
   supabase: { url: string; anonKey: string; ready: boolean };
   integrations: { otpAndAuth: boolean; email: boolean; payments: boolean; paymentWebhooks: boolean };
   razorpayKeyId: string;

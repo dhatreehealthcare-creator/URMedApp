@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import styles from "./admin-screens.module.css";
+import { useTestingSwitches } from "./use-testing-switches";
 
 type Application = { vendorId: number; businessName: string; ownerName: string; phone: string; email: string; address: string; approvalStatus: string; complianceStatus: string; registeredAt: string; licenceCount: number; validLicenceCount: number; pharmacistCount: number; validPharmacistCount: number };
 type Licence = { id: number; vendorId: number; licenceNumber: string; formType: string; issuingAuthority: string; validFrom: string; validUntil: string; verificationStatus: string; documentId: number; documentName: string };
@@ -24,6 +25,7 @@ function Status({ value }: { value: string }) {
 }
 
 export function VendorCompliance() {
+  const shortcut = useTestingSwitches().includes("ADMIN_APPROVAL_SHORTCUT_FOR_TESTING");
   const [data, setData] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -58,6 +60,18 @@ export function VendorCompliance() {
       if (!response.ok) throw new Error(payload.error || "The decision could not be saved");
       setData(payload); setRejecting("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The decision could not be saved"); }
+    finally { setBusy(""); }
+  };
+
+  // Testing only (staging): approve without documents. The normal route is to verify the licence and the pharmacist.
+  const approveForTesting = async (vendorId: number) => {
+    const key = `testing-${vendorId}`; setBusy(key); setError("");
+    try {
+      const response = await authenticatedFetch("/api/admin/vendor-compliance", { method: "POST", body: JSON.stringify({ entity: "vendor_testing_approval", id: vendorId }) });
+      const payload = await response.json() as Payload;
+      if (!response.ok) throw new Error(payload.error || "The pharmacy could not be approved");
+      setData(payload);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "The pharmacy could not be approved"); }
     finally { setBusy(""); }
   };
 
@@ -151,6 +165,7 @@ export function VendorCompliance() {
             </div>)}
           </li>
         </ul>
+        {shortcut && tab === "review" && <div className={`${styles.notice} ${styles.noticeInfo}`}><div className={styles.grow}><strong>Testing only</strong><span className={styles.sub}>Approve this pharmacy now without a licence or pharmacist. It can sell straight away. This button does not exist in production.</span></div><button className={styles.primary} disabled={busy === `testing-${application.vendorId}`} onClick={() => void approveForTesting(application.vendorId)} type="button">Approve now (testing)</button></div>}
         <span className={styles.sub}>{tab === "approved" ? "This pharmacy is live." : tab === "rejected" ? "This pharmacy was rejected and cannot sell." : "The pharmacy is approved automatically once the licence and pharmacist are verified."}</span>
       </li>;
     })}</ul>

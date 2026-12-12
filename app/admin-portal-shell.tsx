@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./brand-logo";
 import styles from "./admin-portal.module.css";
+import { useTestingSwitches } from "./use-testing-switches";
 
 export type AdminSection =
   | "overview" | "registrations" | "vendor_registrations" | "customer_registrations" | "vendor_approvals" | "categories" | "products" | "stores" | "accounts" | "cod_custody" | "razorpay_settlements"
@@ -49,6 +50,11 @@ const SEARCH_SCOPES: { key: AdminSearchScope; label: string }[] = [
  * Admin workspace frame: sidebar, header search, pending-work bell and account menu.
  * It owns layout only; the open section and its content stay with the caller.
  */
+const testingNames: Record<string, string> = {
+  PHONE_OPTIONAL_FOR_TESTING: "Phone number optional for pharmacies",
+  ADMIN_APPROVAL_SHORTCUT_FOR_TESTING: "Admin can approve a pharmacy without documents",
+};
+
 export function AdminPortalShell({ active, onSelect, onSearch, onSignOut, onBack, userName, pending, children }: {
   active: AdminSection;
   onSelect: (section: AdminSection) => void;
@@ -59,6 +65,7 @@ export function AdminPortalShell({ active, onSelect, onSearch, onSignOut, onBack
   pending: AdminPendingCounts | null;
   children: ReactNode;
 }) {
+  const testing = useTestingSwitches();
   const [term, setTerm] = useState("");
   const [menu, setMenu] = useState<"search" | "bell" | "account" | null>(null);
   const [expanded, setExpanded] = useState<AdminSection | null>(null);
@@ -148,7 +155,7 @@ export function AdminPortalShell({ active, onSelect, onSearch, onSignOut, onBack
           </div>
         </div>
       </header>
-      <main className={styles.main}>{children}</main>
+      <main className={styles.main}>{testing.length > 0 && <div className={styles.testingBanner} role="status"><strong>Testing mode is on.</strong> {testing.map((name) => testingNames[name] ?? name).join(" · ")}. Turn these off before launch.</div>}{children}</main>
     </div>
   </div>;
 }

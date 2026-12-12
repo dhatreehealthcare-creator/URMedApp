@@ -23,7 +23,8 @@ export async function removeProviderLogin(authUserId: string): Promise<LoginRemo
   try {
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/auth/v1/admin/users/${authUserId}`, {
       method: "DELETE",
-      headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+      // The newer "secret" keys (sb_secret_...) go in apikey only; the older service_role key also goes in Authorization.
+      headers: serviceKey.startsWith("sb_secret_") ? { apikey: serviceKey } : { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
       signal: AbortSignal.timeout(8000),
     });
     return response.ok || response.status === 404 ? "removed" : "failed";

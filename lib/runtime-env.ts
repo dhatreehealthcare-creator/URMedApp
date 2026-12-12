@@ -14,6 +14,8 @@ export type UrmedRuntimeEnv = {
   APP_STAGE?: string;
   /** "1" on staging only: pharmacies may register without a verified mobile number. See lib/phone-policy.ts. */
   PHONE_OPTIONAL_FOR_TESTING?: string;
+  /** "1" on staging only: an admin can approve a pharmacy without documents. See lib/testing-switches.ts. */
+  ADMIN_APPROVAL_SHORTCUT_FOR_TESTING?: string;
   INTEGRATION_TEST_AUTH_SECRET?: string;
   URMED_LOCAL_TEST_AUTH?: string;
   REMINDER_JOB_SECRET?: string;

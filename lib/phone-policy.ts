@@ -1,4 +1,5 @@
 import { getRuntimeEnv, type UrmedRuntimeEnv } from "./runtime-env.ts";
+import { testingSwitchOn } from "./testing-switches.ts";
 
 /**
  * Whether a pharmacy must give a verified mobile number to register.
@@ -8,5 +9,5 @@ import { getRuntimeEnv, type UrmedRuntimeEnv } from "./runtime-env.ts";
  * To make the phone mandatory again, remove that one setting. Production ignores it.
  */
 export function phoneRequiredForVendors(env: UrmedRuntimeEnv = getRuntimeEnv()): boolean {
-  return !(env.APP_STAGE === "staging" && env.PHONE_OPTIONAL_FOR_TESTING === "1");
+  return !testingSwitchOn("PHONE_OPTIONAL_FOR_TESTING", env);
 }

@@ -49,3 +49,6 @@ Seed/
 
 # Local assistant settings
 .claude/
+
+# staging demo logins (never commit)
+.demo-accounts.local.json

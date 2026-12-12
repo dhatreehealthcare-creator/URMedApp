@@ -171,3 +171,4 @@
   .ranges { width: 100%; }
   .ranges button { flex: 1; padding: 0 6px; }
 }
+.testingBanner { margin: 0 0 14px; padding: 10px 14px; border: 1px solid #F0D58A; border-radius: 12px; background: #FDF4E0; color: #7A5200; font-size: var(--fs-body-sm); }
