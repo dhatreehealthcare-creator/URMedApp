@@ -37,7 +37,7 @@ import { AdminStoreLedgers } from "./admin-store-ledgers";
 import { AdminStockReports } from "./admin-stock-reports";
 import { AdminSalesReports } from "./admin-sales-reports";
 import { AdminExpenses } from "./admin-expenses";
-import { AdminBalanceSheet } from "./admin-balance-sheet";
+import { AdminAccountingReports } from "./admin-accounting-reports";
 import { AdminRegisteredStores } from "./admin-registered-stores";
 import { AdminHomeDelivery } from "./admin-home-delivery";
 import { RefillCenter } from "./refill-center";
@@ -160,7 +160,7 @@ function AdminWorkspace({ onBack, onSignOut, userName }: { onBack: () => void; o
       : view.section === "delivery"
         ? <AdminHomeDelivery initialQuery={view.query} key={view.visit} onHome={() => open("overview")} />
       : view.section === "balance_sheet"
-        ? <AdminBalanceSheet key={view.visit} onHome={() => open("overview")} />
+        ? <AdminAccountingReports key={view.visit} onHome={() => open("overview")} />
       : view.section === "accounts"
         ? <AdminStoreLedgers key={view.visit} onHome={() => open("overview")} />
       : view.section === "categories"

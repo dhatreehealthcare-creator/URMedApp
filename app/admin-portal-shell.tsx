@@ -34,7 +34,7 @@ const NAV: NavItem[] = [
   { key: "delivery", label: "Home Delivery", icon: <Truck size={19} />, children: [
     { key: "delivery", label: "Delivery Report" }, { key: "delivery_assign", label: "Assign riders" }, { key: "riders", label: "Riders" },
   ] },
-  { key: "balance_sheet", label: "Balance Sheet", icon: <Scale size={19} /> },
+  { key: "balance_sheet", label: "Accounts reports", icon: <Scale size={19} /> },
   { key: "settings", label: "Settings", icon: <Settings size={19} />, children: [
     { key: "settings", label: "System and email" }, { key: "architecture", label: "Data and archive" },
   ] },
