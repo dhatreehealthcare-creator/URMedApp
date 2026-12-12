@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Eye, IndianRupee, Landmark, RefreshCw, ShieldAlert, XCircle } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import styles from "./admin-screens.module.css";
 
 type PolicyConfig = {
   maxCodCustodyPaise: number;
@@ -164,6 +165,7 @@ export function AdminCodCustodyCenter() {
   const [resolveReason, setResolveReason] = useState("");
   const [resolveKey, setResolveKey] = useState(() => crypto.randomUUID());
 
+  const detailRef = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -227,6 +229,7 @@ export function AdminCodCustodyCenter() {
       const response = await authenticatedFetch(`/api/admin/cod-remittances/${remittanceId}`, { cache: "no-store" });
       const body = await readJson<RemittanceDetail>(response);
       setDetail(body);
+      window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
       setVerifiedRupees((body.remittance.claimedAmountPaise / 100).toFixed(2));
       setBankStatementRef("");
       setVerifyNotes("");
@@ -279,7 +282,7 @@ export function AdminCodCustodyCenter() {
       });
       await readJson(response);
       setMessage(
-        `${policyAgentId ? `Rider #${policyAgentId}` : "Platform default"} COD policy updated: cap ${inr(maxCodCustodyPaise)}, SLA ${maxRemittanceAgeHours}h, auto-block dispatch ${policyAutoBlock ? "ON" : "OFF"}.`,
+        `${policyAgentId ? "This rider's" : "The default"} limits are saved: up to ${inr(maxCodCustodyPaise)}, deposit within ${maxRemittanceAgeHours} hours, ${policyAutoBlock ? "new orders stop when over the limit" : "warning only"}.`,
       );
       setPolicyReason("");
       await load();
@@ -310,7 +313,7 @@ export function AdminCodCustodyCenter() {
       const result = await readJson<RemittanceDetail & { replayed?: boolean }>(response);
       setDetail(result);
       setMessage(
-        `${result.remittance.remittanceNumber} verified (${result.remittance.status.replaceAll("_", " ")} · GL ${result.remittance.verificationJournalNumber || result.remittance.verificationJournalEntryId})${result.replayed ? " (idempotent replay)" : ""}.`,
+        `${result.remittance.remittanceNumber} confirmed (${result.remittance.status.replaceAll("_", " ")}).`,
       );
       setVerifyKey(crypto.randomUUID());
       await load();
@@ -337,7 +340,7 @@ export function AdminCodCustodyCenter() {
       });
       const result = await readJson<RemittanceDetail>(response);
       setDetail(result);
-      setMessage(`${result.remittance.remittanceNumber} rejected and collections unlocked for re-submission. No GL posted.`);
+      setMessage(`${result.remittance.remittanceNumber} rejected. The rider can deposit again.`);
       setRejectKey(crypto.randomUUID());
       await load();
     } catch (reason) {
@@ -379,7 +382,7 @@ export function AdminCodCustodyCenter() {
         }),
       });
       await readJson(response);
-      setMessage(`Discrepancy #${resolvingId} settlement posted cleanly in GL.`);
+      setMessage("Shortage settled and saved.");
       setResolvingId(null);
       setResolveKey(crypto.randomUUID());
       await load();
@@ -392,15 +395,15 @@ export function AdminCodCustodyCenter() {
 
   if (loading && !data) {
     return (
-      <section className="portal-panel">
-        <div className="recovery-loading"><span className="catalogue-loader" /> Loading Finance COD Custody Workbench…</div>
+      <section className={styles.screen}>
+        <div className={styles.empty}>Loading…</div>
       </section>
     );
   }
   if (!data) {
     return (
-      <section className="portal-panel">
-        {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>COD custody unavailable</strong><small>{error}</small></span></div>}
+      <section className={styles.screen}>
+        {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}
       </section>
     );
   }
@@ -412,392 +415,191 @@ export function AdminCodCustodyCenter() {
   );
   const canVerifyOrReject = Boolean(detail && ["submitted", "under_review"].includes(detail.remittance.status));
 
+  const holdTotal = data.totals.totalUnremittedPaise;
+  const toCheck = data.remittances.filter((r) => ["submitted", "under_review"].includes(r.status));
+  const overLimit = data.riders.filter((r) => r.custodyLimitBreached || r.remittanceSlaBreached);
+  const openDiscrepancies = data.discrepancies.filter((d) => d.resolutionStatus === "open_under_investigation" || d.resolutionStatus === "partially_resolved");
+  const statusTone = (status: string) => status === "verified_matched" ? styles.green : status === "submitted" || status === "under_review" ? styles.amber : styles.red;
+  const statusText = (r: RemittanceRow) => r.status === "submitted" && data.receipts?.some((c) => c.remittanceId === r.id) ? "Cash received" : r.status === "submitted" ? "Waiting for check" : r.status === "verified_matched" ? "Checked, matches" : r.status === "verified_short" ? "Checked, short" : r.status === "rejected" ? "Rejected" : r.status.replaceAll("_", " ");
+
   return (
-    <div className="portal-stack">
-      <section className="portal-panel">
-        <div className="portal-panel-heading">
-          <div>
-            <span className="portal-kicker">FINANCE & COD RECONCILIATION (STAGE 2C.2D)</span>
-            <h2>Rider custody, deposit verification & discrepancy ledger</h2>
-            <p>
-              Account 1120 clears strictly upon Admin bank/cash verification. Excess deposits (Verified &gt; Allocated) are blocked with HTTP 409; shortages remain in 1120 until recovered or Admin-written-off (5320).
-            </p>
-          </div>
-          <button className="portal-outline" disabled={loading || busy} onClick={() => void load()} type="button">
-            <RefreshCw size={15} /> Refresh
-          </button>
+    <div className={styles.stack}>
+      <section className={styles.screen}>
+        <div className={styles.top}>
+          <div><h2>Cash from riders</h2><p>Cash that riders collect from customers must reach you. Check each deposit here.</p></div>
+          <button className={styles.secondary} disabled={loading || busy} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button>
+        </div>
+        {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={16} /><span>{error}</span></div>}
+        {message && <div className={`${styles.notice} ${styles.noticeOk}`} role="status"><CheckCircle2 size={16} /><span>{message}</span></div>}
+
+        <div className={styles.metrics}>
+          <div className={styles.metric}><span>Riders hold</span><strong>{inr(holdTotal)}</strong><small>not yet deposited</small></div>
+          <div className={styles.metric}><span>To check</span><strong>{inr(data.totals.totalPendingVerificationPaise)}</strong><small>{toCheck.length} deposit{toCheck.length === 1 ? "" : "s"} waiting</small></div>
+          <div className={`${styles.metric} ${data.totals.totalOpenShortagePaise > 0 ? styles.metricAlert : ""}`}><span>Short or missing</span><strong>{inr(data.totals.totalOpenShortagePaise)}</strong><small>{openDiscrepancies.length} open</small></div>
+          <div className={`${styles.metric} ${overLimit.length > 0 ? styles.metricAlert : ""}`}><span>Riders over the limit</span><strong>{overLimit.length}</strong><small>holding too much or too long</small></div>
         </div>
 
-        {error && <div className="auth-message error" role="alert">{error}</div>}
-        {message && <div className="auth-message success" role="status">{message}</div>}
-
-        <div className="portal-metrics">
-          <article>
-            <span className={data.totals.allRidersReconciled ? "green" : "red"}><Landmark size={19} /></span>
-            <div>
-              <small>Platform GL 1120 Custody</small>
-              <strong>{inr(data.totals.totalGl1120Paise)}</strong>
-              <em>{data.totals.allRidersReconciled ? "GL 1120 matches Subledger" : "RECONCILIATION MISMATCH"}</em>
-            </div>
-          </article>
-          <article>
-            <span className={data.totals.clearing2200Reconciled ? "green" : "red"}><CheckCircle2 size={19} /></span>
-            <div>
-              <small>Inter-entity 2200 clearing</small>
-              <strong>{inr(data.totals.vendorClearing2200DebitPaise)}</strong>
-              <em>{data.totals.clearing2200Reconciled ? "Vendor Dr = Platform Cr" : "Clearing out of balance"}</em>
-            </div>
-          </article>
-          <article>
-            <span className="blue"><IndianRupee size={19} /></span>
-            <div>
-              <small>Awaiting verification</small>
-              <strong>{inr(data.totals.totalPendingVerificationPaise)}</strong>
-              <em>Unremitted: {inr(data.totals.totalUnremittedPaise)}</em>
-            </div>
-          </article>
-          <article>
-            <span className={data.totals.totalOpenShortagePaise > 0 || data.totals.custodyAlertCount > 0 || data.totals.slaAlertCount > 0 ? "red" : "green"}><ShieldAlert size={19} /></span>
-            <div>
-              <small>Shortages & breach alerts</small>
-              <strong>{inr(data.totals.totalOpenShortagePaise)}</strong>
-              <em>{data.totals.custodyAlertCount} cap · {data.totals.slaAlertCount} SLA alert(s)</em>
-            </div>
-          </article>
-        </div>
-
-        {data.alerts.length > 0 && (
-          <div className="portal-note warning">
-            <AlertTriangle size={19} />
-            <span>
-              <strong>Active custody threshold / 48h SLA alerts ({data.alerts.length})</strong>
-              <small>
-                {data.alerts.map((a) =>
-                  `${a.agentName}: ${inr(a.unremittedCashPaise)} unremitted (cap ${inr(a.maxCodCustodyPaise)}), ${a.oldestUnremittedAgeHours.toFixed(1)}h oldest (SLA ${a.maxRemittanceAgeHours}h)`,
-                ).join(" | ")}
-              </small>
-            </span>
-          </div>
-        )}
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">CUSTODY POLICY (COD-OD-09)</span>
-            <h2>Configure custody cap & remittance SLA</h2>
-            <p>Defaults: ₹25,000 cap, 48h deadline, whole-order allocation, alerts on breach, auto-block dispatch disabled by default.</p>
-          </div>
-        </div>
-        <form className="portal-form-grid" onSubmit={(event) => void savePolicy(event)}>
-          <label className="portal-field">
-            <span>Scope</span>
-            <select onChange={(event) => setPolicyAgentId(event.target.value)} value={policyAgentId}>
-              <option value="">Platform default (all riders)</option>
-              {data.riders.map((r) => (
-                <option key={r.agentId} value={r.agentId}>{r.agentName} ({r.vehicleNumber})</option>
-              ))}
-            </select>
-          </label>
-          <label className="portal-field">
-            <span>Max COD custody cap (₹) *</span>
-            <input min="100" onChange={(event) => setPolicyCapRupees(event.target.value)} required step="1" type="number" value={policyCapRupees} />
-          </label>
-          <label className="portal-field">
-            <span>Remittance deadline (hours) *</span>
-            <input max="720" min="1" onChange={(event) => setPolicyAgeHours(event.target.value)} required type="number" value={policyAgeHours} />
-          </label>
-          <label className="portal-field">
-            <span>Dispatch auto-block on breach</span>
-            <select onChange={(event) => setPolicyAutoBlock(event.target.value === "1")} value={policyAutoBlock ? "1" : "0"}>
-              <option value="0">Disabled — Alert only (Default COD-OD-09)</option>
-              <option value="1">Enabled — Block new Medby assignments on breach</option>
-            </select>
-          </label>
-          <label className="portal-field wide">
-            <span>Policy update reason</span>
-            <input maxLength={250} onChange={(event) => setPolicyReason(event.target.value)} placeholder="Audit reason for threshold adjustment" value={policyReason} />
-          </label>
-          <button className="portal-primary" disabled={busy} type="submit">Save policy</button>
-        </form>
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">RIDER CUSTODY LEDGER</span>
-            <h2>Per-rider 1120 exposure</h2>
-          </div>
-        </div>
-        <div className="portal-table-wrap">
-          <table className="portal-table">
-            <thead>
-              <tr>
-                <th>Rider</th>
-                <th>Unremitted</th>
-                <th>Pending Verify</th>
-                <th>Open Shortage</th>
-                <th>GL 1120</th>
-                <th>Reconciled</th>
-                <th>Alerts / Cap</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.riders.map((r) => (
-                <tr key={r.agentId}>
-                  <td><strong>{r.agentName}</strong><small>{r.vehicleNumber} · {r.availabilityStatus}</small></td>
-                  <td>{inr(r.unremittedCashPaise)}<small>{r.oldestUnremittedAgeHours > 0 ? `${r.oldestUnremittedAgeHours.toFixed(1)}h` : "—"}</small></td>
-                  <td>{inr(r.pendingVerificationPaise)}</td>
-                  <td>{inr(r.openShortagePaise)}</td>
-                  <td><strong>{inr(r.gl1120BalancePaise)}</strong></td>
-                  <td><span className={`portal-status ${r.reconciled ? "green" : "red"}`}>{r.reconciled ? "Matched" : "Mismatch"}</span></td>
-                  <td>
-                    <span className={`portal-status ${r.custodyLimitBreached || r.remittanceSlaBreached ? "red" : "green"}`}>
-                      {r.custodyLimitBreached ? "Cap Breach" : r.remittanceSlaBreached ? "SLA Breach" : "Within limits"}
-                    </span>
-                    <small>{inr(r.maxCodCustodyPaise)} / {r.maxRemittanceAgeHours}h</small>
-                  </td>
-                </tr>
-              ))}
-              {!data.riders.length && (
-                <tr><td colSpan={7}>No riders registered yet.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">REMITTANCE VERIFICATION QUEUE</span>
-            <h2>Verify bank / office deposits</h2>
-          </div>
-          <div className="panel-actions">
-            <select aria-label="Filter rider" onChange={(event) => setAgentFilter(event.target.value)} value={agentFilter}>
-              <option value="">All riders</option>
-              {data.riders.map((r) => <option key={r.agentId} value={r.agentId}>{r.agentName}</option>)}
-            </select>
-            <select aria-label="Filter status" onChange={(event) => setStatusFilter(event.target.value)} value={statusFilter}>
-              <option value="">All statuses</option>
-              <option value="submitted">Submitted (Awaiting verify)</option>
-              <option value="verified_matched">Verified Matched</option>
-              <option value="verified_short">Verified Short</option>
-              <option value="rejected">Rejected</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="portal-table-wrap">
-          <table className="portal-table">
-            <thead>
-              <tr>
-                <th>Batch #</th>
-                <th>Rider</th>
-                <th>Mode / GL</th>
-                <th>Reference</th>
-                <th>Allocated</th>
-                <th>Verified</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.remittances.map((r) => (
-                <tr key={r.id}>
-                  <td><strong>{r.remittanceNumber}</strong><small>{r.submittedDate} · {r.orderCount} order(s)</small></td>
-                  <td>{r.agentName}</td>
-                  <td>{r.depositMode.replaceAll("_", " ")}<small>Dr GL {r.bankAccountCode}</small></td>
-                  <td>{r.depositReference}</td>
-                  <td>{inr(r.allocatedAmountPaise)}</td>
-                  <td>{inr(r.verifiedAmountPaise)}</td>
-                  <td>{r.status === "submitted" && data.receipts?.some((c) => c.remittanceId === r.id)
-                    ? <span className="portal-status green">cash received</span>
-                    : <span className={`portal-status ${r.status === "verified_matched" ? "green" : r.status === "submitted" ? "amber" : "red"}`}>{r.status.replaceAll("_", " ")}</span>}</td>
-                  <td className="panel-actions">
-                    <button className="portal-outline" onClick={() => void openRemittance(r.id)} type="button">
-                      <Eye size={14} /> Inspect
-                    </button>
-                    {r.proofDocumentId && (
-                      <button className="portal-outline" onClick={() => void viewProof(r.proofDocumentId!, r.remittanceNumber)} type="button">
-                        Proof
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!data.remittances.length && <tr><td colSpan={8}>No COD remittances found for the current filter.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-
-        {selectedRemittanceId && detail && (
-          <div className="portal-stack" style={{ marginTop: "1rem" }}>
-            <div className="portal-note">
-              <Landmark size={18} />
-              <span>
-                <strong>Batch {detail.remittance.remittanceNumber} — {detail.remittance.agentName}</strong>
-                <small>
-                  Allocated {inr(detail.remittance.allocatedAmountPaise)} · Claimed {inr(detail.remittance.claimedAmountPaise)} · Debit Target GL {detail.remittance.bankAccountCode} ({detail.remittance.depositMode.replaceAll("_", " ")}) · Ref {detail.remittance.depositReference}
-                </small>
-              </span>
-            </div>
-
-            <div className="portal-table-wrap">
-              <table className="portal-table">
-                <thead>
-                  <tr><th>Collection #</th><th>Order #</th><th>Pharmacy</th><th>Date</th><th>Allocated</th><th>Verified</th><th>Status</th></tr>
-                </thead>
-                <tbody>
-                  {detail.allocations.map((a) => (
-                    <tr key={a.id}>
-                      <td>{a.collectionNumber}</td>
-                      <td>{a.orderNumber}</td>
-                      <td>{a.businessName}</td>
-                      <td>{a.collectionDate}</td>
-                      <td>{inr(a.allocatedPaise)}</td>
-                      <td>{inr(a.verifiedPaise)}</td>
-                      <td>{a.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {canVerifyOrReject && (
-              <AdminCashReceived expectedPaise={detail.remittance.allocatedAmountPaise} key={detail.remittance.id} onSaved={load} receipt={data.receipts?.find((c) => c.remittanceId === detail.remittance.id)} remittanceId={detail.remittance.id} />
-            )}
-
-            {canVerifyOrReject ? (
-              <div className="portal-split">
-                <form className="portal-form-grid one" onSubmit={(event) => void verifySelected(event)}>
-                  <h3>Verify receipt & post GL ({detail.remittance.bankAccountCode === "1012" ? "Dr 1012 / Cr 1120" : "Dr 1011 / Cr 1120"})</h3>
-                  {selfVerifyBlocked && (
-                    <div className="auth-message error">Self-verification forbidden: submitter cannot verify their own batch.</div>
-                  )}
-                  {excessBlocked && (
-                    <div className="auth-message error">
-                      Excess deposit blocked (COD-OD-05): Verified ({inr(parsedVerifiedPaise)}) exceeds Allocated ({inr(detail.remittance.allocatedAmountPaise)}). Resolve excess offline before verification.
-                    </div>
-                  )}
-                  <label className="portal-field">
-                    <span>Verified deposited amount (₹) *</span>
-                    <input min="0.01" onChange={(event) => setVerifiedRupees(event.target.value)} required step="0.01" type="number" value={verifiedRupees} />
-                  </label>
-                  <label className="portal-field">
-                    <span>Bank statement / office receipt confirmation ref *</span>
-                    <input maxLength={120} onChange={(event) => setBankStatementRef(event.target.value)} placeholder="Confirmed statement line / receipt ID" required value={bankStatementRef} />
-                  </label>
-                  <label className="portal-field">
-                    <span>Verification notes</span>
-                    <input maxLength={250} onChange={(event) => setVerifyNotes(event.target.value)} value={verifyNotes} />
-                  </label>
-                  <button
-                    className="portal-primary"
-                    disabled={busy || selfVerifyBlocked || excessBlocked}
-                    type="submit"
-                  >
-                    <CheckCircle2 size={15} /> Verify & Post GL {detail.remittance.bankAccountCode} / 1120
-                  </button>
-                </form>
-
-                <div className="portal-form-grid one">
-                  <h3>Reject batch (unlocks orders, zero GL)</h3>
-                  <label className="portal-field">
-                    <span>Rejection reason (min 5 chars) *</span>
-                    <textarea onChange={(event) => setRejectReason(event.target.value)} rows={3} value={rejectReason} />
-                  </label>
-                  <button className="portal-secondary" disabled={busy || selfVerifyBlocked || rejectReason.trim().length < 5 || data.receipts?.some((c) => c.remittanceId === detail.remittance.id)} onClick={() => void rejectSelected()} type="button">
-                    <XCircle size={15} /> Reject remittance batch
-                  </button>
-                </div>
-              </div>
-            ) : detail.verification && (
-              <div className="portal-success">
-                <CheckCircle2 size={18} />
-                <span>
-                  Verified by {detail.verification.verifiedByName} on {detail.verification.verificationDate} · Verified {inr(detail.verification.verifiedPaise)} · Variance {inr(detail.verification.variancePaise)} · Ref {detail.verification.bankStatementRef} · GL {detail.remittance.verificationJournalNumber || detail.verification.platformJournalEntryId}
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">SHORTAGE INVESTIGATION & RECOVERY (COD-OD-04)</span>
-            <h2>Open & resolved rider discrepancies</h2>
-            <p>Shortages stay in `1120` until cash recovery (`Dr 1012/1011, Cr 1120`) or explicit Admin write-off approval (`Dr 5320, Cr 1120`).</p>
-          </div>
-        </div>
-        <div className="history-cards">
-          {data.discrepancies.map((d) => {
-            const open = d.resolutionStatus === "open_under_investigation" || d.resolutionStatus === "partially_resolved";
-            return (
-              <article key={d.id}>
-                <span><AlertTriangle size={18} /></span>
-                <div>
-                  <strong>{d.discrepancyNumber} · {d.agentName} · {inr(d.amountPaise)}</strong>
-                  <small>{d.resolutionStatus.replaceAll("_", " ")} · Resolved {inr(d.resolvedPaise)} · Remaining {inr(d.amountPaise - d.resolvedPaise)}</small>
-                  <em>{d.recoveryReference ? `Ref: ${d.recoveryReference}` : d.approvalReason || "Pending investigation"}</em>
-                </div>
-                {open && (
-                  <button className="portal-outline" onClick={() => startResolve(d)} type="button">
-                    Settle / Write off
-                  </button>
-                )}
-              </article>
-            );
-          })}
-          {!data.discrepancies.length && <p className="procurement-empty">No rider cash shortages recorded.</p>}
-        </div>
+        <h3>To do</h3>
+        {toCheck.length === 0 && overLimit.length === 0 && openDiscrepancies.length === 0 && <div className={styles.empty}><strong>All clear</strong>No deposits to check right now.</div>}
+        <ul className={styles.list}>
+          {toCheck.map((r) => <li className={styles.todo} key={`d${r.id}`}>
+            <div className={styles.grow}><strong>{r.agentName} deposited {inr(r.allocatedAmountPaise)}</strong><span className={styles.sub}>{r.orderCount} order{r.orderCount === 1 ? "" : "s"} · {r.depositMode.replaceAll("_", " ")} · ref {r.depositReference} · {r.submittedDate}</span></div>
+            <span className={`${styles.pill} ${styles.amber}`}>{statusText(r)}</span>
+            <button className={styles.primary} onClick={() => void openRemittance(r.id)} type="button">Check deposit</button>
+          </li>)}
+          {overLimit.map((r) => <li className={`${styles.todo} ${styles.todoAlert}`} key={`o${r.agentId}`}>
+            <div className={styles.grow}><strong>{r.agentName} {r.custodyLimitBreached ? `holds ${inr(r.unremittedCashPaise)}, over the ${inr(r.maxCodCustodyPaise)} limit` : `has held cash for ${r.oldestUnremittedAgeHours.toFixed(0)} hours`}</strong><span className={styles.sub}>Ask them to deposit. {r.autoBlockDispatch ? "New orders are blocked until they do." : "They can still be given orders."}</span></div>
+            <span className={`${styles.pill} ${styles.red}`}>{r.custodyLimitBreached ? "Over limit" : "Too long"}</span>
+          </li>)}
+          {openDiscrepancies.map((d) => <li className={`${styles.todo} ${styles.todoAlert}`} key={`s${d.id}`}>
+            <div className={styles.grow}><strong>{d.agentName} is short by {inr(d.amountPaise - d.resolvedPaise)}</strong><span className={styles.sub}>{d.resolutionStatus.replaceAll("_", " ")} · {d.discrepancyNumber}</span></div>
+            <button className={styles.secondary} onClick={() => startResolve(d)} type="button">Settle or write off</button>
+          </li>)}
+        </ul>
 
         {resolvingId && (
-          <form className="portal-form-grid" onSubmit={(event) => void submitResolve(event)} style={{ marginTop: "1rem" }}>
-            <label className="portal-field">
-              <span>Resolution action *</span>
-              <select
-                onChange={(event) => setResolutionType(event.target.value as typeof resolutionType)}
-                value={resolutionType}
-              >
-                <option value="recovered_from_rider">Rider paid cash recovery (Dr 1012/1011, Cr 1120)</option>
-                <option value="approved_shortage_writeoff">Admin approved write-off (Dr 5320, Cr 1120)</option>
-              </select>
-            </label>
-            <label className="portal-field">
-              <span>Amount to settle (₹) *</span>
-              <input min="0.01" onChange={(event) => setResolveAmountRupees(event.target.value)} required step="0.01" type="number" value={resolveAmountRupees} />
-            </label>
-            {resolutionType === "recovered_from_rider" && (
-              <>
-                <label className="portal-field">
-                  <span>Recovery deposit mode *</span>
-                  <select onChange={(event) => setResolveDepositMode(event.target.value as typeof resolveDepositMode)} value={resolveDepositMode}>
-                    <option value="bank_deposit">Bank deposit (GL 1012)</option>
-                    <option value="upi_transfer">UPI transfer (GL 1012)</option>
-                    <option value="neft_imps">NEFT/IMPS (GL 1012)</option>
-                    <option value="company_cash_office">Company cash office (GL 1011)</option>
-                  </select>
-                </label>
-                <label className="portal-field">
-                  <span>Recovery reference *</span>
-                  <input maxLength={120} onChange={(event) => setResolveRef(event.target.value)} required value={resolveRef} />
-                </label>
-              </>
-            )}
-            <label className="portal-field wide">
-              <span>Authorized audit reason (min 5 chars) *</span>
-              <input maxLength={300} minLength={5} onChange={(event) => setResolveReason(event.target.value)} required value={resolveReason} />
-            </label>
-            <div className="panel-actions">
-              <button className="portal-primary" disabled={busy} type="submit">Post settlement GL</button>
-              <button className="portal-outline" onClick={() => setResolvingId(null)} type="button">Cancel</button>
-            </div>
+          <form className={styles.formGrid} onSubmit={(event) => void submitResolve(event)}>
+            <label className={styles.field}><span>What happened?</span>
+              <select onChange={(event) => setResolutionType(event.target.value as typeof resolutionType)} value={resolutionType}>
+                <option value="recovered_from_rider">The rider paid the missing cash</option>
+                <option value="approved_shortage_writeoff">Write it off as a loss</option>
+              </select></label>
+            <label className={styles.field}><span>Amount (₹)</span><input min="0.01" onChange={(event) => setResolveAmountRupees(event.target.value)} required step="0.01" type="number" value={resolveAmountRupees} /></label>
+            {resolutionType === "recovered_from_rider" && <>
+              <label className={styles.field}><span>How did they pay?</span>
+                <select onChange={(event) => setResolveDepositMode(event.target.value as typeof resolveDepositMode)} value={resolveDepositMode}>
+                  <option value="bank_deposit">Bank deposit</option><option value="upi_transfer">UPI transfer</option><option value="neft_imps">NEFT / IMPS</option><option value="company_cash_office">Cash at the office</option>
+                </select></label>
+              <label className={styles.field}><span>Payment reference</span><input maxLength={120} onChange={(event) => setResolveRef(event.target.value)} required value={resolveRef} /></label>
+            </>}
+            <label className={`${styles.field} ${styles.wide}`}><span>Reason (at least 5 characters)</span><input maxLength={300} minLength={5} onChange={(event) => setResolveReason(event.target.value)} required value={resolveReason} /></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy} type="submit">Save</button><button className={styles.secondary} onClick={() => setResolvingId(null)} type="button">Cancel</button></div>
           </form>
         )}
       </section>
+
+      {selectedRemittanceId && detail && (
+        <section className={styles.screen} aria-label="Deposit details" ref={detailRef}>
+          <div className={styles.top}>
+            <div><h2>{detail.remittance.agentName}&rsquo;s deposit</h2><p>{detail.remittance.remittanceNumber} · should be {inr(detail.remittance.allocatedAmountPaise)} · {detail.remittance.depositMode.replaceAll("_", " ")} · ref {detail.remittance.depositReference}</p></div>
+            <button className={styles.secondary} onClick={() => { setSelectedRemittanceId(null); setDetail(null); }} type="button">Close</button>
+          </div>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead><tr><th>Order</th><th>Pharmacy</th><th>Date</th><th>Should be</th><th>Checked</th></tr></thead>
+              <tbody>{detail.allocations.map((a) => <tr key={a.id}><td>{a.orderNumber}</td><td>{a.businessName}</td><td>{a.collectionDate}</td><td>{inr(a.allocatedPaise)}</td><td>{inr(a.verifiedPaise)}</td></tr>)}</tbody>
+            </table>
+          </div>
+
+          {canVerifyOrReject ? <>
+            <AdminCashReceived expectedPaise={detail.remittance.allocatedAmountPaise} key={detail.remittance.id} onSaved={load} receipt={data.receipts?.find((c) => c.remittanceId === detail.remittance.id)} remittanceId={detail.remittance.id} />
+            <form className={styles.formGrid} onSubmit={(event) => void verifySelected(event)}>
+              <h3 className={styles.wide}>Confirm the deposit and record it in the accounts</h3>
+              {selfVerifyBlocked && <div className={`${styles.notice} ${styles.noticeErr} ${styles.wide}`}>You cannot check a deposit you submitted yourself. Ask another administrator.</div>}
+              {excessBlocked && <div className={`${styles.notice} ${styles.noticeErr} ${styles.wide}`}>{inr(parsedVerifiedPaise)} is more than the {inr(detail.remittance.allocatedAmountPaise)} that should have been deposited. Sort out the extra cash first.</div>}
+              <label className={styles.field}><span>Amount that reached you (₹)</span><input min="0.01" onChange={(event) => setVerifiedRupees(event.target.value)} required step="0.01" type="number" value={verifiedRupees} /></label>
+              <label className={styles.field}><span>Bank statement line or receipt number</span><input maxLength={120} onChange={(event) => setBankStatementRef(event.target.value)} required value={bankStatementRef} /></label>
+              <label className={`${styles.field} ${styles.wide}`}><span>Note (optional)</span><input maxLength={250} onChange={(event) => setVerifyNotes(event.target.value)} value={verifyNotes} /></label>
+              <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy || selfVerifyBlocked || excessBlocked} type="submit"><CheckCircle2 size={15} /> Confirm deposit</button></div>
+            </form>
+            <div className={styles.stack}>
+              <h3>Reject this deposit</h3>
+              <p className={styles.sub}>The orders become free again so the rider can deposit once more. Nothing is recorded in the accounts.</p>
+              <label className={styles.field}><span>Why? (at least 5 characters)</span><textarea onChange={(event) => setRejectReason(event.target.value)} rows={2} value={rejectReason} /></label>
+              <div className={styles.actions}><button className={styles.danger} disabled={busy || selfVerifyBlocked || rejectReason.trim().length < 5 || Boolean(data.receipts?.some((c) => c.remittanceId === detail.remittance.id))} onClick={() => void rejectSelected()} type="button"><XCircle size={15} /> Reject deposit</button></div>
+            </div>
+          </> : detail.verification && <div className={`${styles.notice} ${styles.noticeOk}`}><CheckCircle2 size={18} /><span>Checked by {detail.verification.verifiedByName} on {detail.verification.verificationDate}. Received {inr(detail.verification.verifiedPaise)}, difference {inr(detail.verification.variancePaise)}. Ref {detail.verification.bankStatementRef}.</span></div>}
+        </section>
+      )}
+
+      <section className={styles.screen}>
+        <h2>Riders</h2>
+        <ul className={styles.list}>
+          {data.riders.map((r) => <li className={`${styles.card} ${r.custodyLimitBreached || r.remittanceSlaBreached ? styles.cardAlert : ""}`} key={r.agentId}>
+            <div className={styles.cardHead}>
+              <div className={styles.grow}><strong>{r.agentName}</strong><span className={styles.sub}>{r.vehicleNumber} · {r.availabilityStatus}</span></div>
+              <div className={styles.row}>
+                <span className={`${styles.pill} ${r.custodyLimitBreached ? styles.red : r.remittanceSlaBreached ? styles.red : styles.green}`}>{r.custodyLimitBreached ? "Over limit" : r.remittanceSlaBreached ? "Holding too long" : "OK"}</span>
+                {!r.reconciled && <span className={`${styles.pill} ${styles.amber}`}>Numbers don&rsquo;t match</span>}
+              </div>
+            </div>
+            <div className={styles.metrics}>
+              <div className={styles.metric}><span>Holds</span><strong>{inr(r.unremittedCashPaise)}</strong><small>limit {inr(r.maxCodCustodyPaise)}{r.oldestUnremittedAgeHours > 0 ? ` · oldest ${r.oldestUnremittedAgeHours.toFixed(0)}h` : ""}</small></div>
+              <div className={styles.metric}><span>Waiting for check</span><strong>{inr(r.pendingVerificationPaise)}</strong></div>
+              <div className={styles.metric}><span>Short</span><strong>{inr(r.openShortagePaise)}</strong></div>
+            </div>
+          </li>)}
+          {!data.riders.length && <li className={styles.empty}>No riders yet.</li>}
+        </ul>
+      </section>
+
+      <details className={styles.fold}>
+        <summary>Past deposits</summary>
+        <div className={styles.foldBody}>
+          <div className={styles.row}>
+            <select aria-label="Filter by rider" className={styles.grow} onChange={(event) => setAgentFilter(event.target.value)} value={agentFilter}>
+              <option value="">All riders</option>
+              {data.riders.map((r) => <option key={r.agentId} value={r.agentId}>{r.agentName}</option>)}
+            </select>
+            <select aria-label="Filter by status" className={styles.grow} onChange={(event) => setStatusFilter(event.target.value)} value={statusFilter}>
+              <option value="">All statuses</option><option value="submitted">Waiting for check</option><option value="verified_matched">Checked, matches</option><option value="verified_short">Checked, short</option><option value="rejected">Rejected</option>
+            </select>
+          </div>
+          <ul className={styles.list}>
+            {data.remittances.map((r) => <li className={styles.todo} key={r.id}>
+              <div className={styles.grow}><strong>{r.agentName} · {inr(r.allocatedAmountPaise)}</strong><span className={styles.sub}>{r.remittanceNumber} · {r.submittedDate} · {r.orderCount} order{r.orderCount === 1 ? "" : "s"} · checked {inr(r.verifiedAmountPaise)}</span></div>
+              <span className={`${styles.pill} ${statusTone(r.status)}`}>{statusText(r)}</span>
+              <button className={styles.secondary} onClick={() => void openRemittance(r.id)} type="button">Open</button>
+              {r.proofDocumentId && <button className={styles.secondary} onClick={() => void viewProof(r.proofDocumentId!, r.remittanceNumber)} type="button">Proof</button>}
+            </li>)}
+            {!data.remittances.length && <li className={styles.empty}>No deposits for this filter.</li>}
+          </ul>
+        </div>
+      </details>
+
+      <details className={styles.fold}>
+        <summary>Shortages ({data.discrepancies.length})</summary>
+        <div className={styles.foldBody}>
+          <ul className={styles.list}>
+            {data.discrepancies.map((d) => <li className={styles.todo} key={d.id}>
+              <div className={styles.grow}><strong>{d.agentName} · {inr(d.amountPaise)}</strong><span className={styles.sub}>{d.discrepancyNumber} · {d.resolutionStatus.replaceAll("_", " ")} · settled {inr(d.resolvedPaise)} · left {inr(d.amountPaise - d.resolvedPaise)} · {d.recoveryReference ? `ref ${d.recoveryReference}` : d.approvalReason || "being looked into"}</span></div>
+            </li>)}
+            {!data.discrepancies.length && <li className={styles.empty}>No shortages recorded.</li>}
+          </ul>
+        </div>
+      </details>
+
+      <details className={styles.fold}>
+        <summary>Cash limits and deadlines</summary>
+        <div className={styles.foldBody}>
+          <p className={styles.sub}>Set how much cash a rider may hold and how soon they must deposit it. Leave &ldquo;Everyone&rdquo; to change the default.</p>
+          <form className={styles.formGrid} onSubmit={(event) => void savePolicy(event)}>
+            <label className={styles.field}><span>Applies to</span>
+              <select onChange={(event) => setPolicyAgentId(event.target.value)} value={policyAgentId}>
+                <option value="">Everyone (default)</option>
+                {data.riders.map((r) => <option key={r.agentId} value={r.agentId}>{r.agentName} ({r.vehicleNumber})</option>)}
+              </select></label>
+            <label className={styles.field}><span>Most cash a rider may hold (₹)</span><input min="100" onChange={(event) => setPolicyCapRupees(event.target.value)} required step="1" type="number" value={policyCapRupees} /></label>
+            <label className={styles.field}><span>Deposit within (hours)</span><input max="720" min="1" onChange={(event) => setPolicyAgeHours(event.target.value)} required type="number" value={policyAgeHours} /></label>
+            <label className={styles.field}><span>When a rider is over the limit</span>
+              <select onChange={(event) => setPolicyAutoBlock(event.target.value === "1")} value={policyAutoBlock ? "1" : "0"}>
+                <option value="0">Just warn me</option><option value="1">Stop giving them new orders</option>
+              </select></label>
+            <label className={`${styles.field} ${styles.wide}`}><span>Why are you changing it?</span><input maxLength={250} onChange={(event) => setPolicyReason(event.target.value)} placeholder="Kept in the audit log" value={policyReason} /></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy} type="submit">Save limits</button></div>
+          </form>
+        </div>
+      </details>
+
+      <details className={styles.fold}>
+        <summary>For the accountant</summary>
+        <div className={styles.foldBody}>
+          <div className={styles.metrics}>
+            <div className={styles.metric}><span>Rider cash on the books (account 1120)</span><strong>{inr(data.totals.totalGl1120Paise)}</strong><small>{data.totals.allRidersReconciled ? "Matches the rider totals" : "Does not match the rider totals"}</small></div>
+            <div className={styles.metric}><span>Pharmacy / platform clearing (account 2200)</span><strong>{inr(data.totals.vendorClearing2200DebitPaise)}</strong><small>{data.totals.clearing2200Reconciled ? "Both sides agree" : "Out of balance"}</small></div>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

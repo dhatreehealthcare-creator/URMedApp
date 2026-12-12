@@ -1,8 +1,9 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Eye, IndianRupee, Landmark, RefreshCw, ShieldAlert, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, RefreshCw, Upload } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import styles from "./admin-screens.module.css";
 
 type SettlementConfig = {
   platformStateCode: string;
@@ -222,7 +223,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(payload.error || "Unable to save settlement config");
-      setNotice("Platform GST state & Razorpay supplier GSTIN settings saved.");
+      setNotice("Tax settings saved.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Config save failed");
@@ -248,7 +249,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string; synced?: Array<{ settlement: SettlementRow; duplicate: boolean }> };
       if (!res.ok) throw new Error(payload.error || "API sync failed");
-      setNotice(`Synced ${payload.synced?.length ?? 0} Razorpay settlement batch(es) (zero GL posted until verified).`);
+      setNotice(`Fetched ${payload.synced?.length ?? 0} payout(s) from Razorpay. Nothing is final until you check them.`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Razorpay API sync failed");
@@ -270,7 +271,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string; imported?: unknown[] };
       if (!res.ok) throw new Error(payload.error || "CSV import failed");
-      setNotice(`Imported ${payload.imported?.length ?? 0} settlement batch(es) from CSV.`);
+      setNotice(`Brought in ${payload.imported?.length ?? 0} payout(s) from the file.`);
       setCsvText("");
       await load();
     } catch (err) {
@@ -299,7 +300,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string; settlement?: SettlementRow };
       if (!res.ok) throw new Error(payload.error || "Settlement verification failed");
-      setNotice(`Settlement ${payload.settlement?.settlementNumber ?? ""} verified against bank credit.`);
+      setNotice(`Payout ${payload.settlement?.settlementNumber ?? ""} confirmed.`);
       setBankRefInput("");
       await load();
       await inspectBatch(selectedDetail.settlement.id);
@@ -327,7 +328,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(payload.error || "Failed to update GSTR-2B status");
-      setNotice("GSTR-2B / Tax Invoice status updated.");
+      setNotice("Tax invoice details saved.");
       await load();
       await inspectBatch(selectedDetail.settlement.id);
     } catch (err) {
@@ -350,7 +351,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(payload.error || "Rejection failed");
-      setNotice("Settlement batch rejected and lines released.");
+      setNotice("Payout rejected.");
       setRejectReason("");
       await load();
       await inspectBatch(selectedDetail.settlement.id);
@@ -385,7 +386,7 @@ export function AdminRazorpaySettlementCenter() {
       });
       const payload = (await res.json()) as { error?: string; settlement?: SettlementRow };
       if (!res.ok) throw new Error(payload.error || "Exception resolution failed");
-      setNotice("Exception resolved cleanly.");
+      setNotice("Fixed.");
       setResolvingExcId(null);
       setResolutionReason("");
       await load();
@@ -399,420 +400,175 @@ export function AdminRazorpaySettlementCenter() {
     }
   }
 
+  const statusText = (status: string) => ({ exceptions_open: "Needs a look", ready_to_verify: "Ready to check", verified_posted: "Matched", verified_legacy: "Matched", rejected: "Rejected" } as Record<string, string>)[status] ?? status.replaceAll("_", " ");
+  const statusTone = (status: string) => status.startsWith("verified") ? styles.green : status === "rejected" ? styles.grey : status === "exceptions_open" ? styles.red : styles.amber;
+  const openExceptions = exceptions.filter((exc) => exc.status === "open_under_investigation");
+  const exceptionLabel = (type: string) => type.replaceAll("_", " ");
+  const canDecide = selectedDetail && !["verified_posted", "verified_legacy", "rejected"].includes(selectedDetail.settlement.status);
+
   return (
-    <div className="portal-stack">
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">STAGE 2C.2E · PLATFORM GATEWAY CLEARING</span>
-            <h2>Razorpay Settlement &amp; MDR Reconciliation</h2>
-            <p>Ingest gateway settlements (API sync, webhook, CSV/JSON), verify MDR GST evidence, and post bank credits (1012) cleanly from 1110.</p>
-          </div>
-          <button className="portal-outline" disabled={loading || busy} onClick={() => void load()} type="button">
-            <RefreshCw size={15} /> Refresh
-          </button>
+    <div className={styles.stack}>
+      <section className={styles.screen}>
+        <div className={styles.top}>
+          <div><h2>Razorpay payouts</h2><p>Razorpay sends your online payments to the bank in batches. Check that each batch matches what customers paid.</p></div>
+          <button className={styles.secondary} disabled={loading || busy} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button>
         </div>
+        {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={16} /><span>{error}</span></div>}
+        {notice && <div className={`${styles.notice} ${styles.noticeOk}`} role="status"><CheckCircle2 size={16} /><span>{notice}</span></div>}
+        {loading && !summary && <div className={styles.empty}>Loading…</div>}
 
-        {error && (
-          <div className="recovery-error">
-            <AlertTriangle size={18} />
-            <span><strong>Settlement error</strong><small>{error}</small></span>
-          </div>
-        )}
-        {notice && (
-          <div className="portal-note">
-            <CheckCircle2 size={18} />
-            <span><strong>Action recorded</strong><small>{notice}</small></span>
-          </div>
-        )}
+        {summary && <div className={styles.metrics}>
+          <div className={styles.metric}><span>Paid to your bank</span><strong>{formatInr(summary.settledNetBankPaise)}</strong><small>after fees</small></div>
+          <div className={styles.metric}><span>Razorpay fees and GST</span><strong>{formatInr(summary.settledMdrFeePaise + summary.settledFeeGstPaise)}</strong><small>fees {formatInr(summary.settledMdrFeePaise)} · GST {formatInr(summary.settledFeeGstPaise)}</small></div>
+          <div className={`${styles.metric} ${summary.openExceptionCount > 0 ? styles.metricAlert : ""}`}><span>Not matched</span><strong>{summary.openExceptionCount}</strong><small>{summary.openExceptionCount === 0 ? "everything matches" : "need a look"}</small></div>
+          <div className={styles.metric}><span>Not paid out yet</span><strong>{formatInr(summary.unsettledCapturesPaise)}</strong><small>{summary.unsettledCapturesCount} payment{summary.unsettledCapturesCount === 1 ? "" : "s"} · {summary.unsettledRefundsCount} refund{summary.unsettledRefundsCount === 1 ? "" : "s"} ({formatInr(summary.unsettledRefundsPaise)})</small></div>
+        </div>}
 
-        {summary && (
-          <div className="portal-metrics">
-            <article>
-              <span className={summary.reconciled1110 ? "green" : "red"}><Landmark size={18} /></span>
-              <div>
-                <small>GL 1110 Platform Clearing</small>
-                <strong>{formatInr(summary.gl1110PlatformBalancePaise)}</strong>
-                <em>Expected open: {formatInr(summary.expectedOpen1110Paise)} · {summary.reconciled1110 ? "Reconciled" : "Variance detected"}</em>
-              </div>
-            </article>
-            <article>
-              <span className="blue"><IndianRupee size={18} /></span>
-              <div>
-                <small>Settled Net to Bank (1012)</small>
-                <strong>{formatInr(summary.settledNetBankPaise)}</strong>
-                <em>Unsettled captures: {summary.unsettledCapturesCount} ({formatInr(summary.unsettledCapturesPaise)})</em>
-              </div>
-            </article>
-            <article>
-              <span className="green"><CheckCircle2 size={18} /></span>
-              <div>
-                <small>MDR (5310) &amp; Provisional GST</small>
-                <strong>{formatInr(summary.settledMdrFeePaise)}</strong>
-                <em>Provisional ITC (152x): {formatInr(summary.settledFeeGstPaise)}</em>
-              </div>
-            </article>
-            <article>
-              <span className={summary.openExceptionCount > 0 ? "amber" : "green"}><ShieldAlert size={18} /></span>
-              <div>
-                <small>Open Recon Exceptions</small>
-                <strong>{summary.openExceptionCount}</strong>
-                <em>Unsettled refunds: {summary.unsettledRefundsCount} ({formatInr(summary.unsettledRefundsPaise)})</em>
-              </div>
-            </article>
-          </div>
+        {openExceptions.length > 0 && <>
+          <h3>Needs a look</h3>
+          <ul className={styles.list}>{openExceptions.map((exc) => <li className={`${styles.todo} ${styles.todoAlert}`} key={exc.id}>
+            <div className={styles.grow}><strong>{exceptionLabel(exc.exceptionType)} · {formatInr(exc.amountPaise)}</strong><span className={styles.sub}>Batch {exc.settlementNumber} · {exc.exceptionNumber}</span></div>
+            <button className={styles.secondary} onClick={() => setResolvingExcId(exc.id)} type="button">Fix this</button>
+          </li>)}</ul>
+        </>}
+
+        {resolvingExcId && (
+          <form className={styles.formGrid} onSubmit={(e) => void handleResolveException(e)}>
+            <label className={styles.field}><span>What will you do?</span>
+              <select onChange={(e) => setResolutionAction(e.target.value)} value={resolutionAction}>
+                <option value="gst_evidence_verified">I have checked the tax details</option>
+                <option value="matched_manually">Match it to an order or refund myself</option>
+                <option value="adjusted_to_5990">Write the difference off as a loss</option>
+                <option value="adjusted_to_4330">Record the difference as a gain</option>
+                <option value="dismissed_rejected">Ignore it (money held back, not a real difference)</option>
+              </select></label>
+            <label className={styles.field}><span>Reason (at least 5 characters)</span><input onChange={(e) => setResolutionReason(e.target.value)} required value={resolutionReason} /></label>
+            {resolutionAction === "gst_evidence_verified" && <>
+              <label className={styles.field}><span>Razorpay GSTIN</span><input onChange={(e) => setExcSupplierGstin(e.target.value)} value={excSupplierGstin} /></label>
+              <label className={styles.field}><span>Tax invoice number</span><input onChange={(e) => setExcInvoiceNo(e.target.value)} value={excInvoiceNo} /></label>
+              <label className={styles.field}><span>Tax invoice date</span><input onChange={(e) => setExcInvoiceDate(e.target.value)} type="date" value={excInvoiceDate} /></label>
+              <label className={styles.field}><span>CGST in paise (Telangana only)</span><input min={0} onChange={(e) => setExcCgstPaise(e.target.value)} type="number" value={excCgstPaise} /></label>
+              <label className={styles.field}><span>SGST in paise (Telangana only)</span><input min={0} onChange={(e) => setExcSgstPaise(e.target.value)} type="number" value={excSgstPaise} /></label>
+            </>}
+            {resolutionAction === "matched_manually" && <>
+              <label className={styles.field}><span>Order number (ID)</span><input onChange={(e) => setExcOrderId(e.target.value)} value={excOrderId} /></label>
+              <label className={styles.field}><span>Refund number (ID)</span><input onChange={(e) => setExcPaymentRefundId(e.target.value)} value={excPaymentRefundId} /></label>
+            </>}
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy} type="submit">Save</button><button className={styles.secondary} onClick={() => setResolvingExcId(null)} type="button">Cancel</button></div>
+          </form>
         )}
       </section>
 
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">GST &amp; INGESTION SETTINGS</span>
-            <h3>Platform State (36 Telangana), Authoritative Supplier GSTIN &amp; Ingestion</h3>
-          </div>
+      <section className={styles.screen}>
+        <div className={styles.top}>
+          <h2>Payouts</h2>
+          <select aria-label="Show payouts" onChange={(e) => setStatusFilter(e.target.value)} value={statusFilter}>
+            <option value="all">All payouts</option>
+            <option value="exceptions_open">Needs a look</option>
+            <option value="ready_to_verify">Ready to check</option>
+            <option value="verified_posted">Matched</option>
+            <option value="rejected">Rejected</option>
+          </select>
         </div>
-        <form className="portal-form-grid" onSubmit={(e) => void handleSaveConfig(e)}>
-          <label className="portal-field">
-            <span>Platform GST State Code</span>
-            <input maxLength={2} onChange={(e) => setPlatformStateInput(e.target.value)} value={platformStateInput} />
-          </label>
-          <label className="portal-field">
-            <span>Verified Razorpay Supplier GSTIN (empty until verified)</span>
-            <input maxLength={15} onChange={(e) => setSupplierGstinInput(e.target.value)} placeholder="e.g. 29AAHCR..." value={supplierGstinInput} />
-          </label>
-          <label className="checkbox-row wide">
-            <input checked={autoSyncInput} onChange={(e) => setAutoSyncInput(e.target.checked)} type="checkbox" />
-            <span>Enable scheduled background sync (off by default)</span>
-          </label>
-          <div className="wide">
-            <button className="portal-primary" disabled={busy} type="submit">Save GST Config</button>
-          </div>
-        </form>
-
-        <div className="portal-form-grid" style={{ marginTop: "4px", alignItems: "start" }}>
-          <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleApiSync(e)}>
-            <label className="portal-field">
-              <span>Settlement ID (optional)</span>
-              <input onChange={(e) => setSyncSettlementId(e.target.value)} placeholder="setl_..." value={syncSettlementId} />
-            </label>
-            <label className="portal-field">
-              <span>Settlement Date</span>
-              <input onChange={(e) => setSyncDate(e.target.value)} type="date" value={syncDate} />
-            </label>
-            <button className="portal-outline" disabled={busy} type="submit">
-              <RefreshCw size={15} /> Sync from Razorpay API
-            </button>
-          </form>
-
-          <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleCsvImport(e)}>
-            <label className="portal-field">
-              <span>Manual Settlement CSV Import</span>
-              <textarea
-                onChange={(e) => setCsvText(e.target.value)}
-                placeholder="settlement_id,settlement_utr,settlement_date,entity_id,type,order_id,amount_paise,fee_paise,tax_paise"
-                rows={3}
-                value={csvText}
-              />
-            </label>
-            <button className="portal-outline" disabled={busy || !csvText.trim()} type="submit">
-              <Upload size={15} /> Import CSV
-            </button>
-          </form>
-        </div>
-        {config && (
-          <div className="portal-note">
-            <span>
-              <strong>ITC Policy: {config.mdrGstAccountMode}</strong>
-              <small>Provisional only; requires verified invoice / supplier GSTIN.</small>
-            </span>
-          </div>
-        )}
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">SETTLEMENT BATCHES</span>
-            <h3>Bank Payout Batches</h3>
-          </div>
-          <div className="panel-actions">
-            <select onChange={(e) => setStatusFilter(e.target.value)} value={statusFilter}>
-              <option value="all">All statuses</option>
-              <option value="exceptions_open">Exceptions open</option>
-              <option value="ready_to_verify">Ready to verify</option>
-              <option value="verified_posted">Verified (GL posted)</option>
-              <option value="verified_legacy">Verified (Legacy)</option>
-              <option value="rejected">Rejected</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="portal-table-wrap">
-        <table className="portal-table">
-          <thead>
-            <tr>
-              <th>Batch #</th>
-              <th>Razorpay ID / UTR</th>
-              <th>Date</th>
-              <th>Gross</th>
-              <th>Refunds</th>
-              <th>MDR / GST</th>
-              <th>Net</th>
-              <th>GST / GSTR-2B</th>
-              <th>Status</th>
-              <th>Inspect</th>
-            </tr>
-          </thead>
-          <tbody>
-            {settlements.map((row) => (
-              <tr key={row.id}>
-                <td><strong>{row.settlementNumber}</strong><br /><small>{row.accountingMode}</small></td>
-                <td>{row.providerSettlementId}<br /><small>{row.utr || "—"}</small></td>
-                <td>{row.settlementDate}</td>
-                <td>{formatInr(row.grossCapturePaise)}</td>
-                <td>{formatInr(row.refundDeductionPaise)}</td>
-                <td>{formatInr(row.feePaise)} / {formatInr(row.feeTaxPaise)}</td>
-                <td><strong>{formatInr(row.netSettlementPaise)}</strong></td>
-                <td><small>{row.gstTaxMode}<br />{row.gstr2bStatus}</small></td>
-                <td>{row.status} ({row.exceptionCount} exc)</td>
-                <td>
-                  <button className="portal-outline" onClick={() => void inspectBatch(row.id)} type="button">
-                    <Eye size={14} /> Inspect
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {settlements.length === 0 && (
-              <tr><td colSpan={10}>No settlement batches ingested yet.</td></tr>
-            )}
-          </tbody>
-        </table>
-        </div>
+        <ul className={styles.list}>
+          {settlements.map((row) => <li className={styles.card} key={row.id}>
+            <div className={styles.cardHead}>
+              <div className={styles.grow}><strong>{formatInr(row.netSettlementPaise)} on {row.settlementDate}</strong><span className={styles.sub}>Customers paid {formatInr(row.grossCapturePaise)} · refunds {formatInr(row.refundDeductionPaise)} · fees {formatInr(row.feePaise)} + GST {formatInr(row.feeTaxPaise)}</span><span className={styles.sub}>{row.providerSettlementId}{row.utr ? ` · bank ref ${row.utr}` : ""}</span></div>
+              <span className={`${styles.pill} ${statusTone(row.status)}`}>{statusText(row.status)}{row.exceptionCount > 0 ? ` · ${row.exceptionCount} to fix` : ""}</span>
+            </div>
+            <div className={styles.actions}><button className={styles.secondary} disabled={busy} onClick={() => void inspectBatch(row.id)} type="button">{["verified_posted", "verified_legacy", "rejected"].includes(row.status) ? "See details" : "Check this payout"}</button></div>
+          </li>)}
+          {settlements.length === 0 && <li className={styles.empty}><strong>No payouts yet</strong>They appear here after Razorpay pays out, or after you bring them in below.</li>}
+        </ul>
       </section>
 
       {selectedDetail && (
-        <section className="portal-panel">
-          <div className="portal-panel-heading compact">
-            <div>
-              <span className="portal-kicker">BATCH DETAIL</span>
-              <h3>{selectedDetail.settlement.settlementNumber} ({selectedDetail.settlement.providerSettlementId})</h3>
-              <p>
-                Mode: <strong>{selectedDetail.settlement.accountingMode}</strong> · GST Mode: <strong>{selectedDetail.settlement.gstTaxMode}</strong> · Supplier GSTIN: <strong>{selectedDetail.settlement.supplierGstin || "Missing"}</strong>
-              </p>
+        <section className={styles.screen} aria-label="Payout details">
+          <div className={styles.top}>
+            <div><h2>Payout {selectedDetail.settlement.settlementNumber}</h2><p>{selectedDetail.settlement.providerSettlementId} · Razorpay GSTIN {selectedDetail.settlement.supplierGstin || "not set"}</p></div>
+            <button className={styles.secondary} onClick={() => setSelectedDetail(null)} type="button">Close</button>
+          </div>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead><tr><th>Type</th><th>Order or refund</th><th>Paid</th><th>Fee + GST</th><th>You get</th><th>Match</th></tr></thead>
+              <tbody>{selectedDetail.items.map((item) => <tr key={item.id}><td>{item.entityType}</td><td>{item.orderNumber || item.refundReceipt || "Not found"}</td><td>{formatInr(item.grossAmountPaise)}</td><td>{formatInr(item.feePaise)} + {formatInr(item.taxPaise)}</td><td>{formatInr(item.netPaise)}</td><td>{item.reconStatus.replaceAll("_", " ")}</td></tr>)}</tbody>
+            </table>
+          </div>
+          {canDecide && <>
+            {selectedDetail.settlement.exceptionCount > 0 && <div className={`${styles.notice} ${styles.noticeInfo}`}>Fix the {selectedDetail.settlement.exceptionCount} item{selectedDetail.settlement.exceptionCount === 1 ? "" : "s"} that do not match before you confirm this payout.</div>}
+            <form className={styles.formGrid} onSubmit={(e) => void handleVerifyBatch(e)}>
+              <label className={styles.field}><span>Bank statement reference</span><input onChange={(e) => setBankRefInput(e.target.value)} required value={bankRefInput} /></label>
+              <label className={styles.field}><span>Date it reached the bank</span><input onChange={(e) => setVerificationDateInput(e.target.value)} type="date" value={verificationDateInput} /></label>
+              <label className={styles.field}><span>Razorpay tax invoice number</span><input onChange={(e) => setVerifyInvoiceNo(e.target.value)} value={verifyInvoiceNo} /></label>
+              <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy || selectedDetail.settlement.exceptionCount > 0} type="submit">Confirm payout reached the bank</button></div>
+            </form>
+            <div className={styles.stack}>
+              <label className={styles.field}><span>Reject this payout? Say why (at least 5 characters)</span><input onChange={(e) => setRejectReason(e.target.value)} value={rejectReason} /></label>
+              <div className={styles.actions}><button className={styles.danger} disabled={busy || rejectReason.trim().length < 5} onClick={() => void handleRejectBatch()} type="button">Reject payout</button></div>
             </div>
-          </div>
-
-          <div className="portal-table-wrap">
-          <table className="portal-table">
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th>Provider Entity</th>
-                <th>Local Order / Refund</th>
-                <th>Gross</th>
-                <th>Fee / Tax</th>
-                <th>Net</th>
-                <th>Recon Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {selectedDetail.items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.entityType}</td>
-                  <td>{item.providerEntityId}</td>
-                  <td>{item.orderNumber || item.refundReceipt || "—"}</td>
-                  <td>{formatInr(item.grossAmountPaise)}</td>
-                  <td>{formatInr(item.feePaise)} / {formatInr(item.taxPaise)}</td>
-                  <td>{formatInr(item.netPaise)}</td>
-                  <td>{item.reconStatus}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-
-          {!["verified_posted", "verified_legacy", "rejected"].includes(selectedDetail.settlement.status) && (
-            <div className="portal-form-grid" style={{ marginTop: "1rem" }}>
-              <form className="portal-form-grid one" style={{ padding: 0 }} onSubmit={(e) => void handleVerifyBatch(e)}>
-                <label className="portal-field">
-                  <span>Bank Statement / UTR Credit Ref</span>
-                  <input onChange={(e) => setBankRefInput(e.target.value)} placeholder="HDFC-STMT-..." required value={bankRefInput} />
-                </label>
-                <label className="portal-field">
-                  <span>Verification Date</span>
-                  <input onChange={(e) => setVerificationDateInput(e.target.value)} type="date" value={verificationDateInput} />
-                </label>
-                <label className="portal-field">
-                  <span>Razorpay Tax Invoice #</span>
-                  <input onChange={(e) => setVerifyInvoiceNo(e.target.value)} value={verifyInvoiceNo} />
-                </label>
-                <button
-                  className="portal-primary"
-                  disabled={busy || selectedDetail.settlement.exceptionCount > 0}
-                  type="submit"
-                >
-                  Verify &amp; Post Settlement
-                </button>
+          </>}
+          <details className={styles.fold}>
+            <summary>Tax invoice and GSTR-2B</summary>
+            <div className={styles.foldBody}>
+              <form className={styles.formGrid} onSubmit={(e) => void handleUpdateGstr2b(e)}>
+                <label className={styles.field}><span>GSTR-2B status</span>
+                  <select onChange={(e) => setGstr2bStatusInput(e.target.value)} value={gstr2bStatusInput}>
+                    <option value="not_applicable">Not needed</option><option value="pending_gstr2b">Waiting</option><option value="matched_gstr2b">Matched</option><option value="mismatch_gstr2b">Does not match</option>
+                  </select></label>
+                <label className={styles.field}><span>Tax invoice number</span><input onChange={(e) => setVerifyInvoiceNo(e.target.value)} value={verifyInvoiceNo} /></label>
+                <div className={`${styles.actions} ${styles.wide}`}><button className={styles.secondary} disabled={busy} type="submit">Save</button></div>
               </form>
-
-              <div>
-                <label>
-                  <span>Rejection Reason</span>
-                  <input onChange={(e) => setRejectReason(e.target.value)} placeholder="Minimum 5 chars" value={rejectReason} />
-                </label>
-                <button className="portal-outline" disabled={busy || rejectReason.trim().length < 5} onClick={() => void handleRejectBatch()} type="button">
-                  Reject &amp; Release Lines
-                </button>
-              </div>
             </div>
-          )}
-
-          <form className="portal-form-grid" onSubmit={(e) => void handleUpdateGstr2b(e)} style={{ marginTop: "1rem" }}>
-            <label>
-              <span>GSTR-2B Reconciliation Status</span>
-              <select onChange={(e) => setGstr2bStatusInput(e.target.value)} value={gstr2bStatusInput}>
-                <option value="not_applicable">not_applicable</option>
-                <option value="pending_gstr2b">pending_gstr2b</option>
-                <option value="matched_gstr2b">matched_gstr2b</option>
-                <option value="mismatch_gstr2b">mismatch_gstr2b</option>
-              </select>
-            </label>
-            <label>
-              <span>Tax Invoice Number</span>
-              <input onChange={(e) => setVerifyInvoiceNo(e.target.value)} value={verifyInvoiceNo} />
-            </label>
-            <button className="portal-outline" disabled={busy} type="submit">Update GSTR-2B Status</button>
-          </form>
+          </details>
         </section>
       )}
 
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">RECONCILIATION EXCEPTIONS</span>
-            <h3>Open Discrepancies, Holdbacks &amp; Missing Tax Evidence</h3>
-          </div>
-        </div>
-        <div className="portal-table-wrap">
-        <table className="portal-table">
-          <thead>
-            <tr>
-              <th>Exception #</th>
-              <th>Settlement</th>
-              <th>Type</th>
-              <th>Amount</th>
-              <th>Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {exceptions.map((exc) => (
-              <tr key={exc.id}>
-                <td>{exc.exceptionNumber}</td>
-                <td>{exc.settlementNumber}</td>
-                <td>{exc.exceptionType}</td>
-                <td>{formatInr(exc.amountPaise)}</td>
-                <td>{exc.status}</td>
-                <td>
-                  {exc.status === "open_under_investigation" && (
-                    <button className="portal-outline" onClick={() => setResolvingExcId(exc.id)} type="button">Resolve</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-
-        {resolvingExcId && (
-          <form className="portal-form-grid" onSubmit={(e) => void handleResolveException(e)} style={{ marginTop: "1rem" }}>
-            <label className="portal-field">
-              <span>Resolution Action</span>
-              <select onChange={(e) => setResolutionAction(e.target.value)} value={resolutionAction}>
-                <option value="gst_evidence_verified">Verify Supplier GSTIN / Tax Evidence</option>
-                <option value="matched_manually">Match Manually to Order / Refund</option>
-                <option value="adjusted_to_5990">Write Off Variance to 5990</option>
-                <option value="adjusted_to_4330">Credit Gain Variance to 4330</option>
-                <option value="dismissed_rejected">Dismiss Non-Financial / Holdback</option>
-              </select>
-            </label>
-            <label>
-              <span>Audit Reason (&ge; 5 chars)</span>
-              <input onChange={(e) => setResolutionReason(e.target.value)} required value={resolutionReason} />
-            </label>
-            {resolutionAction === "gst_evidence_verified" && (
-              <>
-                <label>
-                  <span>Verified Supplier GSTIN</span>
-                  <input onChange={(e) => setExcSupplierGstin(e.target.value)} value={excSupplierGstin} />
-                </label>
-                <label>
-                  <span>Tax Invoice #</span>
-                  <input onChange={(e) => setExcInvoiceNo(e.target.value)} value={excInvoiceNo} />
-                </label>
-                <label>
-                  <span>Tax Invoice Date</span>
-                  <input onChange={(e) => setExcInvoiceDate(e.target.value)} type="date" value={excInvoiceDate} />
-                </label>
-                <label>
-                  <span>CGST Paise (if Telangana 36)</span>
-                  <input min={0} onChange={(e) => setExcCgstPaise(e.target.value)} type="number" value={excCgstPaise} />
-                </label>
-                <label>
-                  <span>SGST Paise (if Telangana 36)</span>
-                  <input min={0} onChange={(e) => setExcSgstPaise(e.target.value)} type="number" value={excSgstPaise} />
-                </label>
-              </>
-            )}
-            {resolutionAction === "matched_manually" && (
-              <>
-                <label>
-                  <span>Local Order ID</span>
-                  <input onChange={(e) => setExcOrderId(e.target.value)} value={excOrderId} />
-                </label>
-                <label>
-                  <span>Local Payment Refund ID</span>
-                  <input onChange={(e) => setExcPaymentRefundId(e.target.value)} value={excPaymentRefundId} />
-                </label>
-              </>
-            )}
-            <button className="portal-primary" disabled={busy} type="submit">Submit Resolution</button>
+      <details className={styles.fold}>
+        <summary>Tax settings</summary>
+        <div className={styles.foldBody}>
+          <form className={styles.formGrid} onSubmit={(e) => void handleSaveConfig(e)}>
+            <label className={styles.field}><span>Your GST state code</span><input maxLength={2} onChange={(e) => setPlatformStateInput(e.target.value)} value={platformStateInput} /></label>
+            <label className={styles.field}><span>Razorpay GSTIN (leave empty until confirmed)</span><input maxLength={15} onChange={(e) => setSupplierGstinInput(e.target.value)} value={supplierGstinInput} /></label>
+            <label className={`${styles.wide} ${styles.row}`}><input checked={autoSyncInput} onChange={(e) => setAutoSyncInput(e.target.checked)} type="checkbox" /><span>Fetch payouts from Razorpay automatically (off unless you turn it on)</span></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy} type="submit">Save tax settings</button></div>
           </form>
-        )}
-      </section>
+          {config && <p className={styles.sub}>GST on Razorpay fees is treated as provisional until a verified tax invoice and GSTIN are on file.</p>}
+        </div>
+      </details>
 
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">RZP-OD-06 · READ-ONLY VIEW (PAYOUTS DEFERRED TO STAGE 2C.2F)</span>
-            <h3>Inter-Entity Clearing (2200) Summary</h3>
-            <p>Platform payable (2200 Cr net): <strong>{formatInr(platformPayable2200)}</strong></p>
+      <details className={styles.fold}>
+        <summary>Bring in payouts</summary>
+        <div className={styles.foldBody}>
+          <form className={styles.formGrid} onSubmit={(e) => void handleApiSync(e)}>
+            <label className={styles.field}><span>Razorpay payout ID (optional)</span><input onChange={(e) => setSyncSettlementId(e.target.value)} placeholder="setl_…" value={syncSettlementId} /></label>
+            <label className={styles.field}><span>Payout date</span><input onChange={(e) => setSyncDate(e.target.value)} type="date" value={syncDate} /></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.secondary} disabled={busy} type="submit"><RefreshCw size={15} /> Fetch from Razorpay</button></div>
+          </form>
+          <form className={styles.formGrid} onSubmit={(e) => void handleCsvImport(e)}>
+            <label className={`${styles.field} ${styles.wide}`}><span>Or paste a payout file (CSV)</span><textarea onChange={(e) => setCsvText(e.target.value)} placeholder="settlement_id,settlement_utr,settlement_date,entity_id,type,order_id,amount_paise,fee_paise,tax_paise" rows={3} value={csvText} /></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.secondary} disabled={busy || !csvText.trim()} type="submit"><Upload size={15} /> Import file</button></div>
+          </form>
+        </div>
+      </details>
+
+      <details className={styles.fold}>
+        <summary>For the accountant</summary>
+        <div className={styles.foldBody}>
+          {summary && <div className={styles.metrics}>
+            <div className={styles.metric}><span>Razorpay clearing (account 1110)</span><strong>{formatInr(summary.gl1110PlatformBalancePaise)}</strong><small>should be {formatInr(summary.expectedOpen1110Paise)} · {summary.reconciled1110 ? "matches" : "does not match"}</small></div>
+            <div className={styles.metric}><span>Amount owed to pharmacies (account 2200)</span><strong>{formatInr(platformPayable2200)}</strong></div>
+          </div>}
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead><tr><th>Pharmacy</th><th>Owed to them (COD + online)</th></tr></thead>
+              <tbody>
+                {clearingVendors.map((v) => <tr key={v.vendorId}><td>{v.businessName}</td><td><strong>{formatInr(v.vendorNet2200ReceivablePaise)}</strong></td></tr>)}
+                {clearingVendors.length === 0 && <tr><td colSpan={2}>Nothing owed right now.</td></tr>}
+              </tbody>
+            </table>
           </div>
         </div>
-        <div className="portal-table-wrap">
-        <table className="portal-table">
-          <thead>
-            <tr>
-              <th>Vendor ID</th>
-              <th>Pharmacy Name</th>
-              <th>Vendor 2200 Receivable (COD + Online)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {clearingVendors.map((v) => (
-              <tr key={v.vendorId}>
-                <td>#{v.vendorId}</td>
-                <td>{v.businessName}</td>
-                <td><strong>{formatInr(v.vendorNet2200ReceivablePaise)}</strong></td>
-              </tr>
-            ))}
-            {clearingVendors.length === 0 && (
-              <tr><td colSpan={3}>Zero open inter-entity clearing balances.</td></tr>
-            )}
-          </tbody>
-        </table>
-        </div>
-      </section>
+      </details>
     </div>
   );
 }

@@ -1,18 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import styles from "./admin-screens.module.css";
 
 type Application = { vendorId: number; businessName: string; ownerName: string; phone: string; email: string; address: string; approvalStatus: string; complianceStatus: string; registeredAt: string; licenceCount: number; validLicenceCount: number; pharmacistCount: number; validPharmacistCount: number };
 type Licence = { id: number; vendorId: number; licenceNumber: string; formType: string; issuingAuthority: string; validFrom: string; validUntil: string; verificationStatus: string; documentId: number; documentName: string };
 type Pharmacist = { id: number; vendorId: number; fullName: string; councilName: string; registrationNumber: string; validFrom: string | null; validUntil: string | null; verificationStatus: string; documentId: number; documentName: string };
 type BankAccount = { id: number; vendorId: number; businessName: string; bankName: string; accountName: string; accountLast4: string; ifscCode: string; verificationStatus: string; submittedAt: string };
 type Payload = { applications: Application[]; licences: Licence[]; pharmacists: Pharmacist[]; bankAccounts: BankAccount[]; error?: string };
+type Entity = "licence" | "pharmacist" | "bank_account";
+type Tab = "review" | "approved" | "rejected";
 
-function ReviewStatus({ value }: { value: string }) {
-  const tone = value === "verified" || value === "approved" ? "green" : value === "rejected" ? "red" : "amber";
-  return <span className={`portal-status ${tone}`}>{value.replaceAll("_", " ")}</span>;
+const tabOf = (application: Application): Tab =>
+  application.approvalStatus === "rejected" || application.complianceStatus === "rejected" ? "rejected"
+    : application.approvalStatus === "approved" && application.complianceStatus === "verified" ? "approved" : "review";
+
+function Status({ value }: { value: string }) {
+  const tone = value === "verified" || value === "approved" ? styles.green : value === "rejected" ? styles.red : styles.amber;
+  const label = value === "verified" ? "Verified" : value === "rejected" ? "Rejected" : value === "approved" ? "Approved" : "Waiting";
+  return <span className={`${styles.pill} ${tone}`}>{label}</span>;
 }
 
 export function VendorCompliance() {
@@ -20,6 +28,8 @@ export function VendorCompliance() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [tab, setTab] = useState<Tab>("review");
+  const [rejecting, setRejecting] = useState("");
   const [reasons, setReasons] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
@@ -38,13 +48,15 @@ export function VendorCompliance() {
     void load();
   }, [load]);
 
-  const decide = async (entity: "licence" | "pharmacist" | "bank_account", id: number, decision: "verified" | "rejected") => {
-    const key = `${entity}-${id}`; setBusy(key); setError("");
+  const decide = async (entity: Entity, id: number, decision: "verified" | "rejected") => {
+    const key = `${entity}-${id}`;
+    if (decision === "rejected" && !(reasons[key] || "").trim()) { setError("Write a short reason before rejecting, so the pharmacy knows what to fix."); return; }
+    setBusy(key); setError("");
     try {
       const response = await authenticatedFetch("/api/admin/vendor-compliance", { method: "POST", body: JSON.stringify({ entity, id, decision, reason: reasons[key] || "" }) });
       const payload = await response.json() as Payload;
       if (!response.ok) throw new Error(payload.error || "The decision could not be saved");
-      setData(payload);
+      setData(payload); setRejecting("");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The decision could not be saved"); }
     finally { setBusy(""); }
   };
@@ -61,18 +73,86 @@ export function VendorCompliance() {
     finally { setBusy(""); }
   };
 
-  return <div className="portal-stack">
-    <section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">LIVE COMPLIANCE QUEUE</span><h2>Registered pharmacy review</h2><p>A pharmacy becomes approved only after both a current drug licence and a registered pharmacist are verified.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
-      {loading && <div className="recovery-loading"><span className="catalogue-loader" /> Loading vendor applications…</div>}
-      {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>Compliance queue unavailable</strong><small>{error}</small></span></div>}
-      {data && data.applications.length === 0 && <div className="empty-review"><ShieldCheck size={24} /><strong>No vendor applications yet</strong><small>New registrations will appear here after a vendor submits a profile.</small></div>}
-      {data && data.applications.length > 0 && <div className="portal-table-wrap"><table className="portal-table"><thead><tr><th>Pharmacy</th><th>Contact</th><th>Licence</th><th>Pharmacist</th><th>Approval</th></tr></thead><tbody>{data.applications.map((application) => <tr key={application.vendorId}><td><strong>{application.businessName}</strong><small>{application.ownerName} · {application.address || "Address pending"}</small></td><td><strong>{application.phone || "Phone pending"}</strong><small>{application.email}</small></td><td><strong>{application.validLicenceCount}/{application.licenceCount} verified</strong></td><td><strong>{application.validPharmacistCount}/{application.pharmacistCount} verified</strong></td><td><ReviewStatus value={application.approvalStatus} /></td></tr>)}</tbody></table></div>}
-    </section>
+  const counts = useMemo(() => {
+    const result: Record<Tab, number> = { review: 0, approved: 0, rejected: 0 };
+    for (const application of data?.applications ?? []) result[tabOf(application)] += 1;
+    return result;
+  }, [data]);
+  const shown = (data?.applications ?? []).filter((application) => tabOf(application) === tab);
 
-    {data && <div className="portal-split compliance-review-columns">
-      <section className="portal-panel"><div className="portal-panel-heading compact"><div><h2>Drug licences</h2><p>Open the source document and verify dates and authority.</p></div></div><div className="compliance-review-list">{data.licences.map((item) => <article key={item.id}><div className="review-heading"><div><strong>{item.licenceNumber} · Form {item.formType}</strong><small>{item.issuingAuthority} · {item.validFrom} to {item.validUntil}</small></div><ReviewStatus value={item.verificationStatus} /></div><button className="compliance-document-link" disabled={busy === `document-${item.documentId}`} onClick={() => void openDocument(item.documentId)} type="button"><ExternalLink size={14} /> {item.documentName || "Open licence document"}</button><textarea onChange={(event) => setReasons((current) => ({ ...current, [`licence-${item.id}`]: event.target.value }))} placeholder="Reason required only when rejecting" rows={2} value={reasons[`licence-${item.id}`] || ""} /><div className="review-actions"><button disabled={busy === `licence-${item.id}`} onClick={() => void decide("licence", item.id, "verified")} type="button"><CheckCircle2 size={15} /> Verify</button><button className="reject" disabled={busy === `licence-${item.id}`} onClick={() => void decide("licence", item.id, "rejected")} type="button"><XCircle size={15} /> Reject</button></div></article>)}</div></section>
-      <section className="portal-panel"><div className="portal-panel-heading compact"><div><h2>Pharmacists</h2><p>Verify the State Pharmacy Council registration.</p></div></div><div className="compliance-review-list">{data.pharmacists.map((item) => <article key={item.id}><div className="review-heading"><div><strong>{item.fullName}</strong><small>{item.registrationNumber} · {item.councilName}</small></div><ReviewStatus value={item.verificationStatus} /></div><button className="compliance-document-link" disabled={busy === `document-${item.documentId}`} onClick={() => void openDocument(item.documentId)} type="button"><ExternalLink size={14} /> {item.documentName || "Open registration document"}</button><textarea onChange={(event) => setReasons((current) => ({ ...current, [`pharmacist-${item.id}`]: event.target.value }))} placeholder="Reason required only when rejecting" rows={2} value={reasons[`pharmacist-${item.id}`] || ""} /><div className="review-actions"><button disabled={busy === `pharmacist-${item.id}`} onClick={() => void decide("pharmacist", item.id, "verified")} type="button"><CheckCircle2 size={15} /> Verify</button><button className="reject" disabled={busy === `pharmacist-${item.id}`} onClick={() => void decide("pharmacist", item.id, "rejected")} type="button"><XCircle size={15} /> Reject</button></div></article>)}</div></section>
-    </div>}
-    {data && <section className="portal-panel"><div className="portal-panel-heading compact"><div><h2>Settlement bank accounts</h2><p>Review only masked account identity. Encrypted account numbers are never returned to the browser.</p></div></div><div className="compliance-review-list">{data.bankAccounts.map((item) => <article key={item.id}><div className="review-heading"><div><strong>{item.businessName} · {item.bankName}</strong><small>{item.accountName} · •••• {item.accountLast4} · {item.ifscCode}</small></div><ReviewStatus value={item.verificationStatus} /></div>{item.verificationStatus === "pending" && <><textarea onChange={(event) => setReasons((current) => ({ ...current, [`bank_account-${item.id}`]: event.target.value }))} placeholder="Reason required only when rejecting" rows={2} value={reasons[`bank_account-${item.id}`] || ""} /><div className="review-actions"><button disabled={busy === `bank_account-${item.id}`} onClick={() => void decide("bank_account", item.id, "verified")} type="button"><CheckCircle2 size={15} /> Verify</button><button className="reject" disabled={busy === `bank_account-${item.id}`} onClick={() => void decide("bank_account", item.id, "rejected")} type="button"><XCircle size={15} /> Reject</button></div></>}</article>)}</div></section>}
-  </div>;
+  const decisionButtons = (entity: Entity, id: number, status: string) => {
+    const key = `${entity}-${id}`;
+    if (entity === "bank_account" && status !== "pending") return null;
+    return <>
+      <div className={styles.actions}>
+        {status !== "verified" && <button className={styles.primary} disabled={busy === key} onClick={() => void decide(entity, id, "verified")} type="button"><CheckCircle2 size={15} /> Verify</button>}
+        {status !== "rejected" && <button className={styles.danger} disabled={busy === key} onClick={() => setRejecting(rejecting === key ? "" : key)} type="button"><XCircle size={15} /> Reject</button>}
+      </div>
+      {rejecting === key && <div className={styles.stack}>
+        <textarea aria-label="Reason for rejecting" className={styles.reason} onChange={(event) => setReasons((current) => ({ ...current, [key]: event.target.value }))} placeholder="Why is this being rejected?" rows={2} value={reasons[key] || ""} />
+        <div className={styles.actions}><button className={styles.danger} disabled={busy === key} onClick={() => void decide(entity, id, "rejected")} type="button">Confirm reject</button><button className={styles.secondary} onClick={() => setRejecting("")} type="button">Cancel</button></div>
+      </div>}
+    </>;
+  };
+
+  const documentButton = (documentId: number, name: string, fallback: string) => documentId
+    ? <button className={styles.linkBtn} disabled={busy === `document-${documentId}`} onClick={() => void openDocument(documentId)} type="button"><ExternalLink size={14} /> {name || fallback}</button>
+    : null;
+
+  return <section className={styles.screen}>
+    <div className={styles.top}>
+      <div><h2>Vendor approvals</h2><p>A pharmacy goes live once its drug licence and pharmacist are verified. Check the bank account too, so payouts can be sent.</p></div>
+      <button className={styles.secondary} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button>
+    </div>
+    <div className={styles.tabs} role="group" aria-label="Pharmacies">
+      {([["review", "Needs review"], ["approved", "Approved"], ["rejected", "Rejected"]] as const).map(([key, label]) => <button aria-pressed={tab === key} className={styles.tab} key={key} onClick={() => setTab(key)} type="button">{label} <small>{counts[key]}</small></button>)}
+    </div>
+    {loading && <div className={styles.empty}>Loading pharmacies…</div>}
+    {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}
+    {data && !loading && shown.length === 0 && <div className={styles.empty}><ShieldCheck size={24} /><strong>{tab === "review" ? "Nothing waiting for review" : tab === "approved" ? "No approved pharmacies yet" : "No rejected pharmacies"}</strong>{tab === "review" && "New pharmacies show up here after they register."}</div>}
+    <ul className={styles.list}>{data && shown.map((application) => {
+      const licences = data.licences.filter((item) => item.vendorId === application.vendorId);
+      const pharmacists = data.pharmacists.filter((item) => item.vendorId === application.vendorId);
+      const banks = data.bankAccounts.filter((item) => item.vendorId === application.vendorId);
+      const licenceDone = application.validLicenceCount > 0;
+      const pharmacistDone = application.validPharmacistCount > 0;
+      const bankDone = banks.some((item) => item.verificationStatus === "verified");
+      const done = [licenceDone, pharmacistDone, bankDone].filter(Boolean).length;
+      return <li className={styles.card} key={application.vendorId}>
+        <div className={styles.cardHead}>
+          <div className={styles.grow}><strong>{application.businessName}</strong><span className={styles.sub}>{application.ownerName} · {application.phone || "No phone yet"} · {application.email}</span><span className={styles.sub}>{application.address || "Address not added yet"}</span></div>
+          <span className={`${styles.pill} ${done === 3 ? styles.green : styles.amber}`}>{done} of 3 checks done</span>
+        </div>
+        <ul className={styles.checks}>
+          <li className={styles.check}>
+            <div className={styles.checkHead}><strong>Drug licence</strong><Status value={licenceDone ? "verified" : licences.some((item) => item.verificationStatus === "rejected") && !licences.some((item) => item.verificationStatus === "pending") ? "rejected" : "pending"} /></div>
+            {licences.length === 0 && <span className={styles.sub}>No licence uploaded yet.</span>}
+            {licences.map((item) => <div className={styles.item} key={item.id}>
+              <div className={styles.row}><div className={styles.grow}><strong>{item.licenceNumber} · Form {item.formType}</strong><span className={styles.sub}>{item.issuingAuthority} · valid {item.validFrom} to {item.validUntil}</span></div><Status value={item.verificationStatus} /></div>
+              {documentButton(item.documentId, item.documentName, "Open licence document")}
+              {decisionButtons("licence", item.id, item.verificationStatus)}
+            </div>)}
+          </li>
+          <li className={styles.check}>
+            <div className={styles.checkHead}><strong>Pharmacist</strong><Status value={pharmacistDone ? "verified" : pharmacists.some((item) => item.verificationStatus === "rejected") && !pharmacists.some((item) => item.verificationStatus === "pending") ? "rejected" : "pending"} /></div>
+            {pharmacists.length === 0 && <span className={styles.sub}>No pharmacist added yet.</span>}
+            {pharmacists.map((item) => <div className={styles.item} key={item.id}>
+              <div className={styles.row}><div className={styles.grow}><strong>{item.fullName}</strong><span className={styles.sub}>{item.councilName} · {item.registrationNumber}</span></div><Status value={item.verificationStatus} /></div>
+              {documentButton(item.documentId, item.documentName, "Open registration document")}
+              {decisionButtons("pharmacist", item.id, item.verificationStatus)}
+            </div>)}
+          </li>
+          <li className={styles.check}>
+            <div className={styles.checkHead}><strong>Bank account</strong><Status value={bankDone ? "verified" : banks.some((item) => item.verificationStatus === "rejected") && !banks.some((item) => item.verificationStatus === "pending") ? "rejected" : "pending"} /></div>
+            {banks.length === 0 ? <span className={styles.sub}>No bank account added yet.</span> : <span className={styles.sub}>Only the last 4 digits are shown. The full number is never sent to this page.</span>}
+            {banks.map((item) => <div className={styles.item} key={item.id}>
+              <div className={styles.row}><div className={styles.grow}><strong>{item.bankName} · ····{item.accountLast4}</strong><span className={styles.sub}>{item.accountName} · {item.ifscCode}</span></div><Status value={item.verificationStatus} /></div>
+              {decisionButtons("bank_account", item.id, item.verificationStatus)}
+            </div>)}
+          </li>
+        </ul>
+        <span className={styles.sub}>{tab === "approved" ? "This pharmacy is live." : tab === "rejected" ? "This pharmacy was rejected and cannot sell." : "The pharmacy is approved automatically once the licence and pharmacist are verified."}</span>
+      </li>;
+    })}</ul>
+  </section>;
 }

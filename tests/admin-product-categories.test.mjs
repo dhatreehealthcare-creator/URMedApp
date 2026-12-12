@@ -79,7 +79,7 @@ test("the page uses the admin-only API, offers no delete, and approvals stay rea
   assert.doesNotMatch(ui, /"Tablet"|"Capsule"|Transdermal/, "the list comes from the database");
   const portal = read("../app/requirements-portal.tsx");
   assert.match(portal, /<AdminProductCategories /);
-  assert.match(portal, /section === "products"\) return <ProductMaster role="admin"/);
+  assert.match(portal, /section === "products"\) return <AdminMedicineApprovals /);
   assert.match(read("../app/admin-portal-shell.tsx"), /label: "Product Master"/);
   assert.match(read("../app/admin-dashboard.tsx"), /onOpen\("products"\)/);
 });

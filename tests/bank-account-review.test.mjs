@@ -91,6 +91,6 @@ test("admin bank review returns only masked details and uses shared authorizatio
   assert.match(route, /reviewVendorBankAccount/);
   assert.match(route, /account_last4 AS accountLast4/);
   assert.doesNotMatch(route, /account_number_encrypted AS/);
-  assert.match(component, /Encrypted account numbers are never returned/);
+  assert.match(component, /The full number is never sent to this page/);
   assert.match(component, /bank_account/);
 });

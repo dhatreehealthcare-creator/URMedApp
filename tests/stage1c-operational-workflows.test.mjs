@@ -37,7 +37,7 @@ test("admin email outbox API enforces requireAdminProfile, no-store headers, mas
   assert.match(route, /action !== "retry_dead_letter"/);
   assert.doesNotMatch(route, /FROM transactional_email_outbox/);
   assert.match(adminUi, /\/api\/admin\/email-outbox/);
-  assert.match(adminUi, /row\.status==="dead_letter"/);
+  assert.match(read("../app/admin-system-center.tsx"), /row\.status === "dead_letter"/);
 });
 
 test("offline POS supports direct selection of eligible approved prescriptions while preserving manual input", () => {

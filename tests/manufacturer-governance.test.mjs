@@ -226,10 +226,10 @@ test("catalogue, inventory, procurement and product search use canonical manufac
 });
 
 test("live ProductMaster exposes role-aware manufacturer governance through authenticated requests", () => {
-  const productMaster = read("../app/product-master.tsx");
+  const productMaster = read("../app/admin-medicine-approvals.tsx");
   const manufacturerMaster = read("../app/manufacturer-master.tsx");
   const procurement = read("../app/procurement-center.tsx");
-  assert.match(productMaster, /<ManufacturerMaster role=\{role\}/);
+  assert.match(productMaster, /<ManufacturerMaster role="admin"/);
   assert.match(manufacturerMaster, /authenticatedFetch/);
   assert.match(manufacturerMaster, /only an active administrator changes the global master/);
   assert.match(manufacturerMaster, /Merge duplicate manufacturer/);

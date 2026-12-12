@@ -76,7 +76,7 @@ test("the dashboard has loading, error, empty states and a date and period filte
 test("every admin page is still reachable and no placeholder pages were added", () => {
   const shell = read("../app/admin-portal-shell.tsx");
   const portal = read("../app/requirements-portal.tsx");
-  for (const component of ["AdminDashboard", "AdminRegistrationList", "VendorCompliance", "ProductMaster", "AdminRegisteredStores", "AdminOperationsCenter", "AdminCodCustodyCenter", "AdminRazorpaySettlementCenter", "AdminHomeDelivery", "DatabaseArchitecture", "RecoveredDataCard"]) {
+  for (const component of ["AdminDashboard", "AdminRegistrationList", "VendorCompliance", "AdminMedicineApprovals", "AdminRegisteredStores", "AdminOperationsCenter", "AdminCodCustodyCenter", "AdminRazorpaySettlementCenter", "AdminHomeDelivery", "AdminDataArchive"]) {
     assert.match(portal, new RegExp(`<${component}\\b`), component);
   }
   assert.match(portal, /<AdminOperationsCenter mode="delivery" \/>/);

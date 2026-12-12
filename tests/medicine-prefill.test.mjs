@@ -51,7 +51,7 @@ test("an unavailable medicine is flagged", () => {
 
 test("the vendor, admin and prescription forms use the medicine database", () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-  for (const file of ["../app/vendor-product-master-screen.tsx", "../app/product-master.tsx", "../app/vendor-prescription-dashboard.tsx"]) {
+  for (const file of ["../app/vendor-product-master-screen.tsx", "../app/admin-medicine-approvals.tsx", "../app/vendor-prescription-dashboard.tsx"]) {
     assert.match(read(file), /<MedicineNameAutocomplete/, file);
   }
   assert.match(read("../app/vendor-manufacturers-screen.tsx"), /<ManufacturerNameAutocomplete/);

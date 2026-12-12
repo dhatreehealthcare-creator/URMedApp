@@ -108,9 +108,8 @@ test("alternate APIs enforce tenant submission and admin-only governance contrac
 });
 
 test("live product master delegates governed alternates to authenticated API UI", () => {
-  const master = read("../app/product-master.tsx");
+  const master = read("../app/admin-medicine-approvals.tsx");
   const alternates = read("../app/product-alternates.tsx");
-  assert.match(master, /<ProductAlternates role="vendor"/);
   assert.match(master, /<ProductAlternates role="admin"/);
   assert.match(alternates, /authenticatedFetch/);
   assert.match(alternates, /never enables automatic substitution/);

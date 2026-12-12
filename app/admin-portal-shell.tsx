@@ -26,7 +26,7 @@ const NAV: NavItem[] = [
   { key: "products", label: "Product Master", icon: <Pill size={19} /> },
   { key: "stores", label: "Registered Stores", icon: <Store size={19} /> },
   { key: "accounts", label: "Store Ledgers", icon: <ReceiptText size={19} />, children: [
-    { key: "accounts", label: "Store Ledgers" }, { key: "cod_custody", label: "COD custody" }, { key: "razorpay_settlements", label: "Razorpay settlements" },
+    { key: "accounts", label: "Store Ledgers" }, { key: "cod_custody", label: "Cash from riders" }, { key: "razorpay_settlements", label: "Razorpay payouts" },
   ] },
   { key: "stock_reports", label: "Stock Reports", icon: <ChartColumnBig size={19} /> },
   { key: "sales_reports", label: "Sales Reports", icon: <ChartLine size={19} /> },
@@ -36,7 +36,7 @@ const NAV: NavItem[] = [
   ] },
   { key: "balance_sheet", label: "Balance Sheet", icon: <Scale size={19} /> },
   { key: "settings", label: "Settings", icon: <Settings size={19} />, children: [
-    { key: "settings", label: "System & email" }, { key: "architecture", label: "Database & archive" },
+    { key: "settings", label: "System and email" }, { key: "architecture", label: "Data and archive" },
   ] },
 ];
 

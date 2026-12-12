@@ -213,21 +213,18 @@ test("vendor and admin product routes enforce governance, ownership, conflicts, 
 
 test("live product UI replaces the local-state prototype and uses authenticated APIs", () => {
   const portal = read("../app/requirements-portal.tsx");
-  const component = read("../app/product-master.tsx");
+  const component = read("../app/admin-medicine-approvals.tsx");
   // Vendors use the redesigned Product Master screen; it calls the same authenticated, governed API.
   const vendorScreen = read("../app/vendor-product-master-screen.tsx");
   assert.match(portal, /<VendorProductMasterScreen /);
   assert.match(vendorScreen, /authenticatedFetch\("\/api\/vendor\/products", \{ method: product \? "PATCH" : "POST"/);
   assert.match(vendorScreen, /action: "withdraw"/);
   assert.match(vendorScreen, /pending until an administrator approves it/);
-  assert.match(portal, /<ProductMaster role="admin"/);
-  assert.doesNotMatch(portal, /function ProductMaster\(/);
+  assert.match(portal, /<AdminMedicineApprovals /);
+  assert.doesNotMatch(portal, /function AdminMedicineApprovals\(/);
   assert.doesNotMatch(portal, /Paracip 650 Tablet|Calpol 650 Tablet|P-650 Tablet/);
   assert.match(component, /authenticatedFetch\(`\$\{endpoint\}\?\$\{parameters\}`/);
   assert.match(component, /authenticatedFetch\(endpoint, \{ method/);
-  assert.match(component, /active administrator approves it/);
-  assert.match(component, /Compatibility #\{product\.compatibilityId\}/);
-  assert.match(component, /<ProductAlternates role="vendor"/);
   assert.match(component, /<ProductAlternates role="admin"/);
 });
 
