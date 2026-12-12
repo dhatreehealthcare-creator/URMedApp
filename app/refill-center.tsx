@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BellRing, CalendarClock, CheckCircle2, RefreshCw, RotateCcw, X } from "lucide-react";
 import { accessToken, authenticatedFetch } from "./marketplace-client";
+import styles from "./admin-screens.module.css";
 
 export type RefillReminder = {
   id: number; medicineName: string; originalQuantity: number; daysSupply: number; dueDate: string;
@@ -18,6 +19,7 @@ export function RefillCenter({ onPrepare }: { onPrepare?: (reminder: RefillRemin
   const [busyId, setBusyId] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [now] = useState(() => Date.now());
 
   const load = async () => {
     setError("");
@@ -56,23 +58,36 @@ export function RefillCenter({ onPrepare }: { onPrepare?: (reminder: RefillRemin
 
   const open = reminders.filter((row) => !["completed", "cancelled"].includes(row.effectiveStatus));
   const closed = reminders.filter((row) => ["completed", "cancelled"].includes(row.effectiveStatus));
+  const daysLeft = (date: string) => Math.ceil((new Date(date).getTime() - now) / 86_400_000);
+  const dueText = (row: RefillReminder) => { const days = daysLeft(row.dueDate); return row.effectiveStatus === "overdue" || days < 0 ? "Overdue" : days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`; };
 
-  return <section className="portal-panel refill-center">
-    <div className="portal-panel-heading"><div><span className="portal-kicker">REFILL REMINDERS</span><h2>Review and repeat delivered medicines</h2><p>Delivery creates an estimated 30-day date. Confirm it yourself before preparing a repeat order.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
-    {!signedIn && <div className="refill-empty"><BellRing size={20} /><span><strong>Sign in to view refill reminders</strong><small>Reminders are created only after an order is marked delivered.</small></span></div>}
-    {message && <div className="auth-message success">{message}</div>}{error && <div className="auth-message error">{error}</div>}
-    {signedIn && !reminders.length && <div className="refill-empty"><CalendarClock size={20} /><span><strong>No refill reminders yet</strong><small>A reminder appears after delivery of your first medicine order.</small></span></div>}
-    <div className="refill-grid">{open.map((row) => {
+  return <section className={styles.screen}>
+    <div className={styles.top}><div><h2>Refill reminders</h2><p>When a medicine is delivered, we guess when you will need more. Check the date, then order again.</p></div><button className={styles.secondary} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
+    {!signedIn && <div className={`${styles.notice} ${styles.noticeInfo}`}><BellRing size={18} /><span>Sign in to see your refill reminders. They appear after your first order is delivered.</span></div>}
+    {message && <div className={`${styles.notice} ${styles.noticeOk}`} role="status">{message}</div>}{error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert">{error}</div>}
+    {signedIn && !reminders.length && <div className={styles.empty}><CalendarClock size={22} /><strong>No refill reminders yet</strong>A reminder shows up after your first medicine order is delivered.</div>}
+    <ul className={styles.list}>{open.map((row) => {
       const draft = drafts[row.id] ?? { date: row.dueDate, daysSupply: row.daysSupply };
-      return <article className={`refill-card ${row.effectiveStatus}`} key={row.id}>
-        <div className="refill-title"><span><BellRing size={17} /></span><div><strong>{row.medicineName}</strong><small>{row.businessName} · {row.sourceOrderNumber}</small></div><em>{row.effectiveStatus}</em></div>
-        <p>{row.scheduleSource === "estimated" ? "Estimated — review date" : "Customer-confirmed date"}</p>
-        <div className="refill-fields"><label><span>Refill date</span><input onChange={(event) => setDrafts({ ...drafts, [row.id]: { ...draft, date: event.target.value } })} type="date" value={draft.date} /></label><label><span>Days supply</span><input max="365" min="1" onChange={(event) => setDrafts({ ...drafts, [row.id]: { ...draft, daysSupply: Number(event.target.value) } })} type="number" value={draft.daysSupply} /></label></div>
-        <div className="refill-stock"><span>{row.availableQuantity ? `${row.availableQuantity} currently available` : "Currently out of stock"}</span><strong>{row.currentPricePaise !== null ? `₹${(row.currentPricePaise / 100).toFixed(2)} current unit price` : "Price unavailable"}</strong>{row.prescriptionRequired ? <b>Fresh prescription review required</b> : <b>No prescription marked</b>}</div>
-        <div className="refill-actions"><button disabled={busyId === row.id} onClick={() => void update(row.id, "confirm")} type="button"><CheckCircle2 size={14} /> Confirm date</button><button disabled={busyId === row.id} onClick={() => void update(row.id, "snooze", snoozeDate())} type="button"><CalendarClock size={14} /> Snooze 7 days</button><button aria-label="Cancel reminder" disabled={busyId === row.id} onClick={() => void update(row.id, "cancel")} type="button"><X size={14} /></button></div>
-        {onPrepare && <button className="portal-primary refill-repeat" disabled={!row.currentInventoryId || busyId === row.id} onClick={() => void onPrepare(row)} type="button"><RotateCcw size={15} /> Prepare repeat order · review before payment</button>}
-      </article>;
-    })}</div>
-    {closed.length > 0 && <details className="refill-closed"><summary>{closed.length} closed reminder{closed.length === 1 ? "" : "s"}</summary>{closed.map((row) => <span key={row.id}>{row.medicineName} · {row.effectiveStatus}</span>)}</details>}
+      const inStock = Boolean(row.availableQuantity);
+      return <li className={styles.card} key={row.id}>
+        <div className={styles.cardHead}>
+          <div className={styles.grow}><strong>{row.medicineName}</strong><span className={styles.sub}>{row.businessName} · order {row.sourceOrderNumber} · {row.scheduleSource === "estimated" ? "estimated date" : "date you confirmed"}</span></div>
+          <span className={`${styles.pill} ${dueText(row) === "Overdue" ? styles.red : styles.amber}`}>{dueText(row)}</span>
+        </div>
+        <div className={styles.formGrid}>
+          <label className={styles.field}><span>Refill on</span><input onChange={(event) => setDrafts({ ...drafts, [row.id]: { ...draft, date: event.target.value } })} type="date" value={draft.date} /></label>
+          <label className={styles.field}><span>Lasts (days)</span><input max="365" min="1" onChange={(event) => setDrafts({ ...drafts, [row.id]: { ...draft, daysSupply: Number(event.target.value) } })} type="number" value={draft.daysSupply} /></label>
+        </div>
+        <div className={styles.row}><span className={`${styles.pill} ${inStock ? styles.green : styles.red}`}>{inStock ? "In stock" : "Out of stock"}</span><span className={styles.sub}>{row.currentPricePaise !== null ? `₹${(row.currentPricePaise / 100).toFixed(2)} each now` : "Price not available"}</span></div>
+        {row.prescriptionRequired ? <span className={styles.sub}>A new prescription is checked before you pay.</span> : null}
+        <div className={styles.actions}>
+          {onPrepare && <button className={styles.primary} disabled={!row.currentInventoryId || busyId === row.id} onClick={() => void onPrepare(row)} type="button"><RotateCcw size={15} /> Order again</button>}
+          <button className={styles.secondary} disabled={busyId === row.id} onClick={() => void update(row.id, "confirm")} type="button"><CheckCircle2 size={14} /> Date is right</button>
+          <button className={styles.secondary} disabled={busyId === row.id} onClick={() => void update(row.id, "snooze", snoozeDate())} type="button"><CalendarClock size={14} /> Remind me in 7 days</button>
+          <button className={styles.secondary} disabled={busyId === row.id} onClick={() => void update(row.id, "cancel")} type="button"><X size={14} /> Stop reminding me</button>
+        </div>
+      </li>;
+    })}</ul>
+    {closed.length > 0 && <details className={styles.fold}><summary>{closed.length} finished reminder{closed.length === 1 ? "" : "s"}</summary><div className={styles.foldBody}>{closed.map((row) => <span className={styles.sub} key={row.id}>{row.medicineName} · {row.effectiveStatus}</span>)}</div></details>}
   </section>;
 }

@@ -115,3 +115,8 @@
 .tile:hover { border-color: #087F5B; }
 .row > input:not([type="checkbox"]), .row > select { flex: 1 1 160px; width: auto; min-width: 0; }
 .field.row { display: flex; }
+
+/* Pickable address cards. */
+.cardPicked { border-color: #087F5B; }
+.pick { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.pickIcon { flex: 0 0 auto; color: #087F5B; padding-top: 2px; }

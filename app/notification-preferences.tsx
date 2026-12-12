@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { BellRing, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
-import styles from "./notification-preferences.module.css";
+import screen from "./admin-screens.module.css";
 
 type Category = "transactional" | "safety" | "reminder" | "marketing";
 type Preference = {
@@ -65,14 +65,34 @@ export function NotificationPreferences() {
       setBusy(null);
     }
   };
-  return <section className={`portal-panel ${styles.panel}`}><div className="portal-panel-heading"><div><span className="portal-kicker">NOTIFICATIONS</span><h2>Notification preferences</h2><p>Choose how you&apos;d like to hear about order updates and refill reminders.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
-    <p className={styles.intro}><BellRing size={14} /> Notification policy version {settings?.policyVersion?.split("-").at(-1) ?? "2026.1"}. SMS is unavailable until Medby configures a provider and a separate consent flow.</p>
-    {!settings?.emailVerified && <p className={styles.notice}>Verify your account email before enabling any email channel.</p>}{error && <p className={styles.error}>{error}</p>}
-    <div className={styles.grid}>{settings?.preferences.map((preference) => {
+  const names: Record<string, [string, string]> = {
+    transactional: ["Order updates", "Where your order is, and delivery."],
+    safety: ["Safety alerts", "Important medicine safety notices."],
+    reminder: ["Pill and refill reminders", "When a medicine is due again."],
+    marketing: ["Offers", "Discounts and news."],
+  };
+  return <section className={screen.screen}>
+    <div className={screen.top}><div><h2>What we can message you about</h2><p>Choose how you hear from us. SMS is unavailable until Medby sets up a provider and a separate consent step.</p></div><button className={screen.secondary} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
+    {!settings?.emailVerified && <div className={`${screen.notice} ${screen.noticeInfo}`}>Verify your account email before turning on email.</div>}
+    {error && <div className={`${screen.notice} ${screen.noticeErr}`} role="alert">{error}</div>}
+    <ul className={screen.list}>{settings?.preferences.map((preference) => {
       const draft = drafts[preference.category] ?? { inAppEnabled: preference.inAppEnabled, emailEnabled: false, timeZone: preference.timeZone };
       const optionalChannelAllowed = preference.requiredConsentGranted;
       const emailAllowed = settings.emailVerified && optionalChannelAllowed;
-      return <article className={styles.row} key={preference.category}><div><strong>{preference.category}</strong><small>{preference.rules.emailConsentPurpose ? `${preference.rules.emailConsentPurpose.replaceAll("_", " ")} consent required` : "Preference is explicit email consent"}</small></div><label className={styles.channel}><input checked={draft.inAppEnabled} disabled={preference.rules.inAppRequired || !optionalChannelAllowed} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, inAppEnabled: event.target.checked } }))} type="checkbox" /> In-app</label><label className={styles.channel}><input checked={draft.emailEnabled} disabled={!emailAllowed} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, emailEnabled: event.target.checked } }))} type="checkbox" /> Email</label><label className={styles.channel}><input checked={false} disabled type="checkbox" /> SMS</label><select aria-label={`${preference.category} time zone`} className={styles.zone} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, timeZone: event.target.value } }))} value={draft.timeZone}>{!commonTimeZones.includes(draft.timeZone) && <option value={draft.timeZone}>{draft.timeZone}</option>}{commonTimeZones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}</select><button className={styles.save} disabled={busy === preference.category} onClick={() => void save(preference)} type="button">{busy === preference.category ? "Saving…" : "Save"}</button></article>;
-    })}</div>
+      const [title, hint] = names[preference.category] ?? [preference.category, ""];
+      return <li className={screen.card} key={preference.category}>
+        <div><strong>{title}</strong><span className={screen.sub}>{hint}{preference.rules.inAppRequired ? " Always on." : ""}{preference.rules.emailConsentPurpose && !optionalChannelAllowed ? " Needs your consent first." : ""}</span></div>
+        <div className={screen.row}>
+          <label className={screen.row}><input checked={draft.inAppEnabled} disabled={preference.rules.inAppRequired || !optionalChannelAllowed} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, inAppEnabled: event.target.checked } }))} type="checkbox" /><span>In the app</span></label>
+          <label className={screen.row}><input checked={draft.emailEnabled} disabled={!emailAllowed} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, emailEnabled: event.target.checked } }))} type="checkbox" /><span>Email</span></label>
+          <label className={screen.row}><input checked={false} disabled type="checkbox" /><span>SMS (not available)</span></label>
+        </div>
+        <div className={screen.row}>
+          <select aria-label={`${title} time zone`} onChange={(event) => setDrafts((current) => ({ ...current, [preference.category]: { ...draft, timeZone: event.target.value } }))} value={draft.timeZone}>{!commonTimeZones.includes(draft.timeZone) && <option value={draft.timeZone}>{draft.timeZone}</option>}{commonTimeZones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}</select>
+          <button className={screen.primary} disabled={busy === preference.category} onClick={() => void save(preference)} type="button">{busy === preference.category ? "Saving…" : "Save"}</button>
+        </div>
+      </li>;
+    })}</ul>
+    <p className={screen.sub}>Policy version {settings?.policyVersion?.split("-").at(-1) ?? "2026.1"}</p>
   </section>;
 }

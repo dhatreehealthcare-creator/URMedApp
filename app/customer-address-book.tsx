@@ -5,6 +5,7 @@ import { CheckCircle2, MapPin, Pencil, Plus, Star } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { GeoLocationPicker } from "./geo-location-picker";
 import { loadCheckoutPrefs } from "../lib/checkout-prefs";
+import styles from "./admin-screens.module.css";
 
 export type CustomerCheckoutIdentity = { name: string; email: string; phone: string };
 export type CustomerSavedAddress = {
@@ -113,19 +114,25 @@ export function CustomerAddressBook({
     } finally { setBusy(false); }
   };
 
-  return <div className="customer-address-book wide">
-    <div className="customer-address-heading"><div><MapPin size={18} /><span><strong>Saved delivery address *</strong><small>Select an address for this checkout or save a new map pin.</small></span></div><button className="portal-outline" disabled={busy} onClick={beginAdd} type="button"><Plus size={15} /> Add address</button></div>
-    {error && <div className="auth-message error">{error}</div>}
-    <div className="customer-address-list">{addresses.map((address) => <article className={selectedId === address.id ? "selected" : ""} key={address.id}>
-      <button className="customer-address-select" onClick={() => choose(address)} type="button"><span>{selectedId === address.id ? <CheckCircle2 size={18} /> : <MapPin size={18} />}</span><div><strong>{address.label}{address.isDefault ? " · Default" : ""}</strong><small>{address.address}</small><em>{address.latitude}, {address.longitude}</em></div></button>
-      <div className="customer-address-actions"><button disabled={busy} onClick={() => beginEdit(address)} type="button"><Pencil size={14} /> Edit</button>{!address.isDefault && <button disabled={busy} onClick={() => void makeDefault(address.id)} type="button"><Star size={14} /> Make default</button>}</div>
-    </article>)}</div>
-    {formOpen && <div className="portal-form-grid customer-address-form">
-      <label className="portal-field"><span>Label *</span><input maxLength={60} onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} placeholder="Home, Work, Parent's home" required value={draft.label} /></label>
-      <label className="portal-field wide"><span>Complete delivery address *</span><textarea maxLength={600} onChange={(event) => setDraft((current) => ({ ...current, address: event.target.value }))} required rows={3} value={draft.address} /></label>
-      <GeoLocationPicker label="Delivery map pin" latitude={draft.latitude} longitude={draft.longitude} onChange={(location) => setDraft((current) => ({ ...current, latitude: location.latitude, longitude: location.longitude }))} />
-      <label className="customer-default-toggle wide"><input checked={draft.isDefault} disabled={Boolean(editingId && addresses.find((address) => address.id === editingId)?.isDefault)} onChange={(event) => setDraft((current) => ({ ...current, isDefault: event.target.checked }))} type="checkbox" /> Use as my default delivery address</label>
-      <div className="customer-address-form-actions wide"><button className="portal-outline" disabled={busy || addresses.length === 0} onClick={() => setFormOpen(false)} type="button">Cancel</button><button className="portal-primary" disabled={busy || !draft.label.trim() || draft.address.trim().length < 8 || !draft.latitude || !draft.longitude} onClick={() => void save()} type="button">{busy ? "Saving…" : editingId ? "Update address" : "Save address"}</button></div>
+  return <div className={`${styles.stack} wide`}>
+    <div className={styles.top}>
+      <div><h2>Saved addresses</h2><p>We pre-select your default address at checkout. Pin the exact spot on the map so the rider finds you.</p></div>
+      <button className={styles.primary} disabled={busy} onClick={beginAdd} type="button"><Plus size={15} /> Add address</button>
+    </div>
+    {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert">{error}</div>}
+    <ul className={styles.list}>{addresses.map((address) => <li className={`${styles.card} ${selectedId === address.id ? styles.cardPicked : ""}`} key={address.id}>
+      <button className={styles.pick} onClick={() => choose(address)} type="button"><span className={styles.pickIcon}>{selectedId === address.id ? <CheckCircle2 size={18} /> : <MapPin size={18} />}</span><span className={styles.grow}><strong>{address.label}</strong><small className={styles.sub}>{address.address}</small></span>{address.isDefault ? <span className={`${styles.pill} ${styles.green}`}>Default</span> : null}</button>
+      <div className={styles.actions}><button className={styles.secondary} disabled={busy} onClick={() => beginEdit(address)} type="button"><Pencil size={14} /> Edit</button>{!address.isDefault && <button className={styles.secondary} disabled={busy} onClick={() => void makeDefault(address.id)} type="button"><Star size={14} /> Make default</button>}</div>
+    </li>)}</ul>
+    {formOpen && <div className={styles.card}>
+      <h3>{editingId ? "Edit address" : "New address"}</h3>
+      <div className={styles.formGrid}>
+        <label className={styles.field}><span>Name for this address</span><input maxLength={60} onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} placeholder="Home, Work, Parent's home" required value={draft.label} /></label>
+        <label className={`${styles.field} ${styles.wide}`}><span>Full address</span><textarea maxLength={600} onChange={(event) => setDraft((current) => ({ ...current, address: event.target.value }))} placeholder="House number, street, area, PIN code" required rows={3} value={draft.address} /></label>
+        <GeoLocationPicker label="Pin your door on the map" latitude={draft.latitude} longitude={draft.longitude} onChange={(location) => setDraft((current) => ({ ...current, latitude: location.latitude, longitude: location.longitude }))} />
+        <label className={`${styles.wide} ${styles.row}`}><input checked={draft.isDefault} disabled={Boolean(editingId && addresses.find((address) => address.id === editingId)?.isDefault)} onChange={(event) => setDraft((current) => ({ ...current, isDefault: event.target.checked }))} type="checkbox" /><span>Use as my default delivery address</span></label>
+        <div className={`${styles.actions} ${styles.wide}`}><button className={styles.secondary} disabled={busy || addresses.length === 0} onClick={() => setFormOpen(false)} type="button">Cancel</button><button className={styles.primary} disabled={busy || !draft.label.trim() || draft.address.trim().length < 8 || !draft.latitude || !draft.longitude} onClick={() => void save()} type="button">{busy ? "Saving…" : editingId ? "Update address" : "Save address"}</button></div>
+      </div>
     </div>}
   </div>;
 }

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   BellRing,
-  CheckCircle2,
   History,
   LayoutDashboard,
   LockKeyhole,
@@ -52,6 +51,7 @@ import { AdminRazorpaySettlementCenter } from "./admin-razorpay-settlement-cente
 import { authenticatedFetch } from "./marketplace-client";
 import { AdminMedicineApprovals } from "./admin-medicine-approvals";
 import { AdminDataArchive } from "./admin-data-archive";
+import screens from "./admin-screens.module.css";
 import { CustomerOrderHistory } from "./customer-order-history";
 import { VendorBranchManager } from "./vendor-branch-manager";
 import { StockReminderPopup, VendorStockAlerts, type StockAlertTab } from "./vendor-stock-alerts";
@@ -76,15 +76,30 @@ function CustomerPortal({ section, guestMode = false, onProfileChange }: { secti
     if (guestMode) {
       return <div className="portal-stack cs-guest"><AuthPanel onProfileChange={onProfileChange} role="customer" /></div>;
     }
-    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">YOUR ACCOUNT</span><h2>Account details</h2><p>Your orders, purchase history, saved addresses, and reminders are all kept private to this account.</p></div><ShieldCheck size={22} /></div><div className="portal-note"><CheckCircle2 size={18} /><span><strong>You&apos;re signed in</strong><small>Everything you order or save here is linked only to your account.</small></span></div></section><NotificationPreferences /><DeleteMyAccount /></div>;
+    return <div className={screens.stack}>
+      <section className={screens.screen}><div className={screens.top}><div><h2>Your account</h2><p>Your orders, addresses and reminders are private to this account.</p></div><span className={`${screens.pill} ${screens.green}`}>Signed in</span></div></section>
+      <NotificationPreferences />
+      <details className={screens.fold}><summary>Change password</summary><div className={screens.foldBody}><p className={screens.sub}>We send a secure link to your email. It is the same link as &ldquo;Forgot password&rdquo; at login.</p><div className={screens.actions}><a className={screens.primary} href="/customer/forgot-password">Send me a link</a></div></div></details>
+      <details className={screens.fold}><summary>Delete my account</summary><div className={screens.foldBody}><DeleteMyAccount /></div></details>
+    </div>;
   }
   if (section === "addresses") {
-    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading"><div><span className="portal-kicker">MY ADDRESSES</span><h2>Saved delivery addresses</h2><p>Manage the addresses used for home delivery. Your default address is pre-selected at checkout.</p></div><MapPin size={22} /></div><CustomerAddressBook onIdentity={() => {}} onSelect={() => {}} /></section></div>;
+    return <section className={screens.screen}><CustomerAddressBook onIdentity={() => {}} onSelect={() => {}} /></section>;
   }
   if (section === "changePassword") {
-    return <div className="portal-stack"><section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">ACCOUNT SECURITY</span><h2>Change password</h2><p>Medby changes your password through a secure email link, the same one used for &quot;Forgot password&quot; at login.</p></div><LockKeyhole size={21} /></div><a className="portal-primary wide" href="/customer/forgot-password">Send password reset link</a></section></div>;
+    return <section className={screens.screen}><div><h2>Change password</h2><p className={screens.sub}>We send a secure link to your email. It is the same link as &ldquo;Forgot password&rdquo; at login.</p></div><div className={screens.actions}><a className={screens.primary} href="/customer/forgot-password">Send me a link</a></div></section>;
   }
-  return <div className="portal-stack"><RefillCenter /><CustomerSafetyCenter /></div>;
+  return <CustomerReminders />;
+}
+
+function CustomerReminders() {
+  const [tab, setTab] = useState<"refill" | "pills" | "messages">("refill");
+  return <div className={screens.stack}>
+    <section className={screens.screen}><h2>Reminders</h2><div className={screens.tabs} role="group" aria-label="Reminders">{([["refill", "Refill"], ["pills", "Daily pills"], ["messages", "Messages"]] as const).map(([key, label]) => <button aria-pressed={tab === key} className={screens.tab} key={key} onClick={() => setTab(key)} type="button">{label}</button>)}</div></section>
+    {tab === "refill" && <RefillCenter />}
+    {tab === "pills" && <CustomerSafetyCenter part="pills" />}
+    {tab === "messages" && <CustomerSafetyCenter part="messages" />}
+  </div>;
 }
 
 function CustomerSignInRequired({ onSignIn }: { onSignIn: () => void }) {
