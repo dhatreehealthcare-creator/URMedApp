@@ -57,3 +57,13 @@ test("the server never trusts the browser about this, and a blank phone cannot c
   assert.match(read("../scripts/prepare-free-staging-config.mjs"), /PHONE_OPTIONAL_FOR_TESTING: "1"/);
   assert.match(read("../app/api/runtime/route.ts"), /phoneRequiredForVendors: phoneRequiredForVendors\(env\)/);
 });
+
+test("every setting the app reads at runtime is actually passed through by the Worker", () => {
+  // The Worker copies a fixed list of settings. A setting missing from that list never reaches the app,
+  // even when the deployment config has it. That is how a staging switch once did nothing.
+  const types = read("../lib/runtime-env.ts");
+  const worker = read("../worker/index.ts");
+  const keys = [...types.match(/export type UrmedRuntimeEnv = \{([\s\S]*?)\n\};/)[1].matchAll(/^\s+([A-Z][A-Z0-9_]+)\?:/gm)].map((match) => match[1]);
+  assert.ok(keys.length >= 15, "the runtime settings were found");
+  for (const key of keys) assert.match(worker, new RegExp(`${key}: env\\.${key}`), `${key} is not copied into the runtime by worker/index.ts`);
+});
