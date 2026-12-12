@@ -255,7 +255,7 @@ test("inventory reconciliation API and UI enforce permissions and tenant scoping
   assert.match(route, /inventory\.vendor_id = \?/);
   assert.match(service, /WHERE inventory\.id = \? AND inventory\.vendor_id = \?/);
   assert.match(service, /quantity \+ \? >= reserved_quantity/);
-  assert.match(ui, /Existing quantities are never silently replaced/);
+  assert.match(ui, /Differences are recorded with your name/);
   assert.match(permissions, /inventory_manager: \["inventory\.read", "inventory\.write"/);
   assert.doesNotMatch(permissions, /counter_staff: \[[^\]]*"inventory\.write"/);
 });

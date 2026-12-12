@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardList, Eye, FileText, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, FileText, RefreshCw, Search } from "lucide-react";
 import {
   purchaseWorkflowStageLabel,
   resolvePurchaseWorkflowStage,
@@ -10,6 +10,7 @@ import {
 } from "../lib/purchase-status";
 import { authenticatedFetch } from "./marketplace-client";
 import { indiaDateTime } from "../lib/india-time";
+import styles from "./admin-screens.module.css";
 
 type PurchaseSummary = {
   id: number;
@@ -136,7 +137,7 @@ export function PurchaseLifecycleCenter({
 }) {
   const [purchases, setPurchases] = useState<PurchaseSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("todo");
   const [docTypeFilter, setDocTypeFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<number | null>(initialSelectedId);
   const [detail, setDetail] = useState<PurchaseDetail | null>(null);
@@ -157,7 +158,6 @@ export function PurchaseLifecycleCenter({
     const params = new URLSearchParams();
     if (branchId) params.set("branchId", String(branchId));
     if (searchQuery.trim()) params.set("q", searchQuery.trim());
-    if (statusFilter !== "all") params.set("status", statusFilter);
     if (docTypeFilter !== "all") params.set("documentType", docTypeFilter);
     const qs = params.toString() ? `?${params.toString()}` : "";
     const response = await authenticatedFetch(`/api/purchases${qs}`, { cache: "no-store" });
@@ -168,7 +168,7 @@ export function PurchaseLifecycleCenter({
       if (!next) setDetail(null);
       return next;
     });
-  }, [branchId, docTypeFilter, searchQuery, statusFilter]);
+  }, [branchId, docTypeFilter, searchQuery]);
 
   const loadDetail = useCallback(async (purchaseId: number) => {
     const response = await authenticatedFetch(`/api/purchases/${purchaseId}`, { cache: "no-store" });
@@ -204,10 +204,10 @@ export function PurchaseLifecycleCenter({
       const data = await responsePayload<{ purchase: PurchaseDetail }>(response);
       setDetail(data.purchase);
       const msgs: Record<"submit" | "approve" | "reject" | "cancel", string> = {
-        submit: "Purchase order submitted for approval. Physical stock remains unchanged until goods receipt.",
-        approve: "Purchase order approved. Ready for full or partial goods receipt.",
-        reject: "Purchase order rejected without changing stock.",
-        cancel: "Purchase order cancelled without changing stock or accounts.",
+        submit: "Sent for approval. Stock does not change until the goods are received.",
+        approve: "Approved. You can receive the goods now, in full or in part.",
+        reject: "Purchase rejected. Stock was not changed.",
+        cancel: "Purchase cancelled. Stock and accounts were not changed.",
       };
       setMessage(msgs[action]);
       await loadList(detail.id);
@@ -253,7 +253,7 @@ export function PurchaseLifecycleCenter({
       const data = await responsePayload<{ purchase: PurchaseDetail }>(response);
       setDetail(data.purchase);
       setReceiveKeySeed(crypto.randomUUID());
-      setMessage(data.purchase.status === "received" ? "Goods receipt completed. The purchase is fully received and posted to branch stock." : "Partial goods receipt saved. Remaining quantities stay open.");
+      setMessage(data.purchase.status === "received" ? "All goods received and added to stock." : "Saved. The rest can be received later.");
       await loadList(detail.id);
       await loadDetail(detail.id);
       onChanged?.();
@@ -282,369 +282,160 @@ export function PurchaseLifecycleCenter({
     ? (detail.workflowStage ?? resolvePurchaseWorkflowStage(detail.status, detail.intakeStage))
     : "draft";
 
+  const stageOf = (purchase: PurchaseSummary) => purchase.workflowStage ?? resolvePurchaseWorkflowStage(purchase.status, purchase.intakeStage);
+  const toReceiveStages: PurchaseWorkflowStage[] = ["review_required", "draft", "submitted", "approved", "partially_received"];
+  const shownPurchases = purchases.filter((purchase) => {
+    const stage = stageOf(purchase);
+    if (statusFilter === "todo") return toReceiveStages.includes(stage);
+    if (statusFilter === "received") return stage === "received";
+    return true;
+  });
+  const toneClass = (tone: string) => tone === "green" ? styles.green : tone === "blue" ? styles.blue : tone === "red" ? styles.red : styles.amber;
+  const todoCount = purchases.filter((purchase) => toReceiveStages.includes(stageOf(purchase))).length;
+
   return (
-    <section className="portal-panel">
-      <div className="portal-panel-heading">
-        <div>
-          <span className="portal-kicker">PURCHASE HISTORY, LIFECYCLE &amp; GOODS RECEIPT</span>
-          <h2>Purchase orders, document audit &amp; branch receiving</h2>
-          <p>Filter purchase history, inspect attached invoices/OCR corrections, enforce lifecycle transitions, and record verified full or partial goods receipts into Group 2 inventory.</p>
+    <div className={styles.stack}>
+      <section className={styles.screen}>
+        <div className={styles.top}>
+          <div><h2>Purchases</h2><p>Bills from your suppliers. Check the goods when they arrive and add them to stock.</p></div>
+          <button className={styles.secondary} onClick={() => void loadList(selectedId ?? undefined)} type="button"><RefreshCw size={15} /> Refresh</button>
         </div>
-        <button className="portal-outline" onClick={() => void loadList(selectedId ?? undefined)} type="button">
-          <RefreshCw size={15} /> Refresh
-        </button>
-      </div>
+        {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}
+        {message && <div className={`${styles.notice} ${styles.noticeOk}`} role="status"><CheckCircle2 size={18} /><span>{message}</span></div>}
+        <div className={styles.tabs} role="group" aria-label="Show purchases">
+          {([["todo", `To receive ${todoCount}`], ["received", "Received"], ["all", "All"]] as const).map(([key, label]) => <button aria-pressed={statusFilter === key} className={styles.tab} key={key} onClick={() => setStatusFilter(key)} type="button">{label}</button>)}
+        </div>
+        <div className={styles.formGrid}>
+          <label className={styles.field}><span>Search</span><div className={styles.row}><Search size={15} /><input aria-label="Filter purchases by supplier, PO or invoice number" onChange={(e) => setSearchQuery(e.target.value)} placeholder="Supplier, order or invoice number" value={searchQuery} /></div></label>
+          <label className={styles.field}><span>Type</span><select aria-label="Filter purchases by document type" onChange={(e) => setDocTypeFilter(e.target.value)} value={docTypeFilter}><option value="all">All</option><option value="supplier_invoice">Supplier invoices</option><option value="purchase_order">Purchase orders</option></select></label>
+        </div>
+        <ul className={styles.list}>
+          {shownPurchases.map((purchase) => {
+            const stage = stageOf(purchase);
+            const ordered = Number(purchase.orderedUnitCount || 0);
+            const received = Number(purchase.receivedUnitCount || 0);
+            const outstanding = Math.max(0, ordered - received);
+            const open = purchase.id === selectedId;
+            return (
+              <li className={styles.card} key={purchase.id}>
+                <div className={styles.cardHead}>
+                  <div className={styles.grow}><strong>{purchase.supplierName}</strong><span className={styles.sub}>{purchase.invoiceNumber} · {purchase.lineCount ?? 0} item{(purchase.lineCount ?? 0) === 1 ? "" : "s"} · {money(purchase.totalPaise)} · {purchase.invoiceDate}</span><span className={styles.sub}>{purchase.purchaseNumber} · {purchase.branchName ?? "Main branch"} · {received} of {ordered} units received{outstanding > 0 ? `, ${outstanding} to come` : ""}</span></div>
+                  <span className={`${styles.pill} ${toneClass(stageTone(stage))}`}>{purchaseWorkflowStageLabel(stage)}</span>
+                </div>
+                <div className={styles.actions}><button aria-pressed={open} className={open ? styles.primary : styles.secondary} onClick={() => setSelectedId(purchase.id)} type="button">{open ? "Showing below" : ["approved", "partially_received"].includes(stage) ? "Receive goods" : "Open"}</button></div>
+              </li>
+            );
+          })}
+          {!shownPurchases.length && <li className={styles.empty}><strong>No purchases here</strong>Try another tab or search.</li>}
+        </ul>
+      </section>
 
-      {error && <div className="recovery-error" role="alert"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span></div>}
-      {message && <div className="portal-success" role="status"><CheckCircle2 size={18} /><span>{message}</span></div>}
-
-      <div className="purchase-status-pills">
-        <button className={statusFilter === "all" ? "active" : ""} onClick={() => setStatusFilter("all")} type="button">All</button>
-        <button className={statusFilter === "draft" ? "active" : ""} onClick={() => setStatusFilter("draft")} type="button">Draft</button>
-        <button className={statusFilter === "received" ? "active" : ""} onClick={() => setStatusFilter("received")} type="button">Received</button>
-      </div>
-      <div className="ledger-filters-bar">
-        <label className="portal-field">
-          <span>Search supplier, PO # or invoice #</span>
-          <div className="inline-search-box">
-            <Search size={14} />
-            <input
-              aria-label="Filter purchases by supplier, PO or invoice number"
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="PO-..., INV-..., Stockist"
-              value={searchQuery}
-            />
+      {detail && (
+        <section aria-label="Purchase details" className={styles.screen}>
+          <div className={styles.top}>
+            <div><h2>{detail.supplierName}</h2><p>{detail.documentType === "purchase_order" ? "Purchase order" : "Supplier invoice"} {detail.purchaseNumber} · invoice {detail.invoiceNumber} ({detail.invoiceDate}){detail.poReferenceNumber ? ` · order ref ${detail.poReferenceNumber}` : ""}{detail.branchName ? ` · ${detail.branchName}` : ""}{detail.supplierGstin ? ` · GST ${detail.supplierGstin}` : ""}</p></div>
+            <span className={`${styles.pill} ${toneClass(stageTone(detailStage))}`}>{purchaseWorkflowStageLabel(detailStage)}</span>
           </div>
-        </label>
-        <label className="portal-field">
-          <span>Workflow status</span>
-          <select aria-label="Filter purchases by workflow status" onChange={(e) => setStatusFilter(e.target.value)} value={statusFilter}>
-            <option value="all">All lifecycle stages</option>
-            <option value="review_required">Review required</option>
-            <option value="draft">Draft</option>
-            <option value="submitted">Submitted</option>
-            <option value="approved">Approved</option>
-            <option value="partially_received">Partially received</option>
-            <option value="received">Fully received</option>
-            <option value="rejected">Rejected</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </label>
-        <label className="portal-field">
-          <span>Document type</span>
-          <select aria-label="Filter purchases by document type" onChange={(e) => setDocTypeFilter(e.target.value)} value={docTypeFilter}>
-            <option value="all">All document types</option>
-            <option value="supplier_invoice">Supplier Invoices</option>
-            <option value="purchase_order">Purchase Orders</option>
-          </select>
-        </label>
-      </div>
+          <div className={styles.row}>
+            {detail.createdAt && <span className={styles.sub}>Added {indiaDateTime(detail.createdAt)}</span>}
+            {detail.submittedAt && <span className={styles.sub}>Sent for approval {indiaDateTime(detail.submittedAt)}</span>}
+            {detail.approvedAt && <span className={styles.sub}>Approved {indiaDateTime(detail.approvedAt)}</span>}
+            {detail.postedAt && <span className={styles.sub}>Completed {indiaDateTime(detail.postedAt)}</span>}
+            {detail.rejectedAt && <span className={styles.sub}>Rejected {indiaDateTime(detail.rejectedAt)}</span>}
+            {detail.cancelledAt && !detail.rejectedAt && <span className={styles.sub}>Cancelled {indiaDateTime(detail.cancelledAt)}</span>}
+          </div>
 
-      <div className="portal-split">
-        <div className="portal-table-wrap">
-          <table className="portal-table">
-            <thead>
-              <tr>
-                <th>PO No</th>
-                <th>Supplier</th>
-                <th>Invoice No</th>
-                <th>Date</th>
-                <th>Amount</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {purchases.map((purchase) => {
-                const stage = purchase.workflowStage ?? resolvePurchaseWorkflowStage(purchase.status, purchase.intakeStage);
-                const ordered = Number(purchase.orderedUnitCount || 0);
-                const received = Number(purchase.receivedUnitCount || 0);
-                const outstanding = Math.max(0, ordered - received);
-                return (
-                  <tr key={purchase.id}>
-                    <td>
-                      <button aria-pressed={purchase.id === selectedId} className="purchase-select-button" onClick={() => setSelectedId(purchase.id)} type="button">
-                        <strong>{purchase.purchaseNumber}</strong>
-                        <small>{purchase.branchName ?? "Main Branch"} · {purchase.lineCount ?? 0} item(s)</small>
-                      </button>
-                    </td>
-                    <td>{purchase.supplierName}</td>
-                    <td>{purchase.invoiceNumber}</td>
-                    <td>{purchase.invoiceDate}</td>
-                    <td>
-                      <strong>{money(purchase.totalPaise)}</strong>
-                      <small>{received}/{ordered} received{outstanding > 0 ? `, ${outstanding} pending` : ""}</small>
-                    </td>
-                    <td>
-                      <span className={`portal-status ${stageTone(stage)}`}>{purchaseWorkflowStageLabel(stage)}</span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {!purchases.length && <p className="procurement-empty">No purchase records match the current filters.</p>}
-        </div>
-
-        {detail && (
-          <div className="portal-stack purchase-detail-card">
-            <div className="detail-card-top">
-              <div>
-                <span className="portal-kicker">{detail.purchaseNumber} · {detail.documentType === "purchase_order" ? "PURCHASE ORDER" : "SUPPLIER INVOICE"}</span>
-                <h3>{detail.supplierName}</h3>
-                <p>
-                  Invoice {detail.invoiceNumber} ({detail.invoiceDate})
-                  {detail.poReferenceNumber ? ` · PO Ref ${detail.poReferenceNumber}` : ""}
-                  {detail.branchName ? ` · Branch: ${detail.branchName}` : ""}
-                  {detail.supplierGstin ? ` · GSTIN ${detail.supplierGstin}` : ""}
-                </p>
+          {detail.status === "draft" && detailStage !== "rejected" && (
+            <div className={styles.stack}>
+              <div className={styles.actions}>
+                {detailStage !== "submitted" && <button className={styles.secondary} disabled={Boolean(busy)} onClick={() => void runAction("submit")} type="button">{busy === "submit" ? "Sending…" : "Send for approval"}</button>}
+                <button className={styles.primary} disabled={Boolean(busy)} onClick={() => void runAction("approve")} type="button">{busy === "approve" ? "Approving…" : "Approve purchase"}</button>
               </div>
-              <span className={`portal-status ${stageTone(detailStage)}`}>{purchaseWorkflowStageLabel(detailStage)}</span>
+              <form className={styles.formGrid} onSubmit={(event) => { event.preventDefault(); const fd = new FormData(event.currentTarget); void runAction(String(fd.get("actionType") ?? "cancel") as "reject" | "cancel", String(fd.get("reason") ?? "")); }}>
+                <label className={`${styles.field} ${styles.wide}`}><span>Not right? Say why (at least 5 characters)</span><input minLength={5} name="reason" required /></label>
+                <label className={styles.field}><span>What to do</span><select aria-label="Rejection or cancellation action" defaultValue="reject" name="actionType"><option value="reject">Reject this purchase</option><option value="cancel">Cancel this draft</option></select></label>
+                <div className={styles.actions}><button className={styles.danger} disabled={Boolean(busy)} type="submit">Confirm</button></div>
+              </form>
             </div>
+          )}
 
-            <div className="timeline-chips">
-              {detail.createdAt && <small>Created: {indiaDateTime(detail.createdAt)}</small>}
-              {detail.ocrProcessedAt && <small>OCR: {indiaDateTime(detail.ocrProcessedAt)}</small>}
-              {detail.submittedAt && <small>Submitted: {indiaDateTime(detail.submittedAt)}</small>}
-              {detail.approvedAt && <small>Approved: {indiaDateTime(detail.approvedAt)}</small>}
-              {detail.postedAt && <small>Completed: {indiaDateTime(detail.postedAt)}</small>}
-              {detail.rejectedAt && <small>Rejected: {indiaDateTime(detail.rejectedAt)}</small>}
-              {detail.cancelledAt && !detail.rejectedAt && <small>Cancelled: {indiaDateTime(detail.cancelledAt)}</small>}
-            </div>
+          {detail.status === "approved" && (
+            <form className={styles.formGrid} onSubmit={(event) => { event.preventDefault(); void runAction("cancel", String(new FormData(event.currentTarget).get("reason") ?? "")); }}>
+              <label className={`${styles.field} ${styles.wide}`}><span>Cancel before the goods arrive? Say why</span><input minLength={5} name="reason" required /></label>
+              <div className={styles.actions}><button className={styles.danger} disabled={Boolean(busy)} type="submit">Cancel purchase</button></div>
+            </form>
+          )}
 
-            {detail.status === "draft" && detailStage !== "rejected" && (
-              <div className="portal-stack">
-                <div className="procurement-form-actions">
-                  {detailStage !== "submitted" && (
-                    <button className="portal-secondary" disabled={Boolean(busy)} onClick={() => void runAction("submit")} type="button">
-                      {busy === "submit" ? "Submitting…" : "Submit for approval"}
-                    </button>
-                  )}
-                  <button className="portal-primary" disabled={Boolean(busy)} onClick={() => void runAction("approve")} type="button">
-                    {busy === "approve" ? "Approving…" : "Approve purchase order"}
-                  </button>
-                </div>
-                <form
-                  className="procurement-form-actions"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const fd = new FormData(event.currentTarget);
-                    const reason = String(fd.get("reason") ?? "");
-                    const actionType = String(fd.get("actionType") ?? "cancel") as "reject" | "cancel";
-                    void runAction(actionType, reason);
-                  }}
-                >
-                  <input minLength={5} name="reason" placeholder="Rejection / cancellation reason (min 5 chars)" required />
-                  <select aria-label="Rejection or cancellation action" defaultValue="reject" name="actionType">
-                    <option value="reject">Reject purchase</option>
-                    <option value="cancel">Cancel draft</option>
-                  </select>
-                  <button className="portal-outline" disabled={Boolean(busy)} type="submit">Confirm</button>
-                </form>
+          {(detail.status === "approved" || detail.status === "partially_received") && (
+            <form className={styles.stack} onSubmit={receive}>
+              <div><h3>Receive goods</h3><p className={styles.sub}>Check each line against the box. Enter what actually arrived. You can change the batch and expiry until the first receipt.</p></div>
+              <div className={styles.formGrid}>
+                <label className={styles.field}><span>Date received</span><input defaultValue={new Date().toISOString().slice(0, 10)} max={new Date().toISOString().slice(0, 10)} name="receivedOn" required type="date" /></label>
+                <label className={styles.field}><span>Note (optional)</span><input name="notes" placeholder="Vehicle, number of boxes" /></label>
               </div>
-            )}
+              <ul className={styles.list}>
+                {detail.items.map((item) => {
+                  const remaining = Math.max(0, item.quantity - item.receivedQuantity);
+                  const remainingFree = Math.max(0, item.freeQuantity - item.receivedFreeQuantity);
+                  const batchLocked = item.receivedQuantity > 0 || item.receivedFreeQuantity > 0 || Boolean(item.inventoryId);
+                  const inputRow = receiptInputs[item.id] ?? { quantity: String(remaining), freeQuantity: String(remainingFree), batchNumber: item.batchNumber, expiryDate: item.expiryDate };
+                  return (
+                    <li className={styles.card} key={item.id}>
+                      <div><strong>{item.productName}</strong><span className={styles.sub}>{[item.composition, item.dosageFormName].filter(Boolean).join(" · ") || item.dosage || ""}</span><span className={styles.sub}>Cost {money(item.purchasePricePaise)} · MRP {money(item.mrpPaise)} · GST {item.gstPercent}%</span><span className={styles.sub}>Ordered {item.quantity} · received {item.receivedQuantity}{item.freeQuantity > 0 ? ` · free ${item.receivedFreeQuantity} of ${item.freeQuantity}` : ""} · {remaining} to come</span></div>
+                      <div className={styles.formGrid}>
+                        <label className={styles.field}><span>Batch</span><input aria-label={`${item.productName} batch number`} disabled={batchLocked} onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, batchNumber: e.target.value.toUpperCase() } }))} required value={inputRow.batchNumber} /></label>
+                        <label className={styles.field}><span>Expiry</span><input aria-label={`${item.productName} expiry date`} disabled={batchLocked} onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, expiryDate: e.target.value } }))} required type="date" value={inputRow.expiryDate} /></label>
+                        <label className={styles.field}><span>Arrived now</span><input aria-label={`${item.productName} receive quantity`} max={remaining} min="0" onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, quantity: e.target.value } }))} type="number" value={inputRow.quantity} /></label>
+                        <label className={styles.field}><span>Free units now</span><input aria-label={`${item.productName} receive free quantity`} max={remainingFree} min="0" onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, freeQuantity: e.target.value } }))} type="number" value={inputRow.freeQuantity} /></label>
+                      </div>
+                      {batchLocked && <span className={styles.sub}>Batch and expiry are locked after the first receipt.</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className={styles.actions}><button className={styles.primary} disabled={Boolean(busy)} type="submit">{busy === "receive" ? "Adding to stock…" : "Add to stock"}</button></div>
+            </form>
+          )}
 
-            {detail.status === "approved" && (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const reason = String(new FormData(event.currentTarget).get("reason") ?? "");
-                  void runAction("cancel", reason);
-                }}
-              >
-                <div className="procurement-form-actions">
-                  <input minLength={5} name="reason" placeholder="Cancellation reason before goods receipt" required />
-                  <button className="portal-outline" disabled={Boolean(busy)} type="submit">Cancel before receipt</button>
-                </div>
-              </form>
-            )}
+          {detail.status === "cancelled" && <div className={`${styles.notice} ${styles.noticeInfo}`}>{detailStage === "rejected" ? "Rejected" : "Cancelled"}: {detail.rejectionReason || detail.cancellationReason}</div>}
 
-            {(detail.status === "approved" || detail.status === "partially_received") && (
-              <form className="portal-stack grn-receive-box" onSubmit={receive}>
-                <div>
-                  <span className="portal-kicker">GOODS RECEIPT (GROUP 2 STOCK ENGINE)</span>
-                  <p>Enter physically received units. Unreceived lines allow batch and expiry updates before stock posting.</p>
-                </div>
-                <div className="portal-form-grid">
-                  <label className="portal-field">
-                    <span>Receipt date *</span>
-                    <input defaultValue={new Date().toISOString().slice(0, 10)} max={new Date().toISOString().slice(0, 10)} name="receivedOn" required type="date" />
-                  </label>
-                  <label className="portal-field">
-                    <span>Receipt / GRN notes</span>
-                    <input name="notes" placeholder="Vehicle, box count, or verification note" />
-                  </label>
-                </div>
-                <div className="portal-table-wrap">
-                  <table className="portal-table">
-                    <thead>
-                      <tr>
-                        <th>Medicine &amp; Pricing</th>
-                        <th>Batch &amp; Expiry</th>
-                        <th>Ordered / Received</th>
-                        <th>Receive now</th>
-                        <th>Free now</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.items.map((item) => {
-                        const remaining = Math.max(0, item.quantity - item.receivedQuantity);
-                        const remainingFree = Math.max(0, item.freeQuantity - item.receivedFreeQuantity);
-                        const batchLocked = item.receivedQuantity > 0 || item.receivedFreeQuantity > 0 || Boolean(item.inventoryId);
-                        const inputRow = receiptInputs[item.id] ?? {
-                          quantity: String(remaining),
-                          freeQuantity: String(remainingFree),
-                          batchNumber: item.batchNumber,
-                          expiryDate: item.expiryDate,
-                        };
-                        return (
-                          <tr key={item.id}>
-                            <td>
-                              <strong>{item.productName}</strong>
-                              <small>{[item.composition, item.dosageFormName].filter(Boolean).join(" · ") || item.dosage || ""}</small>
-                              <small>PTR {money(item.purchasePricePaise)} · MRP {money(item.mrpPaise)} · GST {item.gstPercent}%</small>
-                            </td>
-                            <td>
-                              <div className="cell-stack">
-                                <input
-                                  aria-label={`${item.productName} batch number`}
-                                  disabled={batchLocked}
-                                  onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, batchNumber: e.target.value.toUpperCase() } }))}
-                                  required
-                                  value={inputRow.batchNumber}
-                                />
-                                <input
-                                  aria-label={`${item.productName} expiry date`}
-                                  disabled={batchLocked}
-                                  onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, expiryDate: e.target.value } }))}
-                                  required
-                                  type="date"
-                                  value={inputRow.expiryDate}
-                                />
-                                {batchLocked && <small>Batch locked after receipt</small>}
-                              </div>
-                            </td>
-                            <td>
-                              <strong>{item.receivedQuantity} / {item.quantity} paid</strong>
-                              <small>{item.receivedFreeQuantity} / {item.freeQuantity} free · {remaining} remaining</small>
-                            </td>
-                            <td>
-                              <input
-                                aria-label={`${item.productName} receive quantity`}
-                                max={remaining}
-                                min="0"
-                                onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, quantity: e.target.value } }))}
-                                type="number"
-                                value={inputRow.quantity}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                aria-label={`${item.productName} receive free quantity`}
-                                max={remainingFree}
-                                min="0"
-                                onChange={(e) => setReceiptInputs((curr) => ({ ...curr, [item.id]: { ...inputRow, freeQuantity: e.target.value } }))}
-                                type="number"
-                                value={inputRow.freeQuantity}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <button className="portal-primary" disabled={Boolean(busy)} type="submit">
-                  {busy === "receive" ? "Posting receipt…" : "Confirm & post goods receipt"}
-                </button>
-              </form>
-            )}
+          {detail.receipts.length > 0 && (
+            <div className={styles.stack}>
+              <h3>Goods received ({detail.receipts.length})</h3>
+              <ul className={styles.list}>{detail.receipts.map((receipt) => <li className={styles.todo} key={receipt.id}><div className={styles.grow}><strong>{receipt.receiptNumber}</strong><span className={styles.sub}>{receipt.receivedOn} · {receipt.receivedBy}{receipt.notes ? ` · ${receipt.notes}` : ""}</span></div><span className={`${styles.pill} ${styles.green}`}>{receipt.unitCount} units</span></li>)}</ul>
+            </div>
+          )}
 
-            {detail.documents && detail.documents.length > 0 && (
-              <div className="portal-stack">
-                <span className="portal-kicker">ATTACHED DOCUMENTS &amp; OCR TRACE</span>
-                <div className="doc-link-strip">
-                  {detail.documents.map((doc) => (
-                    <button className="portal-outline" key={doc.id} onClick={() => void openDocument(doc)} type="button">
-                      <Eye size={14} /> View {doc.originalFilename}
-                    </button>
-                  ))}
-                </div>
-                {docPreview && (
-                  <div className="rx-inline-viewer">
-                    <div className="rx-preview-head">
-                      <strong>{docPreview.title}</strong>
-                      <button className="portal-outline" onClick={() => setDocPreview(null)} type="button">Close preview</button>
-                    </div>
-                    {docPreview.mimeType === "application/pdf" ? (
-                      <iframe className="rx-pdf-frame" src={docPreview.url} title={docPreview.title} />
-                    ) : (
-                      <img alt={docPreview.title} className="rx-image-frame" src={docPreview.url} />
+          {((detail.documents && detail.documents.length > 0) || (detail.stockMovements && detail.stockMovements.length > 0) || detail.ocrExtractedJson || (detail.ocrCorrections && Object.keys(detail.ocrCorrections).length > 0)) && (
+            <details className={styles.fold}>
+              <summary>Attached files and stock changes</summary>
+              <div className={styles.foldBody}>
+                {detail.documents && detail.documents.length > 0 && (
+                  <div className={styles.stack}>
+                    <div className={styles.actions}>{detail.documents.map((doc) => <button className={styles.secondary} key={doc.id} onClick={() => void openDocument(doc)} type="button"><Eye size={14} /> {doc.originalFilename}</button>)}</div>
+                    {docPreview && (
+                      <div className="rx-inline-viewer">
+                        <div className="rx-preview-head"><strong>{docPreview.title}</strong><button className={styles.secondary} onClick={() => setDocPreview(null)} type="button">Close preview</button></div>
+                        {docPreview.mimeType === "application/pdf" ? <iframe className="rx-pdf-frame" src={docPreview.url} title={docPreview.title} /> : <img alt={docPreview.title} className="rx-image-frame" src={docPreview.url} />}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
-            )}
-
-            {(detail.ocrExtractedJson || (detail.ocrCorrections && Object.keys(detail.ocrCorrections).length > 0)) && (
-              <details className="ocr-trace-details">
-                <summary><FileText size={14} /> View OCR extraction &amp; manual verification audit</summary>
-                {detail.ocrCorrections?.verifiedAt && (
-                  <p className="ocr-audit-note">
-                    Verified: {indiaDateTime(detail.ocrCorrections.verifiedAt)} · Confirmed matches:{" "}
-                    {detail.ocrCorrections.confirmedMatches ?? 0} / {detail.ocrCorrections.reviewedLineCount ?? detail.items.length}
-                    {detail.ocrCorrections.correctedHeaderFields?.length
-                      ? ` · Manual header edits: ${detail.ocrCorrections.correctedHeaderFields.join(", ")}`
-                      : ""}
-                  </p>
+                {detail.stockMovements && detail.stockMovements.length > 0 && (
+                  <ul className={styles.list}>{detail.stockMovements.map((mv) => <li className={styles.todo} key={mv.id}><div className={styles.grow}><strong>{mv.medicineName} · {mv.batchNumber}</strong><span className={styles.sub}>{mv.branchName} · on the shelf {mv.physicalBefore} → {mv.physicalAfter}</span></div><span className={`${styles.pill} ${styles.green}`}>+{mv.quantityDelta}</span></li>)}</ul>
                 )}
-                {detail.ocrExtractedJson && <pre className="ocr-raw-pre">{detail.ocrExtractedJson}</pre>}
-              </details>
-            )}
-
-            {detail.receipts.length > 0 && (
-              <div>
-                <span className="portal-kicker">GOODS RECEIPTS ({detail.receipts.length})</span>
-                <div className="ledger-list live-ledger-list">
-                  {detail.receipts.map((receipt) => (
-                    <article key={receipt.id}>
-                      <span>{receipt.receivedOn}</span>
-                      <div>
-                        <strong>{receipt.receiptNumber}</strong>
-                        <small>{receipt.receivedBy}{receipt.notes ? ` · ${receipt.notes}` : ""}</small>
-                      </div>
-                      <em>{receipt.unitCount} units</em>
-                    </article>
-                  ))}
-                </div>
+                {(detail.ocrExtractedJson || (detail.ocrCorrections && Object.keys(detail.ocrCorrections).length > 0)) && (
+                  <details className="ocr-trace-details">
+                    <summary><FileText size={14} /> What the scanner read, and what was corrected</summary>
+                    {detail.ocrCorrections?.verifiedAt && <p className="ocr-audit-note">Checked {indiaDateTime(detail.ocrCorrections.verifiedAt)} · {detail.ocrCorrections.confirmedMatches ?? 0} of {detail.ocrCorrections.reviewedLineCount ?? detail.items.length} lines confirmed{detail.ocrCorrections.correctedHeaderFields?.length ? ` · edited by hand: ${detail.ocrCorrections.correctedHeaderFields.join(", ")}` : ""}</p>}
+                    {detail.ocrExtractedJson && <pre className="ocr-raw-pre">{detail.ocrExtractedJson}</pre>}
+                  </details>
+                )}
               </div>
-            )}
-
-            {detail.stockMovements && detail.stockMovements.length > 0 && (
-              <div>
-                <span className="portal-kicker">LINKED STOCK LEDGER MOVEMENTS</span>
-                <div className="ledger-list live-ledger-list">
-                  {detail.stockMovements.map((mv) => (
-                    <article key={mv.id}>
-                      <span>{mv.branchName}</span>
-                      <div>
-                        <strong><ClipboardList size={13} /> {mv.medicineName} ({mv.batchNumber})</strong>
-                        <small>Physical: {mv.physicalBefore} &rarr; {mv.physicalAfter} · Available: {mv.availableBefore} &rarr; {mv.availableAfter}</small>
-                      </div>
-                      <em>+{mv.quantityDelta}</em>
-                    </article>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {detail.status === "cancelled" && (
-              <p className="procurement-empty">
-                {detailStage === "rejected" ? "Rejected" : "Cancelled"}: {detail.rejectionReason || detail.cancellationReason}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
+            </details>
+          )}
+        </section>
+      )}
+    </div>
   );
 }

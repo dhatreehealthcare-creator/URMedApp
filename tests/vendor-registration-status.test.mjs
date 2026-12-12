@@ -83,5 +83,5 @@ test("successful submission moves to the persistent status route", () => {
   const setup = read("../app/vendor-setup.tsx");
   assert.match(setup, /window\.location\.assign\("\/vendor\/registration\/status"\)/);
   assert.match(setup, /href="\/vendor\/registration\/status"/);
-  assert.match(setup, /REQUIRED FOR APPROVAL/);
+  assert.match(setup, /Add your pharmacist/);
 });

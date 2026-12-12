@@ -96,3 +96,22 @@
   .formGrid { grid-template-columns: 1fr; }
 }
 .notice svg { flex: 0 0 auto; }
+
+/* Step-by-step forms (pharmacy registration). */
+.steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.steps button { display: grid; gap: 2px; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.steps button:disabled { cursor: default; }
+.steps small { color: #52667A; font-size: var(--fs-caption); }
+.steps strong { font-size: var(--fs-body-sm); }
+.stepBar { display: block; height: 6px; border-radius: 3px; background: #E3EBE7; }
+.stepDone .stepBar { background: #087F5B; }
+.stepNow .stepBar { background: #7BC9AD; }
+.stepNow strong { color: #087F5B; }
+
+/* Tool tiles (vendor stock tools). */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.tile { display: grid; gap: 3px; min-height: 64px; padding: 12px 14px; border: 1px solid #DFE8E4; border-radius: 12px; background: #fff; text-align: left; cursor: pointer; }
+.tile strong { font-size: var(--fs-body-sm); }
+.tile:hover { border-color: #087F5B; }
+.row > input:not([type="checkbox"]), .row > select { flex: 1 1 160px; width: auto; min-width: 0; }
+.field.row { display: flex; }

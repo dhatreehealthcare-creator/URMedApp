@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardList, Truck, Wallet } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
+import styles from "./admin-screens.module.css";
 import { PurchaseLifecycleCenter } from "./purchase-lifecycle-center";
 import type { VendorBranchDto } from "../lib/vendor-branches";
 
@@ -57,30 +58,29 @@ export function ProcurementCenter() {
     void load();
   }, [load]);
 
-  if (loading) return <section className="portal-panel"><div className="recovery-loading"><span className="catalogue-loader" /> Loading purchase records…</div></section>;
+  if (loading) return <section className={styles.screen}><div className={styles.empty}>Loading purchases…</div></section>;
 
-  return <div className="portal-stack procurement-live">
-    {error && <div className="recovery-error" role="alert"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span><button className="portal-outline" onClick={() => void load()} type="button">Try again</button></div>}
-    {kpis && <div className="portal-metrics">
-      <article><span className="blue"><ClipboardList size={20} /></span><div><small>Total POs this month</small><strong>{kpis.totalPosThisMonth.toLocaleString("en-IN")}</strong><em>Draft through received</em></div></article>
-      <article><span className="amber"><Truck size={20} /></span><div><small>Pending deliveries</small><strong>{kpis.pendingDeliveries.toLocaleString("en-IN")}</strong><em>Approved or partially received</em></div></article>
-      <article><span className="red"><Wallet size={20} /></span><div><small>Supplier payments due</small><strong>{money(kpis.supplierPaymentsDuePaise)}</strong><em>Unpaid or partly paid</em></div></article>
-      <article><span className="green"><CheckCircle2 size={20} /></span><div><small>Recent GRNs processed</small><strong>{kpis.recentGrnsThisMonth.toLocaleString("en-IN")}</strong><em>This month</em></div></article>
+  return <div className={styles.stack}>
+    {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span><button className={styles.secondary} onClick={() => void load()} type="button">Try again</button></div>}
+    {kpis && <div className={styles.metrics}>
+      <div className={styles.metric}><span>Purchases this month</span><strong>{kpis.totalPosThisMonth.toLocaleString("en-IN")}</strong><small>from draft to received</small></div>
+      <div className={`${styles.metric} ${kpis.pendingDeliveries > 0 ? styles.metricAlert : ""}`}><span>Goods still to arrive</span><strong>{kpis.pendingDeliveries.toLocaleString("en-IN")}</strong><small>approved or partly received</small></div>
+      <div className={styles.metric}><span>Supplier payments due</span><strong>{money(kpis.supplierPaymentsDuePaise)}</strong><small>unpaid or part paid</small></div>
+      <div className={styles.metric}><span>Receipts this month</span><strong>{kpis.recentGrnsThisMonth.toLocaleString("en-IN")}</strong></div>
     </div>}
     {branches.length > 0 && (
-      <div className="branch-switcher-bar">
-        <div>
-          <strong>Receiving Branch</strong>
-          <small>Stock inward and purchase receipts post directly to this pharmacy branch.</small>
-        </div>
-        <div className="branch-switcher-controls">
-          <select aria-label="Select branch for purchase orders" onChange={(event) => setActiveBranchId(Number(event.target.value))} value={activeBranchId}>
-            {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} ({branch.branchCode})</option>)}
-          </select>
-        </div>
-      </div>
+      <label className={styles.field}><span>Goods are added to the stock of</span>
+        <select aria-label="Select branch for purchase orders" onChange={(event) => setActiveBranchId(Number(event.target.value))} value={activeBranchId}>
+          {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} ({branch.branchCode})</option>)}
+        </select>
+      </label>
     )}
     <PurchaseLifecycleCenter branchId={activeBranchId || undefined} onChanged={() => void load()} />
-    <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">DOUBLE-ENTRY LEDGER</span><h2>Received purchase accounts</h2></div></div><div className="ledger-list live-ledger-list">{ledger.map((entry) => <div key={entry.id}><span>{entry.entryDate}</span><div><strong>{entry.accountCode.replaceAll("_", " ")}</strong><small>{entry.description}</small></div><em>{entry.debitPaise ? `Dr ${money(entry.debitPaise)}` : `Cr ${money(entry.creditPaise)}`}</em></div>)}{!ledger.length && <p className="cart-empty">No purchase accounts have been posted yet.</p>}</div></section>
+    <details className={styles.fold}>
+      <summary>Purchase accounts</summary>
+      <div className={styles.foldBody}>
+        <ul className={styles.list}>{ledger.map((entry) => <li className={styles.todo} key={entry.id}><div className={styles.grow}><strong>{entry.accountCode.replaceAll("_", " ")}</strong><span className={styles.sub}>{entry.entryDate} · {entry.description}</span></div><span className={`${styles.pill} ${styles.grey}`}>{entry.debitPaise ? `Dr ${money(entry.debitPaise)}` : `Cr ${money(entry.creditPaise)}`}</span></li>)}{!ledger.length && <li className={styles.empty}>No purchase accounts posted yet.</li>}</ul>
+      </div>
+    </details>
   </div>;
 }

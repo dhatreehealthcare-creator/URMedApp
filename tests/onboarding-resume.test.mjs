@@ -71,7 +71,7 @@ test("vendor draft API is tenant-scoped, draft-only, audited, and restored by th
   assert.match(route, /requireVendorOnboardingAccess\(request\)/);
   assert.match(component, /storedDraft = result\.registrationDraft/);
   assert.match(component, /save\("registration_draft", \{ \.\.\.registrationDraft, latitude, longitude \}\)/);
-  assert.match(component, /Uploaded files are selected only for final submission/);
+  assert.match(component, /Choose your files again before you send/);
 });
 
 test("packaged Worker harness can advance only seeded test claims for resume coverage", () => {

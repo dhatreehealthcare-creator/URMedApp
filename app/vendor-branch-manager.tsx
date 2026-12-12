@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Boxes, Building2, CheckCircle2, ClipboardList, MapPin, Plus, RefreshCw, Search } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Boxes, CheckCircle2, MapPin, Plus, RefreshCw, Search } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import type { VendorBranchDto } from "../lib/vendor-branches";
 import { indiaDateTime } from "../lib/india-time";
+import styles from "./admin-screens.module.css";
 
 type StockLedgerEntry = {
   id: number;
@@ -55,19 +56,19 @@ type BranchInventoryBatch = {
 };
 
 const MOVEMENT_TYPE_OPTIONS = [
-  { value: "", label: "All movement types" },
-  { value: "purchase_received", label: "PO Receipt (Inward)" },
-  { value: "offline_sale", label: "POS Sale" },
-  { value: "order_reserve", label: "Online Reserve" },
-  { value: "online_sale", label: "Online Sale Fulfilled" },
-  { value: "order_release", label: "Reservation Released" },
-  { value: "order_expire", label: "Reservation Expired" },
-  { value: "order_cancel_restore", label: "Order Cancel Restore" },
-  { value: "sale_return_restock", label: "Customer Return (Saleable)" },
-  { value: "sale_return_quarantine", label: "Customer Return (Damaged/Expired)" },
-  { value: "supplier_return", label: "Supplier Return (Outward)" },
-  { value: "adjustment", label: "Stock Adjustment" },
-  { value: "opening_stock", label: "Opening Stock" },
+  { value: "", label: "Everything" },
+  { value: "purchase_received", label: "Delivery received" },
+  { value: "offline_sale", label: "Counter sale" },
+  { value: "order_reserve", label: "Held for an online order" },
+  { value: "online_sale", label: "Online sale delivered" },
+  { value: "order_release", label: "Hold released" },
+  { value: "order_expire", label: "Hold expired" },
+  { value: "order_cancel_restore", label: "Order cancelled, stock back" },
+  { value: "sale_return_restock", label: "Customer return, resold" },
+  { value: "sale_return_quarantine", label: "Customer return, damaged or expired" },
+  { value: "supplier_return", label: "Returned to supplier" },
+  { value: "adjustment", label: "Stock correction" },
+  { value: "opening_stock", label: "Opening stock" },
 ];
 
 export function VendorBranchManager({
@@ -101,6 +102,10 @@ export function VendorBranchManager({
 
   const [newBranch, setNewBranch] = useState({ name: "", branchCode: "", address: "", pincode: "", phone: "" });
   const [pinMap, setPinMap] = useState({ pincode: "", estimatedEtaMinutes: "45" });
+  const [pinOpen, setPinOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const stockRef = useRef<HTMLElement | null>(null);
 
   const loadInventory = useCallback(
     async (branchId: number, opts?: { q?: string; expiryFilter?: string; stockFilter?: string }) => {
@@ -213,7 +218,7 @@ export function VendorBranchManager({
       setActiveBranchId(data.activeBranchId);
       setNewBranch({ name: "", branchCode: "", address: "", pincode: "", phone: "" });
       onBranchChange?.(data.activeBranchId, data.branches);
-      setMessage("Branch created and activated cleanly.");
+      setMessage("Branch saved.");
       await Promise.all([loadInventory(data.activeBranchId), loadLedger(data.activeBranchId)]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Branch creation failed");
@@ -243,7 +248,7 @@ export function VendorBranchManager({
       setBranches(data.branches);
       setPinMap({ pincode: "", estimatedEtaMinutes: "45" });
       onBranchChange?.(data.activeBranchId, data.branches);
-      setMessage(`Serviceable PIN assigned to branch.`);
+      setMessage(`PIN code added.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "PIN mapping failed");
     } finally {
@@ -252,403 +257,138 @@ export function VendorBranchManager({
   };
 
   const currentBranch = branches.find((b) => b.id === activeBranchId) ?? branches[0];
-
   if (loading && branches.length === 0) {
-    return (
-      <section className="portal-panel">
-        <div className="recovery-loading"><span className="catalogue-loader" /> Loading pharmacy branches…</div>
-      </section>
-    );
+    return <section className={styles.screen}><div className={styles.empty}>Loading your branches…</div></section>;
   }
 
+  const expiryTone = (status: string) => status === "valid" ? styles.green : status === "near_expiry" ? styles.amber : styles.red;
+  const expiryText = (status: string) => status === "valid" ? "Fresh" : status === "near_expiry" ? "Expires soon" : "Expired";
+
   return (
-    <div className="portal-stack">
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">MULTI-BRANCH INVENTORY CONTROL</span>
-            <h2>Pharmacy branches &amp; PIN-code coverage</h2>
-            <p>Each branch maintains isolated batch stock, reserved holds, non-saleable quarantine counts, and immutable stock movements.</p>
-          </div>
-          <button className="portal-outline" onClick={() => void load(activeBranchId)} type="button">
-            <RefreshCw size={15} /> Refresh
-          </button>
-        </div>
-
-        {message && <div className="portal-success" role="status"><CheckCircle2 size={17} /><span>{message}</span></div>}
-        {error && <div className="recovery-error" role="alert"><AlertTriangle size={17} /><span><strong>Branch error</strong><small>{error}</small></span></div>}
-
-        <div className="branch-switcher-bar">
-          <div>
-            <strong>Active Branch: {currentBranch?.name || "Main Branch"}</strong>
-            <small>
-              {currentBranch?.branchCode ? `Code ${currentBranch.branchCode}` : ""}
-              {currentBranch?.pincode ? ` · Primary PIN ${currentBranch.pincode}` : ""}
-              {staffRestrictedBranchId ? " · Staff account locked to assigned branch" : ""}
-            </small>
-          </div>
-          <div className="branch-switcher-controls">
-            <select
-              aria-label="Active pharmacy branch"
-              disabled={Boolean(staffRestrictedBranchId)}
-              onChange={(e) => void switchBranch(Number(e.target.value))}
-              value={activeBranchId}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.branchCode}){b.isDefault ? " · Default" : ""}
-                </option>
-              ))}
-            </select>
+    <div className={styles.stack}>
+      <section className={styles.screen}>
+        <div className={styles.top}>
+          <div><h2>Branches and delivery areas</h2><p>Each branch keeps its own stock and delivers to its own PIN codes.</p></div>
+          <div className={styles.actions}>
+            <button className={styles.secondary} onClick={() => void load(activeBranchId)} type="button"><RefreshCw size={15} /> Refresh</button>
+            {!staffRestrictedBranchId && <button className={styles.primary} onClick={() => setAddOpen((open) => !open)} type="button"><Plus size={15} /> Add branch</button>}
           </div>
         </div>
+        {message && <div className={`${styles.notice} ${styles.noticeOk}`} role="status"><CheckCircle2 size={17} /><span>{message}</span></div>}
+        {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={17} /><span>{error}</span></div>}
+        {staffRestrictedBranchId && <div className={`${styles.notice} ${styles.noticeInfo}`}>Your account is limited to your own branch.</div>}
 
-        <div className="portal-split">
-          {!staffRestrictedBranchId && (
-            <form className="portal-form-grid" onSubmit={createBranch}>
-              <div className="wide"><strong><Building2 size={15} /> Add new branch</strong></div>
-              <label className="portal-field"><span>Branch name *</span><input onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })} required value={newBranch.name} /></label>
-              <label className="portal-field"><span>Branch code</span><input onChange={(e) => setNewBranch({ ...newBranch, branchCode: e.target.value })} placeholder="HYD-02" value={newBranch.branchCode} /></label>
-              <label className="portal-field"><span>6-digit PIN code</span><input inputMode="numeric" maxLength={6} onChange={(e) => setNewBranch({ ...newBranch, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })} value={newBranch.pincode} /></label>
-              <label className="portal-field"><span>Branch counter phone</span><input onChange={(e) => setNewBranch({ ...newBranch, phone: e.target.value })} value={newBranch.phone} /></label>
-              <label className="portal-field wide"><span>Branch address</span><input onChange={(e) => setNewBranch({ ...newBranch, address: e.target.value })} value={newBranch.address} /></label>
-              <button className="portal-secondary wide" disabled={busy === "branch"} type="submit">
-                <Plus size={15} /> {busy === "branch" ? "Creating branch…" : "Create branch"}
-              </button>
-            </form>
-          )}
-
-          <form className="portal-form-grid" onSubmit={addPincodeMapping}>
-            <div className="wide"><strong><MapPin size={15} /> Serviceable PIN codes for {currentBranch?.name}</strong></div>
-            <label className="portal-field">
-              <span>6-digit PIN code *</span>
-              <input inputMode="numeric" maxLength={6} onChange={(e) => setPinMap({ ...pinMap, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })} required value={pinMap.pincode} />
-            </label>
-            <label className="portal-field">
-              <span>ETA (minutes)</span>
-              <input min="10" max="1440" onChange={(e) => setPinMap({ ...pinMap, estimatedEtaMinutes: e.target.value })} type="number" value={pinMap.estimatedEtaMinutes} />
-            </label>
-            <button className="portal-primary wide" disabled={busy === "pin"} type="submit">
-              {busy === "pin" ? "Saving PIN…" : "Add serviceable PIN code"}
-            </button>
-            {currentBranch?.pincodes && currentBranch.pincodes.length > 0 && (
-              <div className="wide">
-                <small>Mapped PINs: {currentBranch.pincodes.map((p) => `${p.pincode} (${p.estimatedEtaMinutes}m)`).join(", ")}</small>
-              </div>
-            )}
+        {addOpen && !staffRestrictedBranchId && (
+          <form className={styles.formGrid} onSubmit={(event) => { void createBranch(event); setAddOpen(false); }}>
+            <label className={styles.field}><span>Branch name</span><input onChange={(e) => setNewBranch({ ...newBranch, name: e.target.value })} required value={newBranch.name} /></label>
+            <label className={styles.field}><span>Branch code</span><input onChange={(e) => setNewBranch({ ...newBranch, branchCode: e.target.value })} placeholder="HYD-02" value={newBranch.branchCode} /></label>
+            <label className={styles.field}><span>PIN code</span><input inputMode="numeric" maxLength={6} onChange={(e) => setNewBranch({ ...newBranch, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })} value={newBranch.pincode} /></label>
+            <label className={styles.field}><span>Counter phone</span><input onChange={(e) => setNewBranch({ ...newBranch, phone: e.target.value })} value={newBranch.phone} /></label>
+            <label className={`${styles.field} ${styles.wide}`}><span>Address</span><input onChange={(e) => setNewBranch({ ...newBranch, address: e.target.value })} value={newBranch.address} /></label>
+            <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy === "branch"} type="submit">{busy === "branch" ? "Saving…" : "Save branch"}</button><button className={styles.secondary} onClick={() => setAddOpen(false)} type="button">Cancel</button></div>
           </form>
-        </div>
+        )}
+
+        <ul className={styles.list}>
+          {branches.map((branch) => {
+            const current = branch.id === activeBranchId;
+            return (
+              <li className={styles.card} key={branch.id}>
+                <div className={styles.cardHead}>
+                  <div className={styles.grow}><strong>{branch.name}{branch.isDefault ? " (main)" : ""}</strong><span className={styles.sub}>{branch.branchCode}{branch.address ? ` · ${branch.address}` : ""}{branch.phone ? ` · ${branch.phone}` : ""}</span></div>
+                  <div className={styles.row}>{current && <span className={`${styles.pill} ${styles.blue}`}>Showing stock</span>}<span className={`${styles.pill} ${branch.status === "active" ? styles.green : styles.grey}`}>{branch.status === "active" ? "Open" : "Closed"}</span></div>
+                </div>
+                <span className={styles.sub}>Delivers to {branch.pincodes.length} PIN code{branch.pincodes.length === 1 ? "" : "s"}</span>
+                {branch.pincodes.length > 0 && <div className={styles.row}>{branch.pincodes.map((p) => <span className={`${styles.pill} ${styles.grey}`} key={p.id}>{p.pincode} · {p.estimatedEtaMinutes} min</span>)}</div>}
+                <div className={styles.actions}>
+                  <button className={styles.secondary} onClick={() => { void switchBranch(branch.id); setPinOpen(true); }} type="button"><MapPin size={15} /> Edit PIN codes</button>
+                  <button className={styles.secondary} onClick={() => { void switchBranch(branch.id); window.setTimeout(() => stockRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150); }} type="button"><Boxes size={15} /> View stock</button>
+                </div>
+                {current && pinOpen && (
+                  <form className={styles.formGrid} onSubmit={addPincodeMapping}>
+                    <label className={styles.field}><span>PIN code to deliver to</span><input inputMode="numeric" maxLength={6} onChange={(e) => setPinMap({ ...pinMap, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) })} required value={pinMap.pincode} /></label>
+                    <label className={styles.field}><span>Delivery time (minutes)</span><input max="1440" min="10" onChange={(e) => setPinMap({ ...pinMap, estimatedEtaMinutes: e.target.value })} type="number" value={pinMap.estimatedEtaMinutes} /></label>
+                    <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={busy === "pin"} type="submit">{busy === "pin" ? "Saving…" : "Add PIN code"}</button><button className={styles.secondary} onClick={() => setPinOpen(false)} type="button">Done</button></div>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">BRANCH INVENTORY &amp; BATCH VISIBILITY</span>
-            <h2><Boxes size={18} /> Live stock for {currentBranch?.name || "Active Branch"}</h2>
-            <p>View physical, reserved, available, damaged, and expired quantities per batch with low-stock and expiry status indicators.</p>
-          </div>
-          <button className="portal-outline" onClick={() => void loadInventory(activeBranchId)} type="button">
-            <RefreshCw size={15} /> Reload stock
-          </button>
+      <section className={styles.screen} ref={stockRef}>
+        <div className={styles.top}>
+          <div><h2>Stock at {currentBranch?.name || "this branch"}</h2><p>Every batch, with what is on the shelf, held for orders, and free to sell.</p></div>
+          <button className={styles.secondary} onClick={() => void loadInventory(activeBranchId)} type="button"><RefreshCw size={15} /> Reload</button>
         </div>
+        <div className={styles.formGrid}>
+          <label className={styles.field}><span>Search</span><div className={styles.row}><Search size={15} /><input aria-label="Search branch inventory by product or batch" onChange={(e) => { const val = e.target.value; setInvSearch(val); void loadInventory(activeBranchId, { q: val }); }} placeholder="Medicine name or batch" value={invSearch} /></div></label>
+          <label className={styles.field}><span>Expiry</span><select aria-label="Filter inventory by expiry status" onChange={(e) => { const next = e.target.value; setInvExpiryFilter(next); void loadInventory(activeBranchId, { expiryFilter: next }); }} value={invExpiryFilter}><option value="all">All</option><option value="expired">Expired</option><option value="near_expiry">Expires within 90 days</option><option value="valid">More than 90 days left</option></select></label>
+          <label className={styles.field}><span>Stock level</span><select aria-label="Filter inventory by stock health" onChange={(e) => { const next = e.target.value; setInvStockFilter(next); void loadInventory(activeBranchId, { stockFilter: next }); }} value={invStockFilter}><option value="all">All</option><option value="low_stock">Running low</option><option value="zero_stock">None left</option><option value="quarantined">Damaged, expired or held</option></select></label>
+        </div>
+        <ul className={styles.list}>
+          {inventoryRows.length ? inventoryRows.map((row) => {
+            const avail = row.availableQuantity ?? Math.max(0, row.quantity - row.reservedQuantity);
+            const isZero = avail === 0;
+            const isLow = !isZero && avail <= row.reorderLevel;
+            const damaged = Number(row.damagedQuantity ?? 0);
+            const expired = Number(row.expiredQuantity ?? 0);
+            return (
+              <li className={styles.card} key={row.id}>
+                <div className={styles.cardHead}>
+                  <div className={styles.grow}><strong>{row.productName}</strong><span className={styles.sub}>{row.composition || row.manufacturer} · ₹{(row.salePricePaise / 100).toFixed(2)}</span><span className={styles.sub}>Batch {row.batchNumber} · {row.expiryDate || "no expiry date"}</span></div>
+                  <div className={styles.row}>
+                    <span className={`${styles.pill} ${expiryTone(row.expiryStatus)}`}>{expiryText(row.expiryStatus)}</span>
+                    {isZero ? <span className={`${styles.pill} ${styles.red}`}>None left</span> : isLow ? <span className={`${styles.pill} ${styles.amber}`}>Running low</span> : <span className={`${styles.pill} ${styles.green}`}>Healthy</span>}
+                    {row.quarantineStatus !== "available" && <span className={`${styles.pill} ${styles.red}`}>{row.quarantineStatus.replaceAll("_", " ")}</span>}
+                  </div>
+                </div>
+                <div className={styles.metrics}>
+                  <div className={styles.metric}><span>On the shelf</span><strong>{row.quantity}</strong></div>
+                  <div className={styles.metric}><span>Held for orders</span><strong>{row.reservedQuantity}</strong></div>
+                  <div className={styles.metric}><span>Free to sell</span><strong>{avail}</strong></div>
+                  {(damaged > 0 || expired > 0) && <div className={styles.metric}><span>Damaged / expired</span><strong>{damaged} / {expired}</strong></div>}
+                </div>
+                <div className={styles.actions}><button className={styles.secondary} onClick={() => { setBatchFilter(row.batchNumber); setLedgerPage(1); setHistoryOpen(true); void loadLedger(activeBranchId, { page: 1, batchNumber: row.batchNumber }); }} type="button">See history</button></div>
+              </li>
+            );
+          }) : <li className={styles.empty}>No stock matches these filters.</li>}
+        </ul>
+      </section>
 
-        <div className="ledger-filters-bar">
-          <label className="portal-field">
-            <span>Search medicine, composition or batch</span>
-            <div className="inline-search-box">
-              <Search size={14} />
-              <input
-                aria-label="Search branch inventory by product or batch"
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setInvSearch(val);
-                  void loadInventory(activeBranchId, { q: val });
-                }}
-                placeholder="Medicine name or batch #"
-                value={invSearch}
-              />
+      <details className={styles.fold} onToggle={(event) => setHistoryOpen((event.currentTarget as HTMLDetailsElement).open)} open={historyOpen}>
+        <summary>Stock history ({includeAllBranches && !staffRestrictedBranchId ? "all branches" : currentBranch?.name || "this branch"})</summary>
+        <div className={styles.foldBody}>
+          <p className={styles.sub}>Every delivery received, sale, return and stock correction is listed here. Entries cannot be changed.</p>
+          <div className={styles.formGrid}>
+            <label className={styles.field}><span>What happened</span><select aria-label="Filter stock ledger by movement type" onChange={(e) => { const nextType = e.target.value; setMovementFilter(nextType); setLedgerPage(1); void loadLedger(activeBranchId, { page: 1, movementType: nextType }); }} value={movementFilter}>{MOVEMENT_TYPE_OPTIONS.map((opt) => <option key={opt.value || "all"} value={opt.value}>{opt.label}</option>)}</select></label>
+            <label className={styles.field}><span>Medicine</span><input aria-label="Filter stock ledger by medicine name" onChange={(e) => { const nextQ = e.target.value; setLedgerQuery(nextQ); setLedgerPage(1); void loadLedger(activeBranchId, { page: 1, q: nextQ }); }} placeholder="For example Paracetamol" value={ledgerQuery} /></label>
+            <label className={styles.field}><span>Batch</span><input aria-label="Filter stock ledger by batch number" onChange={(e) => { const nextBatch = e.target.value; setBatchFilter(nextBatch); setLedgerPage(1); void loadLedger(activeBranchId, { page: 1, batchNumber: nextBatch }); }} placeholder="For example B-2026" value={batchFilter} /></label>
+            {!staffRestrictedBranchId && branches.length > 1 && <label className={`${styles.field} ${styles.row}`}><input checked={includeAllBranches} onChange={(e) => { const nextAll = e.target.checked; setIncludeAllBranches(nextAll); setLedgerPage(1); void loadLedger(activeBranchId, { page: 1, allBranches: nextAll }); }} type="checkbox" /><span>Show all branches</span></label>}
+          </div>
+          <ul className={styles.list}>
+            {ledger.length ? ledger.map((entry) => {
+              const physAfter = entry.physicalAfter ?? entry.balanceAfter;
+              const physBefore = entry.physicalBefore ?? entry.quantityBefore;
+              return (
+                <li className={styles.todo} key={entry.id}>
+                  <div className={styles.grow}><strong>{entry.medicineName}{entry.batchNumber ? ` · ${entry.batchNumber}` : ""}</strong><span className={styles.sub}>{entry.movementType.replaceAll("_", " ")} · {entry.referenceType}#{entry.referenceId ?? "—"}{entry.reason ? ` · ${entry.reason}` : ""}</span><span className={styles.sub}>{entry.branchName} · {entry.actorName} · {indiaDateTime(entry.createdAt)}</span></div>
+                  <span className={`${styles.pill} ${entry.quantityDelta > 0 ? styles.green : styles.amber}`}>{entry.quantityDelta > 0 ? `+${entry.quantityDelta}` : entry.quantityDelta}</span>
+                  <span className={styles.sub}>{physBefore} → {physAfter}</span>
+                </li>
+              );
+            }) : <li className={styles.empty}>No stock movements match.</li>}
+          </ul>
+          {ledgerTotal > 0 && (
+            <div className={styles.pager}>
+              <button className={styles.secondary} disabled={ledgerPage <= 1} onClick={() => { const nextPage = Math.max(1, ledgerPage - 1); setLedgerPage(nextPage); void loadLedger(activeBranchId, { page: nextPage }); }} type="button">Previous</button>
+              <span>Page {ledgerPage} · {ledgerTotal} entries</span>
+              <button className={styles.secondary} disabled={ledgerPage * 25 >= ledgerTotal} onClick={() => { const nextPage = ledgerPage + 1; setLedgerPage(nextPage); void loadLedger(activeBranchId, { page: nextPage }); }} type="button">Next</button>
             </div>
-          </label>
-          <label className="portal-field">
-            <span>Expiry filter</span>
-            <select
-              aria-label="Filter inventory by expiry status"
-              onChange={(e) => {
-                const next = e.target.value;
-                setInvExpiryFilter(next);
-                void loadInventory(activeBranchId, { expiryFilter: next });
-              }}
-              value={invExpiryFilter}
-            >
-              <option value="all">All expiry states</option>
-              <option value="expired">Expired</option>
-              <option value="near_expiry">Near expiry (≤ 90 days)</option>
-              <option value="valid">Valid (&gt; 90 days)</option>
-            </select>
-          </label>
-          <label className="portal-field">
-            <span>Stock indicator</span>
-            <select
-              aria-label="Filter inventory by stock health"
-              onChange={(e) => {
-                const next = e.target.value;
-                setInvStockFilter(next);
-                void loadInventory(activeBranchId, { stockFilter: next });
-              }}
-              value={invStockFilter}
-            >
-              <option value="all">All stock levels</option>
-              <option value="low_stock">Low stock (≤ reorder level)</option>
-              <option value="zero_stock">Zero available</option>
-              <option value="quarantined">Damaged / Expired / Quarantined</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="po-ocr-grid">
-          <table className="po-ocr-table">
-            <thead>
-              <tr>
-                <th>Medicine</th>
-                <th>Batch &amp; Expiry</th>
-                <th>Physical</th>
-                <th>Reserved</th>
-                <th>Available</th>
-                <th>Damaged / Expired</th>
-                <th>Status</th>
-                <th>Ledger</th>
-              </tr>
-            </thead>
-            <tbody>
-              {inventoryRows.length ? (
-                inventoryRows.map((row) => {
-                  const avail = row.availableQuantity ?? Math.max(0, row.quantity - row.reservedQuantity);
-                  const isZero = avail === 0;
-                  const isLow = !isZero && avail <= row.reorderLevel;
-                  const damaged = Number(row.damagedQuantity ?? 0);
-                  const expired = Number(row.expiredQuantity ?? 0);
-                  return (
-                    <tr key={row.id}>
-                      <td>
-                        <strong>{row.productName}</strong>
-                        <br />
-                        <small>{row.composition || row.manufacturer} · ₹{(row.salePricePaise / 100).toFixed(2)}</small>
-                      </td>
-                      <td>
-                        <strong>{row.batchNumber}</strong>
-                        <br />
-                        <small className={`portal-status ${row.expiryStatus === "valid" ? "green" : row.expiryStatus === "near_expiry" ? "amber" : "red"}`}>
-                          {row.expiryDate || "No expiry"} ({row.expiryStatus.replaceAll("_", " ")})
-                        </small>
-                      </td>
-                      <td><strong>{row.quantity}</strong></td>
-                      <td>{row.reservedQuantity}</td>
-                      <td><span className="ledger-axis-pill avail">{avail}</span></td>
-                      <td>{damaged} dmg / {expired} exp</td>
-                      <td>
-                        <div className="cell-stack">
-                          {isZero && <span className="portal-status red">Out of stock</span>}
-                          {isLow && <span className="portal-status amber">Low stock (≤{row.reorderLevel})</span>}
-                          {!isZero && !isLow && <span className="portal-status green">Healthy</span>}
-                          {row.quarantineStatus !== "available" && (
-                            <span className="portal-status red">{row.quarantineStatus.replaceAll("_", " ")}</span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <button
-                          className="portal-outline"
-                          onClick={() => {
-                            setBatchFilter(row.batchNumber);
-                            setLedgerPage(1);
-                            void loadLedger(activeBranchId, { page: 1, batchNumber: row.batchNumber });
-                          }}
-                          type="button"
-                        >
-                          Movements
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={8}>No inventory batches match the selected branch filters.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="portal-panel">
-        <div className="portal-panel-heading compact">
-          <div>
-            <span className="portal-kicker">IMMUTABLE STOCK LEDGER</span>
-            <h2><ClipboardList size={18} /> Stock movement audit ({includeAllBranches && !staffRestrictedBranchId ? "All branches" : currentBranch?.name || "All branches"})</h2>
-            <p>Every PO receipt, POS deduction, online reservation/sale, customer return, supplier return, and cycle-count adjustment records Physical, Reserved, and Available stock before &amp; after.</p>
-          </div>
-          <button className="portal-outline" onClick={() => void loadLedger(activeBranchId)} type="button">
-            <RefreshCw size={15} /> Reload ledger
-          </button>
-        </div>
-
-        <div className="ledger-filters-bar">
-          <label className="portal-field">
-            <span>Movement type</span>
-            <select
-              aria-label="Filter stock ledger by movement type"
-              onChange={(e) => {
-                const nextType = e.target.value;
-                setMovementFilter(nextType);
-                setLedgerPage(1);
-                void loadLedger(activeBranchId, { page: 1, movementType: nextType });
-              }}
-              value={movementFilter}
-            >
-              {MOVEMENT_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value || "all"} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="portal-field">
-            <span>Medicine search</span>
-            <input
-              aria-label="Filter stock ledger by medicine name"
-              onChange={(e) => {
-                const nextQ = e.target.value;
-                setLedgerQuery(nextQ);
-                setLedgerPage(1);
-                void loadLedger(activeBranchId, { page: 1, q: nextQ });
-              }}
-              placeholder="e.g. Paracetamol"
-              value={ledgerQuery}
-            />
-          </label>
-          <label className="portal-field">
-            <span>Batch filter</span>
-            <input
-              aria-label="Filter stock ledger by batch number"
-              onChange={(e) => {
-                const nextBatch = e.target.value;
-                setBatchFilter(nextBatch);
-                setLedgerPage(1);
-                void loadLedger(activeBranchId, { page: 1, batchNumber: nextBatch });
-              }}
-              placeholder="e.g. B-2026"
-              value={batchFilter}
-            />
-          </label>
-          {!staffRestrictedBranchId && branches.length > 1 && (
-            <label className="ledger-scope-toggle">
-              <input
-                checked={includeAllBranches}
-                onChange={(e) => {
-                  const nextAll = e.target.checked;
-                  setIncludeAllBranches(nextAll);
-                  setLedgerPage(1);
-                  void loadLedger(activeBranchId, { page: 1, allBranches: nextAll });
-                }}
-                type="checkbox"
-              />
-              <span>Show all branches</span>
-            </label>
           )}
         </div>
-
-        <div className="po-ocr-grid">
-          <table className="po-ocr-table">
-            <thead>
-              <tr>
-                <th>Branch</th>
-                <th>Medicine &amp; Batch</th>
-                <th>Physical</th>
-                <th>Reserved</th>
-                <th>Available</th>
-                <th>Delta</th>
-                <th>Type &amp; Ref</th>
-                <th>User</th>
-                <th>Timestamp</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledger.length ? (
-                ledger.map((entry) => {
-                  const physBefore = entry.physicalBefore ?? entry.quantityBefore;
-                  const physAfter = entry.physicalAfter ?? entry.balanceAfter;
-                  const resBefore = entry.reservedBefore ?? 0;
-                  const resAfter = entry.reservedAfter ?? 0;
-                  const availBefore = entry.availableBefore ?? Math.max(0, physBefore - resBefore);
-                  const availAfter = entry.availableAfter ?? Math.max(0, physAfter - resAfter);
-                  return (
-                    <tr key={entry.id}>
-                      <td>{entry.branchName}</td>
-                      <td>
-                        <strong>{entry.medicineName}</strong>
-                        <br />
-                        <small>{entry.batchNumber || "—"}</small>
-                      </td>
-                      <td>
-                        <span className="ledger-axis-pill">{physBefore} &rarr; <strong>{physAfter}</strong></span>
-                      </td>
-                      <td>
-                        <span className="ledger-axis-pill muted">{resBefore} &rarr; <strong>{resAfter}</strong></span>
-                      </td>
-                      <td>
-                        <span className="ledger-axis-pill avail">{availBefore} &rarr; <strong>{availAfter}</strong></span>
-                      </td>
-                      <td><strong>{entry.quantityDelta > 0 ? `+${entry.quantityDelta}` : entry.quantityDelta}</strong></td>
-                      <td>
-                        <strong>{entry.movementType}</strong>
-                        <br />
-                        <small>{entry.referenceType}#{entry.referenceId ?? "—"} · {entry.reason}</small>
-                      </td>
-                      <td>{entry.actorName}</td>
-                      <td>{indiaDateTime(entry.createdAt)}</td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={9}>No stock movements recorded matching the current filter.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {ledgerTotal > 0 && (
-          <div className="ledger-pagination">
-            <small>Showing page {ledgerPage} · {ledgerTotal} total ledger entries</small>
-            <div className="branch-switcher-controls">
-              <button
-                className="portal-outline"
-                disabled={ledgerPage <= 1}
-                onClick={() => {
-                  const nextPage = Math.max(1, ledgerPage - 1);
-                  setLedgerPage(nextPage);
-                  void loadLedger(activeBranchId, { page: nextPage });
-                }}
-                type="button"
-              >
-                Previous
-              </button>
-              <button
-                className="portal-outline"
-                disabled={ledgerPage * 25 >= ledgerTotal}
-                onClick={() => {
-                  const nextPage = ledgerPage + 1;
-                  setLedgerPage(nextPage);
-                  void loadLedger(activeBranchId, { page: nextPage });
-                }}
-                type="button"
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      </details>
     </div>
   );
 }

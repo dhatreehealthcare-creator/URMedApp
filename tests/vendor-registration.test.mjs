@@ -75,9 +75,9 @@ test("registration requires a valid private location and complete current licenc
 test("authenticated vendor onboarding uses one four-step registration submission", () => {
   const component = readFileSync(new URL("../app/vendor-setup.tsx", import.meta.url), "utf8");
   const route = readFileSync(new URL("../app/api/vendor/setup/route.ts", import.meta.url), "utf8");
-  assert.match(component, /UNIFIED VENDOR REGISTRATION/);
-  assert.match(component, /<small>Step \{number\}<\/small>/);
-  assert.match(component, /Private registered address/);
+  assert.match(component, /Register your pharmacy/);
+  assert.match(component, /Step \$\{number\}/);
+  assert.match(component, /Registered address/);
   assert.match(component, /\.jpg,\.jpeg,\.png,\.pdf,\.doc,\.docx/);
   assert.match(component, /save\("registration"/);
   assert.match(route, /action === "registration"/);

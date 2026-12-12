@@ -14,7 +14,7 @@ test("interactive controls have a global visible keyboard focus treatment and mo
 
 test("purchase selection uses a native pressed button instead of a mouse-only table row", async () => {
   const component = await source("app/purchase-lifecycle-center.tsx");
-  assert.match(component, /<button aria-pressed=\{purchase\.id === selectedId\} className="purchase-select-button"/);
+  assert.match(component, /<button aria-pressed=\{open\} className=/);
   assert.match(component, /onClick=\{\(\) => setSelectedId\(purchase\.id\)\} type="button"/);
   assert.doesNotMatch(component, /<tr key=\{purchase\.id\} onClick=/);
 });
@@ -39,7 +39,7 @@ test("representative asynchronous UI states are announced", async () => {
   assert.match(location, /role="alert"/);
   assert.match(history, /aria-live="polite"[\s\S]*role="status"/);
   assert.match(history, /role="alert"/);
-  assert.match(purchase, /className="recovery-error" role="alert"/);
+  assert.match(purchase, /role="alert"/);
   assert.match(operations, /className="auth-message error" role="alert"/);
 });
 

@@ -1,9 +1,10 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCheck, RefreshCw, Scale } from "lucide-react";
+import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { authenticatedFetch } from "./marketplace-client";
 import { indiaDateTime } from "../lib/india-time";
+import styles from "./admin-screens.module.css";
 
 type InventoryRow = {
   id: number;
@@ -32,7 +33,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return value as T;
 }
 
-export function StockReconciliationCenter({ branchId }: { branchId?: number }) {
+export function StockReconciliationCenter({ branchId, view = "count" }: { branchId?: number; view?: "count" | "fix" }) {
   const [data, setData] = useState<ReconciliationData | null>(null);
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [counted, setCounted] = useState<Record<number, string>>({});
@@ -75,7 +76,7 @@ export function StockReconciliationCenter({ branchId }: { branchId?: number }) {
           reasonCode: values.reasonCode, notes: values.notes,
         }),
       }));
-      setMessage(`${result.adjustmentNumber} ${result.duplicate ? "was already applied" : "was applied with stock-ledger evidence"}.`);
+      setMessage(`${result.adjustmentNumber} ${result.duplicate ? "was already saved" : "was saved"}.`);
       setManualKey(crypto.randomUUID());
       form.reset();
       await load();
@@ -98,7 +99,7 @@ export function StockReconciliationCenter({ branchId }: { branchId?: number }) {
           lines: selectedCount.map((item) => ({ inventoryId: item.id, expectedQuantity: item.quantity, countedQuantity: Number(counted[item.id]) })),
         }),
       }));
-      setMessage(`${result.sessionNumber} completed with ${result.varianceLineCount} variance line${result.varianceLineCount === 1 ? "" : "s"}${result.duplicate ? " (duplicate request safely ignored)" : ""}.`);
+      setMessage(`${result.sessionNumber} completed with ${result.varianceLineCount} variance line${result.varianceLineCount === 1 ? "" : "s"}${result.duplicate ? " (already saved)" : ""}.`);
       setCountKey(crypto.randomUUID()); setSelected({}); form.reset();
       await load();
     } catch (reason) {
@@ -106,18 +107,60 @@ export function StockReconciliationCenter({ branchId }: { branchId?: number }) {
     } finally { setBusy(""); }
   };
 
-  if (!data) return <section className="portal-panel"><div className="recovery-loading"><span className="catalogue-loader" /> Loading stock reconciliation…</div>{error && <p className="procurement-empty">{error}</p>}</section>;
-  return <div className="portal-stack">
-    <section className="portal-panel">
-      <div className="portal-panel-heading"><div><span className="portal-kicker">STOCK RECONCILIATION</span><h2>Controlled adjustments and cycle counts</h2><p>Every variance records expected, counted, reserved and resulting balances. Existing quantities are never silently replaced.</p></div><button className="portal-outline" onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button></div>
-      {error && <div className="recovery-error"><AlertTriangle size={18} /><span><strong>Action needed</strong><small>{error}</small></span></div>}
-      {message && <div className="portal-success"><CheckCircle2 size={18} /><span>{message}</span></div>}
-      <div className="portal-metrics"><article><span className="blue"><Scale size={19} /></span><div><small>Active batches</small><strong>{data.summary.totalBatches}</strong><em>{data.summary.neverCounted} never counted</em></div></article><article><span className="green"><ClipboardCheck size={19} /></span><div><small>Counted in 30 days</small><strong>{data.summary.countedLast30Days}</strong><em>Immutable count evidence</em></div></article><article><span className={data.summary.ledgerMismatches ? "red" : "green"}><AlertTriangle size={19} /></span><div><small>Ledger mismatches</small><strong>{data.summary.ledgerMismatches}</strong><em>Latest ledger vs physical balance</em></div></article><article><span className={data.summary.reservationConflicts ? "red" : "green"}><AlertTriangle size={19} /></span><div><small>Reservation conflicts</small><strong>{data.summary.reservationConflicts}</strong><em>Reserved above physical</em></div></article></div>
+  if (!data) return <section className={styles.screen}><div className={styles.empty}>Loading…</div>{error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}</section>;
+  return <div className={styles.stack}>
+    <section className={styles.screen}>
+      <div className={styles.top}>
+        <div><h2>{view === "fix" ? "Fix a stock error" : "Count stock"}</h2><p>{view === "fix" ? "Use plus for stock you found and minus for stock you wrote off. Every fix keeps your name and reason." : "Pick the batches you counted and enter what is really on the shelf. Differences are recorded with your name."}</p></div>
+        <button className={styles.secondary} onClick={() => void load()} type="button"><RefreshCw size={15} /> Refresh</button>
+      </div>
+      {error && <div className={`${styles.notice} ${styles.noticeErr}`} role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}
+      {message && <div className={`${styles.notice} ${styles.noticeOk}`} role="status"><CheckCircle2 size={18} /><span>{message}</span></div>}
+      <div className={styles.metrics}>
+        <div className={styles.metric}><span>Batches in stock</span><strong>{data.summary.totalBatches}</strong><small>{data.summary.neverCounted} never counted</small></div>
+        <div className={styles.metric}><span>Counted in 30 days</span><strong>{data.summary.countedLast30Days}</strong></div>
+        <div className={`${styles.metric} ${data.summary.ledgerMismatches ? styles.metricAlert : ""}`}><span>Records that disagree</span><strong>{data.summary.ledgerMismatches}</strong><small>stock history vs shelf</small></div>
+        <div className={`${styles.metric} ${data.summary.reservationConflicts ? styles.metricAlert : ""}`}><span>Held more than on shelf</span><strong>{data.summary.reservationConflicts}</strong></div>
+      </div>
+
+      {view === "fix" && (data.canAdjust ? (
+        <form className={styles.formGrid} onSubmit={adjust}>
+          <label className={`${styles.field} ${styles.wide}`}><span>Which batch?</span><select name="inventoryId" required>{data.inventory.map((item) => <option key={item.id} value={item.id}>{item.productName} · {item.batchNumber} · shelf {item.quantity} · held {item.reservedQuantity} · free {item.availableQuantity}</option>)}</select></label>
+          <label className={styles.field}><span>Change (use minus to remove)</span><input max="1000000" min="-1000000" name="quantityDelta" required type="number" /></label>
+          <label className={styles.field}><span>Reason</span><select name="reasonCode" required>{data.reasons.map((reason) => <option key={reason.code} value={reason.code}>{reason.label}</option>)}</select></label>
+          <label className={`${styles.field} ${styles.wide}`}><span>Note (optional)</span><textarea maxLength={300} name="notes" placeholder="What happened?" rows={2} /></label>
+          <div className={`${styles.actions} ${styles.wide}`}><button className={styles.primary} disabled={Boolean(busy)} type="submit">{busy === "adjust" ? "Saving…" : "Save fix"}</button></div>
+        </form>
+      ) : <div className={`${styles.notice} ${styles.noticeInfo}`}>Only the owner or an inventory manager can fix stock.</div>)}
+
+      {view === "count" && (
+        <form className={styles.stack} onSubmit={completeCount}>
+          <div className={styles.formGrid}>
+            <label className={styles.field}><span>What are you counting?</span><input minLength={3} name="scopeLabel" placeholder="Aisle A, fridge, whole store" required /></label>
+            <label className={styles.field}><span>Note (optional)</span><input maxLength={300} name="notes" placeholder="Shift or who helped" /></label>
+          </div>
+          <ul className={styles.list}>{data.inventory.map((item) => {
+            const picked = Boolean(selected[item.id]);
+            const diff = Number(counted[item.id] ?? item.quantity) - item.quantity;
+            return <li className={styles.card} key={item.id}>
+              <label className={styles.row}><input aria-label={`Count ${item.productName} ${item.batchNumber}`} checked={picked} disabled={!data.canAdjust} onChange={(event) => setSelected((current) => ({ ...current, [item.id]: event.target.checked }))} type="checkbox" /><div className={styles.grow}><strong>{item.productName}</strong><span className={styles.sub}>Batch {item.batchNumber} · {item.expiryDate || "no expiry"} · system shows {item.quantity} · held {item.reservedQuantity}{item.lastCountedAt ? ` · counted ${indiaDateTime(item.lastCountedAt)}` : " · never counted"}</span></div>{item.ledgerBalance !== null && Number(item.ledgerBalance) !== Number(item.quantity) && <span className={`${styles.pill} ${styles.red}`}>History says {item.ledgerBalance}</span>}</label>
+              {picked && <div className={styles.row}><label className={styles.field}><span>Counted on shelf</span><input aria-label={`${item.productName} physical count`} disabled={!data.canAdjust} min={item.reservedQuantity} onChange={(event) => setCounted((current) => ({ ...current, [item.id]: event.target.value }))} type="number" value={counted[item.id] ?? String(item.quantity)} /></label>{diff !== 0 && <span className={`${styles.pill} ${styles.amber}`}>{diff > 0 ? `${diff} more than the system` : `${-diff} short`}</span>}</div>}
+            </li>;
+          })}</ul>
+          {data.canAdjust ? <div className={styles.actions}><button className={styles.primary} disabled={Boolean(busy) || !selectedCount.length} type="submit">{busy === "count" ? "Saving…" : `Save count (${selectedCount.length})`}</button></div> : <div className={`${styles.notice} ${styles.noticeInfo}`}>You can look but not change stock. Ask the owner or an inventory manager.</div>}
+        </form>
+      )}
     </section>
-    {data.canAdjust && <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">MANUAL ADJUSTMENT</span><h2>Apply a reason-coded movement</h2><p>Use signed quantities: positive for found stock, negative for write-offs.</p></div></div><form className="portal-form-grid" onSubmit={adjust}><label className="portal-field wide"><span>Inventory batch *</span><select name="inventoryId" required>{data.inventory.map((item) => <option key={item.id} value={item.id}>{item.productName} · {item.batchNumber} · physical {item.quantity} · reserved {item.reservedQuantity} · available {item.availableQuantity}</option>)}</select></label><label className="portal-field"><span>Signed quantity *</span><input max="1000000" min="-1000000" name="quantityDelta" required type="number" /></label><label className="portal-field"><span>Reason code *</span><select name="reasonCode" required>{data.reasons.map((reason) => <option key={reason.code} value={reason.code}>{reason.label} · {reason.direction}</option>)}</select></label><label className="portal-field wide"><span>Notes</span><textarea maxLength={300} name="notes" placeholder="Operational evidence or incident reference" rows={2} /></label><button className="portal-primary" disabled={Boolean(busy)} type="submit">{busy === "adjust" ? "Applying guarded movement…" : "Apply audited adjustment"}</button></form></section>}
-    <section className="portal-panel"><div className="portal-panel-heading compact"><div><span className="portal-kicker">CYCLE COUNT</span><h2>Count selected batches</h2><p>Submitting compares each physical count with the displayed expected balance and rolls back the whole session if any batch changed.</p></div></div>
-      <form className="portal-stack" onSubmit={completeCount}><div className="portal-form-grid"><label className="portal-field"><span>Count scope *</span><input minLength={3} name="scopeLabel" placeholder="Aisle A / Cold room / Full store" required /></label><label className="portal-field"><span>Session notes</span><input maxLength={300} name="notes" placeholder="Shift, shelf or witness note" /></label></div><div className="portal-table-wrap"><table className="portal-table"><thead><tr><th>Select</th><th>Medicine / batch</th><th>Expected</th><th>Reserved</th><th>Available</th><th>Latest ledger</th><th>Physical count</th></tr></thead><tbody>{data.inventory.map((item) => <tr key={item.id}><td><input aria-label={`Count ${item.productName} ${item.batchNumber}`} checked={Boolean(selected[item.id])} disabled={!data.canAdjust} onChange={(event) => setSelected((current) => ({ ...current, [item.id]: event.target.checked }))} type="checkbox" /></td><td><strong>{item.productName}</strong><small>{item.batchNumber} · {item.expiryDate || "No expiry"}</small></td><td>{item.quantity}</td><td>{item.reservedQuantity}</td><td><strong>{item.availableQuantity}</strong></td><td><span className={`portal-status ${item.ledgerBalance === null || Number(item.ledgerBalance) === Number(item.quantity) ? "green" : "red"}`}>{item.ledgerBalance ?? "No movement"}</span></td><td><input aria-label={`${item.productName} physical count`} disabled={!selected[item.id] || !data.canAdjust} min={item.reservedQuantity} onChange={(event) => setCounted((current) => ({ ...current, [item.id]: event.target.value }))} type="number" value={counted[item.id] ?? String(item.quantity)} /></td></tr>)}</tbody></table></div>{data.canAdjust ? <button className="portal-primary" disabled={Boolean(busy) || !selectedCount.length} type="submit">{busy === "count" ? "Completing guarded count…" : `Complete count (${selectedCount.length})`}</button> : <div className="portal-note warning"><AlertTriangle size={18} /><span><strong>Read-only inventory access</strong><small>An owner or inventory manager must submit stock changes.</small></span></div>}</form>
-    </section>
-    <div className="portal-split"><section className="portal-panel"><h2>Recent adjustments</h2><div className="history-cards">{data.adjustments.map((item) => <article key={item.id}><span><Scale size={18} /></span><div><strong>{item.productName} · {item.quantityDelta > 0 ? "+" : ""}{item.quantityDelta}</strong><small>{item.adjustmentNumber} · {item.batchNumber} · {item.quantityBefore} → {item.balanceAfter}</small><em>{item.reasonLabel} · {item.actorName}{item.notes ? ` · ${item.notes}` : ""}</em></div></article>)}{!data.adjustments.length && <p className="procurement-empty">No stock adjustments recorded.</p>}</div></section><section className="portal-panel"><h2>Completed cycle counts</h2><div className="history-cards">{data.counts.map((item) => <article key={item.id}><span><ClipboardCheck size={18} /></span><div><strong>{item.scopeLabel} · {item.sessionNumber}</strong><small>{item.lineCount} batches · {item.varianceLineCount} variances · net {item.netVarianceQuantity > 0 ? "+" : ""}{item.netVarianceQuantity}</small><em>{item.actorName} · {indiaDateTime(item.completedAt)}</em></div></article>)}{!data.counts.length && <p className="procurement-empty">No completed counts recorded.</p>}</div></section></div>
+
+    <details className={styles.fold}>
+      <summary>Recent fixes and counts</summary>
+      <div className={styles.foldBody}>
+        <ul className={styles.list}>
+          {data.adjustments.map((item) => <li className={styles.todo} key={`a${item.id}`}><div className={styles.grow}><strong>{item.productName} · {item.quantityDelta > 0 ? "+" : ""}{item.quantityDelta}</strong><span className={styles.sub}>{item.adjustmentNumber} · batch {item.batchNumber} · {item.quantityBefore} → {item.balanceAfter} · {item.reasonLabel} · {item.actorName}{item.notes ? ` · ${item.notes}` : ""}</span></div></li>)}
+          {data.counts.map((item) => <li className={styles.todo} key={`c${item.id}`}><div className={styles.grow}><strong>{item.scopeLabel}</strong><span className={styles.sub}>{item.sessionNumber} · {item.lineCount} batches · {item.varianceLineCount} differences · net {item.netVarianceQuantity > 0 ? "+" : ""}{item.netVarianceQuantity} · {item.actorName} · {indiaDateTime(item.completedAt)}</span></div></li>)}
+          {!data.adjustments.length && !data.counts.length && <li className={styles.empty}>Nothing recorded yet.</li>}
+        </ul>
+      </div>
+    </details>
   </div>;
 }
