@@ -130,7 +130,7 @@ export function VendorRegister() {
           <div className="va-next">
             <strong>After you verify your email</strong>
             <ul>
-              <li><BadgeCheck aria-hidden="true" size={17} /> Confirm your phone with an OTP</li>
+              {phoneRequired && <li><BadgeCheck aria-hidden="true" size={17} /> Confirm your phone with an OTP</li>}
               <li><FileText aria-hidden="true" size={17} /> Upload your drug licence (JPG, PNG, PDF, DOC, DOCX)</li>
               <li><MapPin aria-hidden="true" size={17} /> Add your address and location. The address is never shown to customers.</li>
             </ul>

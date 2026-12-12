@@ -67,3 +67,7 @@ test("every setting the app reads at runtime is actually passed through by the W
   assert.ok(keys.length >= 15, "the runtime settings were found");
   for (const key of keys) assert.match(worker, new RegExp(`${key}: env\\.${key}`), `${key} is not copied into the runtime by worker/index.ts`);
 });
+
+test("the sign-up page only mentions confirming the phone when the phone is required", () => {
+  assert.match(read("../app/vendor-register.tsx"), /\{phoneRequired && <li><BadgeCheck[^>]*\/> Confirm your phone with an OTP<\/li>\}/);
+});
