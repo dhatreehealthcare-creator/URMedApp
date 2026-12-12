@@ -783,7 +783,8 @@ fieldset.portal-field { margin: 0; padding: 0; border: 0; }
   .site-header-nav.open { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
   .site-header-nav.open .site-header-nav-mobile-only { display: inline-flex; align-items: center; gap: 6px; }
   /* On a phone the category list opens in place, under the All Categories button, instead of floating over the page. */
-  .site-header-nav.open .site-header-categories-trigger { width: 100%; justify-content: space-between; }
+  /* On a phone the burger menu lists the categories straight away, so there is no extra All Categories tap. */
+  .site-header-nav.open .site-header-categories-trigger { display: none; }
   .site-header-nav.open .site-header-categories-menu { position: static; min-width: 0; margin-top: 8px; box-shadow: none; }
   .site-header-nav-offers { margin-left: 0; }
   .product-art { height: 120px; }
@@ -3051,7 +3052,7 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 @media (max-width: 768px) { :root { --fs-title: 1.5rem; } }
 
 /* ===== Home banners ===== */
-.home-banners { position: relative; width: min(1180px, calc(100% - 40px)); margin: 16px auto 0; overflow: hidden; border-radius: 18px; }
+.home-banners { position: relative; width: min(1180px, calc(100% - 40px)); margin: 16px auto 22px; overflow: hidden; border-radius: 18px; }
 .home-banners-track { display: flex; transition: transform .45s ease; }
 @media (prefers-reduced-motion: reduce) { .home-banners-track { transition: none; } }
 .home-banner { flex: 0 0 100%; display: flex; align-items: center; gap: 22px; min-height: 190px; padding: 28px 32px 40px; }
@@ -3069,7 +3070,7 @@ input:focus-visible + .co-dot { outline: 3px solid var(--teal); outline-offset: 
 .home-banners-dots button { width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; background: rgba(16, 42, 67, .25); cursor: pointer; }
 .home-banners-dots button.on { background: #087F5B; }
 @media (max-width: 760px) {
-  .home-banners { width: calc(100% - 28px); margin-top: 10px; }
+  .home-banners { width: calc(100% - 28px); margin: 10px auto 16px; }
   .home-banner { gap: 14px; min-height: 170px; padding: 20px 18px 36px; }
   .home-banner-icon { width: 56px; height: 56px; }
   .home-banner-copy strong { font-size: var(--fs-lead); }

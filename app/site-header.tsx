@@ -207,7 +207,7 @@ export function SiteHeader({
           >
             <Menu size={16} /> All Categories <ChevronDown size={14} />
           </button>
-          {categoriesOpen && (
+          {(categoriesOpen || mobileOpen) && (
             <div className="site-header-categories-menu" role="menu">
               {SITE_HEADER_CATEGORIES.map(({ label, icon: Icon }) => (
                 <button
