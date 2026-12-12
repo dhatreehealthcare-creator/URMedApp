@@ -18,7 +18,6 @@ import {
   LayoutGrid,
   Lock,
   MapPin,
-  Search,
   ShieldCheck,
   ShoppingCart,
   Truck,
@@ -37,7 +36,6 @@ import {
 } from "../lib/customer-cart";
 import { deliveryFeePaiseFor } from "../lib/delivery-fees";
 import { loadCheckoutPrefs, saveCheckoutPrefs, type CheckoutPrefs } from "../lib/checkout-prefs";
-import { MedicineSearchInput } from "./medicine-search-input";
 
 type Address = { id: number; label: string; address: string; isDefault: boolean };
 type Rx = { id: number; prescriptionNumber: string; vendorId: number; status: string; orderNumbers: string | null; createdAt: string };
@@ -154,11 +152,6 @@ export function PaymentClient() {
         searchQuery={headerQuery}
       />
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>
           <ChevronRight size={14} /><Link href="/cart">Cart</Link>

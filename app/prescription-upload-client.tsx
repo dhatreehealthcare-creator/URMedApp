@@ -20,7 +20,6 @@ import {
   Home as HomeIcon,
   Info,
   LayoutGrid,
-  Search,
   ShieldCheck,
   ShoppingCart,
   Trash2,
@@ -34,7 +33,6 @@ import { accessToken, authenticatedFetch, getAuthClient } from "./marketplace-cl
 import { STOREFRONT_CATEGORY_QUERIES } from "../lib/storefront-navigation";
 import { loadStoredCustomerCart, loadStoredCustomerPincode } from "../lib/customer-cart";
 import { parseStoredTime } from "../lib/india-time";
-import { MedicineSearchInput } from "./medicine-search-input";
 
 // Real limits (enforced again on the server in /api/documents): 8 MB, JPG/JPEG/PNG/PDF.
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -317,11 +315,6 @@ export function PrescriptionUploadClient({ initialVendorId = 0 }: { initialVendo
         searchQuery={headerQuery}
       />
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>
           <ChevronRight size={14} /><Link href="/cart">Cart</Link>

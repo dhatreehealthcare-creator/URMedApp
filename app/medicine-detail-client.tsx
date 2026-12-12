@@ -32,7 +32,6 @@ import { STOREFRONT_CATEGORY_QUERIES, medicineDetailUrl } from "../lib/storefron
 import { loadStoredCustomerCart, loadStoredCustomerPincode, saveStoredCustomerPincode } from "../lib/customer-cart";
 import { addCatalogOfferToCart } from "../lib/storefront-cart-actions";
 import type { CatalogAlternativeEntry, CatalogClinicalInfo, CatalogItemDto, CatalogSimilarNonEquivalentEntry } from "../lib/customer-catalog";
-import { MedicineSearchInput } from "./medicine-search-input";
 import type { ReferenceMedicineInfo } from "../lib/medicine-info";
 import type { DetailKey } from "../lib/medicine-detail-text";
 
@@ -269,11 +268,6 @@ export function MedicineDetailClient({ productId, initialPincode = "" }: { produ
       )}
 
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
 
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>

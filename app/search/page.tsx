@@ -32,7 +32,6 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { MedicineSearchInput } from "../medicine-search-input";
 
 const PAGE_SIZE = 12;
 type View = "grid" | "list";
@@ -357,11 +356,6 @@ export default function SearchResultsPage() {
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link><ChevronRight size={14} /><span aria-current="page">Search Results</span>
         </nav>
 
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); submitSearch(query); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => onQueryChange(e.target.value)} placeholder="Search medicines, brands..." value={query} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
 
         <div className="sr-layout">
           <aside className="sr-filters" aria-label="Filters">{panel}</aside>

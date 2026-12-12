@@ -16,7 +16,6 @@ import {
   MapPin,
   Pencil,
   Plus,
-  Search,
   ShieldCheck,
   ShoppingCart,
   Store,
@@ -34,7 +33,6 @@ import { groupCustomerCart, loadStoredCustomerCart, loadStoredCustomerPincode, s
 import { deliveryFeePaiseFor, type DeliveryMethod } from "../lib/delivery-fees";
 import { loadCheckoutPrefs, saveCheckoutPrefs } from "../lib/checkout-prefs";
 import { haversineKm, isValidGeoPoint } from "../lib/geo";
-import { MedicineSearchInput } from "./medicine-search-input";
 
 type Address = { id: number; label: string; address: string; latitude: string; longitude: string; isDefault: boolean };
 type Identity = { name: string; email: string; phone: string };
@@ -214,11 +212,6 @@ export function CheckoutDeliveryClient() {
         searchQuery={headerQuery}
       />
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>
           <ChevronRight size={14} /><Link href="/cart">Cart</Link>

@@ -17,7 +17,6 @@ import {
   Minus,
   Pill,
   Plus,
-  Search,
   ShieldCheck,
   ShoppingCart,
   Trash2,
@@ -40,7 +39,6 @@ import {
   type CustomerCartLine,
   type LiveInventoryOfferForCart,
 } from "../lib/customer-cart";
-import { MedicineSearchInput } from "./medicine-search-input";
 
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(2)}`;
 const lineMrp = (l: CustomerCartLine) => (l.mrpPaise && l.mrpPaise > l.salePricePaise ? l.mrpPaise : l.salePricePaise);
@@ -213,11 +211,6 @@ export function CustomerCartClient() {
       )}
 
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
 
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>

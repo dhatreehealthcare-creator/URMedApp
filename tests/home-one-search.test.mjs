@@ -31,3 +31,10 @@ test("the banners move on by themselves but respect reduced motion and can be pa
   assert.match(banners, /aria-roledescription="carousel"/);
   assert.match(banners, /Upload prescription/);
 });
+
+test("no storefront page repeats the header's search with a second box of its own", () => {
+  for (const file of ["search/page", "checkout-delivery-client", "customer-cart-client", "medicine-alternatives-client", "medicine-detail-client", "order-confirmation-client", "payment-client", "prescription-status-client", "prescription-upload-client", "review-client"]) {
+    assert.doesNotMatch(read(`../app/${file}.tsx`), /sr-mobile-search|role="search"/, `${file} has its own search box`);
+  }
+  assert.doesNotMatch(read("../app/globals.css"), /\.sr-mobile-search/);
+});

@@ -24,7 +24,6 @@ import {
   LayoutGrid,
   Package,
   RefreshCw,
-  Search,
   ShoppingCart,
   UserRound,
   X,
@@ -34,7 +33,6 @@ import { SiteHeader } from "./site-header";
 import { authenticatedFetch, getAuthClient } from "./marketplace-client";
 import { STOREFRONT_CATEGORY_QUERIES } from "../lib/storefront-navigation";
 import { loadStoredCustomerCart, loadStoredCustomerPincode } from "../lib/customer-cart";
-import { MedicineSearchInput } from "./medicine-search-input";
 
 type Rx = {
   id: number; prescriptionNumber: string; vendorId: number; businessName: string; branchName?: string | null;
@@ -244,11 +242,6 @@ export function PrescriptionStatusClient({ prescriptionId }: { prescriptionId: n
         searchQuery={headerQuery}
       />
       <div className="content-section md-wrap">
-        <form className="sr-mobile-search" onSubmit={(e) => { e.preventDefault(); goSearch(headerQuery); }} role="search">
-          <Search size={18} />
-          <MedicineSearchInput aria-label="Search medicines" onChange={(e) => setHeaderQuery(e.target.value)} placeholder="Search medicines, brands..." value={headerQuery} />
-          <button aria-label="Search" type="submit"><Search size={18} /></button>
-        </form>
         <nav className="sr-crumbs md-crumbs" aria-label="Breadcrumb">
           <Link className="sr-crumb-home" href="/"><HomeIcon size={16} /> Home</Link>
           <ChevronRight size={14} /><Link href="/customer?section=history">Orders</Link>
